@@ -5,7 +5,7 @@ namespace EzProtec.Core.Rts;
 
 public sealed partial class World
 {
-    public const byte FormatVersion = 6;
+    public const byte FormatVersion = 7;
     /// <summary>Mesmo mapa, mas com a construção Roça e sem áreas, fome e prioridades.</summary>
     private const byte WithFarms = 3;
     /// <summary>Ainda sem pesquisa, habilidades e interesses; a era avançava por um botão.</summary>
@@ -13,6 +13,9 @@ public sealed partial class World
 
     /// <summary>Sem animais, cercas, couro e crianças: 4 recursos, 11 tecnologias e 7 tarefas.</summary>
     private const byte WithoutAnimals = 5;
+
+    /// <summary>Sem barcos e pontes: 15 tecnologias.</summary>
+    private const byte WithoutBoats = 6;
 
     /// <summary>
     /// O estado completo, pequeno: o mapa sai da seed e aqui vai só o que mudou.
@@ -58,7 +61,7 @@ public sealed partial class World
             w.Write((byte)u.Step); w.Write((byte)u.StepLength); w.Write((byte)u.Order); w.Write(u.Target); w.Write((byte)u.Wants);
             w.Write((byte)u.Carrying); w.Write((byte)u.Amount); w.Write(u.Returning); w.Write((byte)u.Work);
             w.Write((short)u.Hunger); w.Write(u.Priorities); w.Write(u.Auto); w.Write(u.Holding);
-            w.Write((byte)u.Spare); w.Write(u.Interests); w.Write((short)u.Growth); w.Write(u.Face);
+            w.Write((byte)u.Spare); w.Write(u.Interests); w.Write((short)u.Growth); w.Write(u.Face); w.Write(u.Boat);
             foreach (var done in u.Experience) w.Write(done);
         }
         w.Write(_stocked);
@@ -70,6 +73,8 @@ public sealed partial class World
             w.Write((short)a.Age); w.Write((short)a.Product); w.Write((short)a.Loose); w.Write((ushort)a.Home); w.Write(a.Herd); w.Write(a.NextMove);
             w.Write(a.FleeUntil); w.Write((ushort)a.FleeFrom); w.Write(a.AvoidUntil);
         }
+        w.Write(Boats.Count);
+        foreach (var b in Boats) { w.Write(b.Id); w.Write((byte)b.Owner); w.Write((byte)b.X); w.Write((byte)b.Y); }
         w.Flush();
         return stream.ToArray();
     }
@@ -97,7 +102,7 @@ public sealed partial class World
                 Check(p.Key.Length <= 64 && p.Name.Length <= 64);
                 if (version > WithoutTechs)
                 {
-                    var techs = version > WithoutAnimals ? Techs.Count : 11;
+                    var techs = version > WithoutBoats ? Techs.Count : version > WithoutAnimals ? 15 : 11;
                     p.Known = Range(r.ReadInt32(), 0, (1 << techs) - 1);
                     p.Research = Range(r.ReadSByte(), -1, techs - 1) is >= 0 and var tech ? (Tech)tech : null;
                     for (var i = 0; i < techs; i++) p.Progress[i] = Range(r.ReadInt32(), 0, Techs.Of((Tech)i).Work);
@@ -122,7 +127,7 @@ public sealed partial class World
             for (var n = version > WithoutAnimals ? Range(r.ReadInt32(), 0, MaxPlayers * Rules.MaxFences) : 0; n > 0; n--)
             {
                 int tile = Range(r.ReadUInt16(), 0, Size * Size - 1), fence = r.ReadByte();
-                Check(world._fence[tile] == 0 && world._zone[tile] == 0 && world._ground[tile] <= Ground.Ford);
+                Check(world._fence[tile] == 0 && world._zone[tile] == 0);
                 world.SetFence(tile, Range(fence >> 2, 0, world.Players.Count - 1), Range(fence & 3, 1, 2));
             }
             for (var n = Range(r.ReadInt32(), 0, Size * Size); n > 0; n--)
@@ -157,7 +162,7 @@ public sealed partial class World
                     X = Range(r.ReadByte(), 0, Size - 1), Y = Range(r.ReadByte(), 0, Size - 1),
                     FromX = Range(r.ReadByte(), 0, Size - 1), FromY = Range(r.ReadByte(), 0, Size - 1),
                     Step = r.ReadByte(), StepLength = Range(r.ReadByte(), 0, Rules.DiagonalStep),
-                    Order = (Order)Range(r.ReadByte(), 0, (int)Order.Care), Target = r.ReadInt32(),
+                    Order = (Order)Range(r.ReadByte(), 0, (int)Order.Board), Target = r.ReadInt32(),
                     Wants = (NodeKind)Range(r.ReadByte(), 0, (int)NodeKind.Fish),
                     Carrying = (Resource)Range(r.ReadByte(), 0, (int)Resource.Hide), Amount = Range(r.ReadByte(), 0, Rules.MaxCapacity),
                     Returning = r.ReadBoolean(), Work = r.ReadByte(),
@@ -173,6 +178,7 @@ public sealed partial class World
                 {
                     (u.Spare, u.Interests) = (Range(r.ReadByte(), 0, 99), ReadLevels());
                     if (version > WithoutAnimals) (u.Growth, u.Face) = (Range(r.ReadInt16(), 0, Rules.ChildTicks), r.ReadUInt32());
+                    if (version > WithoutBoats) u.Boat = r.ReadInt32();
                     for (var i = 0; i < duties; i++) u.Experience[i] = Range(r.ReadInt32(), 0, Unit.MaxExperience);
                 }
                 else world.GiveInterests(u);
@@ -200,6 +206,18 @@ public sealed partial class World
                     Check(ids.Add(a.Id) && Math.Abs(a.X - a.FromX) <= 1 && Math.Abs(a.Y - a.FromY) <= 1);
                     world.Animals.Add(a);
                 }
+            }
+            for (var n = version > WithoutBoats ? Range(r.ReadInt32(), 0, 2000) : 0; n > 0; n--)
+            {
+                var b = new Boat { Id = Range(r.ReadInt32(), 1, world._nextId - 1), Owner = Range(r.ReadByte(), 0, world.Players.Count - 1), X = Range(r.ReadByte(), 0, Size - 1), Y = Range(r.ReadByte(), 0, Size - 1) };
+                Check(ids.Add(b.Id) && world._ground[b.Tile] >= Ground.Shallow);
+                world.Boats.Add(b);
+            }
+            foreach (var u in world.Units.Where(u => u.Boat != 0))
+            {
+                var boat = world.FindBoat(u.Boat);
+                Check(boat is { Captain: 0 } && boat.Owner == u.Owner && boat.Tile == u.Tile);
+                boat!.Captain = u.Id;
             }
             for (var i = 0; i < world.Players.Count; i++) Check(world.CenterOf(i) is not null);
             if (version <= WithoutTechs)

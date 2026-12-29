@@ -33,6 +33,11 @@ public sealed partial class World
 
     private void Advance(Building b)
     {
+        if (b is { Kind: BuildingKind.Dock, Queue: > 0 })
+        {
+            if (b.Training < Rules.TrainTicks) b.Training++;
+            else if (Launch(b)) { b.Queue--; b.Training = 0; }
+        }
         if (b.Kind != BuildingKind.Center) return;
         var p = Players[b.Owner];
         if (b.Queue > 0)
@@ -55,13 +60,16 @@ public sealed partial class World
         {
             var next = u.Path[u.PathAt];
             _throughWoods = u.Squeezing;
+            _afloat = u.Boat != 0;
             var open = CanWalk(next % Size, next / Size, u.Tile);
-            _throughWoods = false;
-            if (open) { StepTo(u, next); u.PathAt++; if (u.Order == Order.Capture) Pull(u); return; }
+            _throughWoods = _afloat = false;
+            if (open) { StepTo(u, next); u.PathAt++; if (u.Boat != 0) Sail(u); if (u.Order == Order.Capture) Pull(u); return; }
             u.ClearPath(); // algo surgiu no caminho
         }
+        if (u.Boat != 0 && AshoreFor(u) is >= 0 and var land) { GoAshore(u, land); return; }
         switch (u.Order)
         {
+            case Order.Board: Board(u); break;
             case Order.Idle: LookForWork(u); break;
             case Order.Move:
                 // Depois de andar, espera um pouco antes de procurar o que fazer: pode vir outra ordem.
@@ -91,6 +99,13 @@ public sealed partial class World
         u.StepLength = u.X != u.FromX && u.Y != u.FromY ? Rules.DiagonalStep : Rules.StraightStep;
     }
 
+    private void Sail(Unit u)
+    {
+        var boat = FindBoat(u.Boat)!;
+        (boat.X, boat.Y) = (u.X, u.Y);
+        u.StepLength--; // mais rápido que a pé
+    }
+
     /// <summary>Procura o caminho uma vez por objetivo; se o limite do passo acabou, tenta no próximo.</summary>
     private void GoTo(Unit u, NearRect goal)
     {
@@ -108,6 +123,13 @@ public sealed partial class World
     /// </summary>
     private bool Route<TGoal>(Unit u, ref TGoal goal, int maxCost = int.MaxValue) where TGoal : struct, IGoal
     {
+        if (u.Boat != 0)
+        {
+            _afloat = true;
+            var sailed = _paths.Find(u.Tile, ref goal, u.Path, maxCost);
+            _afloat = false;
+            return sailed;
+        }
         const int pocket = 300;
         var before = _paths.Spent;
         u.Squeezing = false;
@@ -216,6 +238,7 @@ public sealed partial class World
             return;
         }
         if (_paths.Spent >= SearchBudget) return;
+        if (u.Boat != 0 && !HasPort(u)) { var home = Players[u.Owner].DropOffs[0]; GoAshore(u, At(home.X, home.Y)); return; }
         if (!u.Tried && Route(u, ref goal)) { u.PathAt = 0; u.Tried = true; }
         else { Give(u, Order.Idle, -1); u.NextLook = Time + 10 * LookEvery; } // cercado, sem ter onde entregar
     }

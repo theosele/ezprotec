@@ -1,6 +1,6 @@
 namespace EzProtec.Core.Rts;
 
-public enum Tech : byte { Axes, Baskets, Rods, Sowing, Village, MetalTools, Irrigation, Granary, Carts, Masonry, DeepMines, Ropes, Bows, Nets, Clothes }
+public enum Tech : byte { Axes, Baskets, Rods, Sowing, Village, MetalTools, Irrigation, Granary, Carts, Masonry, DeepMines, Ropes, Bows, Nets, Clothes, Boats, Bridges }
 
 /// <param name="Work">Passos de um estudioso sem experiência.</param>
 /// <param name="Cost">Recursos pagos ao começar; só os saltos de era cobram.</param>
@@ -32,6 +32,8 @@ public static class Techs
         new("Arcos", "Caçar de longe e 50% mais rápido.", 2000, 0, [Tech.Ropes], Free),
         new("Redes", "Pescar rende mais 50%.", 5000, 1, [Tech.Rods, Tech.Granary], [0, 0, 0, 0, 10]),
         new("Roupas quentes", "Todos trabalham 10% mais rápido.", 6000, 1, [Tech.Ropes, Tech.MetalTools], [0, 0, 0, 0, 20]),
+        new("Barcos", "Libera o cais. De barco se pesca no fundo dos lagos e se atravessa a água.", 2500, 0, [Tech.Rods], Free),
+        new("Pontes", "Pontes de madeira sobre rios e lagos.", 2500, 0, [Tech.Axes], Free),
     ];
 
     public static TechSpec Of(Tech tech) => All[(int)tech];

@@ -111,6 +111,9 @@ public sealed class Unit
     public int Growth { get; internal set; }
     public bool Child => Growth > 0;
 
+    /// <summary>Id do barco em que está, ou 0.</summary>
+    public int Boat { get; internal set; }
+
     /// <summary>Passos desde a última refeição.</summary>
     public int Hunger { get; internal set; }
     public bool Hungry => Hunger >= Rules.HungryTicks;
@@ -233,7 +236,9 @@ public sealed partial class World
     {
         if (!Inside(x, y)) return false;
         var tile = At(x, y);
-        if ((_amounts[tile] > 0 && !(_throughWoods && _kinds[tile] is (NodeKind.Tree or NodeKind.Berry))) || _kinds[tile] == NodeKind.Fruit || _ground[tile] >= Ground.Shallow) return false;
+        if (_afloat) return _ground[tile] >= Ground.Shallow; // passa por baixo das pontes
+        if (_ground[tile] >= Ground.Shallow) return (_fence[tile] & 3) == 2;
+        if ((_amounts[tile] > 0 && !(_throughWoods && _kinds[tile] is (NodeKind.Tree or NodeKind.Berry))) || _kinds[tile] == NodeKind.Fruit) return false;
         var id = _occupied[tile];
         return id == 0 || (leaving >= 0 && _occupied[leaving] == id);
     }
@@ -246,6 +251,7 @@ public sealed partial class World
     {
         var spec = Rules.Of(kind);
         if (kind == BuildingKind.Center || spec.Era > Players[player].Era) return false;
+        if (kind == BuildingKind.Dock && (!Players[player].Knows(Tech.Boats) || WaterBeside(x, y, spec.Size) < 0)) return false;
         for (var ty = y - 1; ty <= y + spec.Size; ty++)
             for (var tx = x - 1; tx <= x + spec.Size; tx++)
             {
@@ -342,10 +348,11 @@ public sealed partial class World
             foreach (var u in units) Obey(u);
         switch (c.Kind)
         {
-            case CommandKind.Zone when Inside(c.X, c.Y) && Inside(c.X2, c.Y2) && c.Arg is >= 0 and <= (int)ZoneKind.Hunt:
+            case CommandKind.Zone when Inside(c.X, c.Y) && Inside(c.X2, c.Y2) && c.Arg is >= 0 and <= (int)ZoneKind.Bridge:
                 switch ((ZoneKind)c.Arg)
                 {
                     case ZoneKind.Fence or ZoneKind.Pen: return DrawFence(player, c.Arg == (int)ZoneKind.Pen, c.X, c.Y, c.X2, c.Y2);
+                    case ZoneKind.Bridge: return DrawBridge(player, c.X, c.Y, c.X2, c.Y2);
                     case ZoneKind.Capture or ZoneKind.Hunt: return MarkAnimals(player, c.Arg == (int)ZoneKind.Capture ? AnimalTask.Capture : AnimalTask.Hunt, c.X, c.Y, c.X2, c.Y2);
                     case ZoneKind.None: MarkAnimals(player, AnimalTask.None, c.X, c.Y, c.X2, c.Y2); break;
                 }
@@ -374,7 +381,7 @@ public sealed partial class World
                 return null;
             case CommandKind.Place when c.Arg > 0 && c.Arg < Rules.BuildingCount:
                 var kind = (BuildingKind)c.Arg;
-                if (!CanPlace(player, kind, c.X, c.Y)) return kind == BuildingKind.Mine ? "A mina precisa de solo rochoso, sem nada em cima." : "Não dá para construir aí. Deixe uma casa livre entre as construções.";
+                if (!CanPlace(player, kind, c.X, c.Y)) return kind == BuildingKind.Mine ? "A mina precisa de solo rochoso, sem nada em cima." : kind == BuildingKind.Dock ? "O cais precisa ficar em terra, encostado em um rio ou lago." : "Não dá para construir aí. Deixe uma casa livre entre as construções.";
                 if (units.Count == 0) return "Escolha um aldeão para construir.";
                 if (!p.CanPay(Rules.Of(kind).Cost)) return "Faltam recursos.";
                 p.Pay(Rules.Of(kind).Cost);
@@ -383,6 +390,7 @@ public sealed partial class World
                 foreach (var u in Units)
                     if (u.Order == Order.Idle && site.Contains(u.X, u.Y)) Give(u, Order.Move, FreeNear(site.X, site.Y + site.Spec.Size, 0));
                 return null;
+            case CommandKind.Train when building is { Kind: BuildingKind.Dock }: return OrderBoat(building);
             case CommandKind.Train when building is { Kind: BuildingKind.Center }:
                 if (building.Queue >= Rules.MaxQueue) return "A fila está cheia.";
                 if (p.Units + building.Queue >= p.Room) return p.Room >= Rules.MaxUnits ? "A vila chegou ao limite de aldeões." : "Falta moradia. Construa uma cabana.";
@@ -391,7 +399,7 @@ public sealed partial class World
                 building.Queue++;
                 return null;
             case CommandKind.CancelTrain when building is { Queue: > 0 }:
-                p.Pay(Rules.VillagerCost, -1);
+                p.Pay(building.Kind == BuildingKind.Dock ? Rules.BoatCost : Rules.VillagerCost, -1);
                 if (--building.Queue == 0) building.Training = 0;
                 return null;
             case CommandKind.Rally when building is { Kind: BuildingKind.Center } && Inside(c.X, c.Y):
@@ -416,12 +424,23 @@ public sealed partial class World
         var index = 0;
         foreach (var u in units)
         {
-            if (node != NodeKind.None)
+            if (_fence[At(x, y)] == (u.Owner << 2 | 1)) Give(u, Order.Fence, At(x, y));
+            else if (u.Boat == 0 && BoatAt(x, y) is { Captain: 0 } boat && boat.Owner == u.Owner && index == 0)
+            {
+                index++;
+                Give(u, Order.Board, boat.Id);
+                u.Wants = NodeKind.None;
+            }
+            else if (u.Boat == 0 && node == NodeKind.Fish && !Approachable(At(x, y)) && FreeBoat(u) is { } near && LakeOf(near.Tile) == LakeOf(At(x, y)))
+            {
+                Give(u, Order.Board, near.Id); // longe da margem: vai de barco
+                u.Wants = NodeKind.Fish;
+            }
+            else if (node != NodeKind.None)
             {
                 Give(u, Order.Gather, At(x, y));
                 u.Wants = Rules.Job(node);
             }
-            else if (_fence[At(x, y)] == (u.Owner << 2 | 1)) Give(u, Order.Fence, At(x, y));
             else if (building is { Done: false } && building.Owner == u.Owner) Give(u, Order.Build, building.Id);
             else if (building is { Kind: BuildingKind.Mine } && building.Owner == u.Owner && HasRoom(building, u))
             {
@@ -440,7 +459,7 @@ public sealed partial class World
             }
             else
             {
-                Give(u, Order.Move, FreeNear(x, y, index++));
+                Give(u, Order.Move, u.Boat != 0 && _ground[At(x, y)] >= Ground.Shallow ? At(x, y) : FreeNear(x, y, index++));
                 u.Wants = NodeKind.None;
             }
         }

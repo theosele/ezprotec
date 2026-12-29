@@ -98,7 +98,7 @@ public sealed partial class World
     public static Duty? DutyOf(Unit u) => u.Order switch
     {
         Order.Build or Order.Fence => Duty.Build, Order.Capture or Order.Care => Duty.Animals, Order.Hunt => Duty.Hunt, Order.Tend => Duty.Grow, Order.Mine => Duty.Mine, Order.Study => Duty.Study,
-        Order.Gather => u.Wants switch { NodeKind.Berry => Duty.Fruit, NodeKind.Fish => Duty.Fish, NodeKind.Tree => Duty.Chop, NodeKind.Stone or NodeKind.Metal => Duty.Mine, _ => null },
+        Order.Board when u.Wants == NodeKind.Fish => Duty.Fish, Order.Gather => u.Wants switch { NodeKind.Berry => Duty.Fruit, NodeKind.Fish => Duty.Fish, NodeKind.Tree => Duty.Chop, NodeKind.Stone or NodeKind.Metal => Duty.Mine, _ => null },
         _ => null,
     };
 
@@ -117,6 +117,14 @@ public sealed partial class World
             if (DutyOf(other) is { } duty) _onDuty[(int)duty] += 2;
             if (other.Order is Order.Gather or Order.Tend or Order.Fence && other.Target >= 0) _claimed.Add(other.Target);
             else if (other.Order is Order.Capture or Order.Care or Order.Hunt) _claimed.Add(-other.Target);
+        }
+        if (u.Boat != 0)
+        {
+            // Quem já está no barco segue pescando; quando não há mais o que pescar, volta para casa.
+            if (u.PriorityOf(Duty.Fish) > 0 && ShoalFor(u, u.Tile) is >= 0 and var shoal && (u.Amount == 0 || u.Carrying == Resource.Food)) Start(u, Duty.Fish, shoal);
+            else if (u.Amount > 0) BringHome(u);
+            else Give(u, Order.Move, FreeNear(Players[u.Owner].SpotX, Players[u.Owner].SpotY + 2, 0));
+            return;
         }
         for (var level = 3; level > 0; level--)
         {
@@ -149,6 +157,7 @@ public sealed partial class World
     private void Start(Unit u, Duty duty, int target)
     {
         if (target >= FenceTask) Give(u, Order.Fence, target - FenceTask);
+        else if (target >= BoatTask) Give(u, Order.Board, target - BoatTask);
         else Give(u, duty switch { Duty.Animals => FindAnimal(target)!.Task == AnimalTask.Capture ? Order.Capture : Order.Care, Duty.Hunt => Order.Hunt, Duty.Build => Order.Build, Duty.Grow => Order.Tend, Duty.Mine => Order.Mine, Duty.Study => Order.Study, _ => Order.Gather }, target);
         u.Wants = duty switch { Duty.Fruit => NodeKind.Berry, Duty.Fish => NodeKind.Fish, Duty.Chop => NodeKind.Tree, _ => NodeKind.None };
         u.Auto = true;
@@ -162,6 +171,7 @@ public sealed partial class World
     {
         int best = -1, nearest = int.MaxValue;
         if (u.Child && duty is Duty.Hunt or Duty.Mine) return -1;
+        if (duty == Duty.Fish && FreeBoat(u) is { } boat && ShoalFor(u, boat.Tile) >= 0) return BoatTask + boat.Id;
         if (duty is Duty.Animals or Duty.Hunt) return FindAnimalWork(u, duty);
         if (duty is Duty.Build or Duty.Mine or Duty.Study)
         {
@@ -176,7 +186,7 @@ public sealed partial class World
                 foreach (var tile in Players[u.Owner].Planned)
                 {
                     var d = PathFinder.Distance(tile % Size - u.X, tile / Size - u.Y);
-                    if (d < nearest && !_claimed.Contains(tile) && !_unreachable.Contains(tile)) (best, nearest) = (FenceTask + tile, d);
+                    if (d < nearest && !_claimed.Contains(tile) && !_unreachable.Contains(tile) && Approachable(tile)) (best, nearest) = (FenceTask + tile, d);
                 }
             return best;
         }
@@ -203,7 +213,8 @@ public sealed partial class World
     /// <summary>Não há caminho: ninguém tenta de novo por um tempo, nem o resto do mesmo pedaço isolado.</summary>
     private void GiveUp(Unit u)
     {
-        if (u.Order is Order.Build or Order.Mine or Order.Study) _unreachable.Add(-u.Target);
+        if (u.Boat != 0 && u.Target >= 0) _unreachable.Add(u.Target);
+        else if (u.Order is Order.Build or Order.Mine or Order.Study or Order.Board) _unreachable.Add(-u.Target);
         else if (u.Target >= 0) Isolate(u.Target);
         Rest(u);
     }

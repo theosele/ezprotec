@@ -4,14 +4,14 @@ public enum Resource : byte { Food, Wood, Stone, Metal, Hide }
 public enum NodeKind : byte { None, Tree, Berry, Stone, Metal, Fruit, Fish }
 /// <summary>Os três últimos são água; no vau dá para andar, mas não construir.</summary>
 public enum Ground : byte { Common, Fertile, Sand, Rock, Ford, Shallow, Deep }
-public enum Order : byte { Idle, Move, Gather, Tend, Build, Mine, Study, Fence, Capture, Hunt, Care }
-public enum BuildingKind : byte { Center, Hut, Storage, House, Workshop, Mine, School }
+public enum Order : byte { Idle, Move, Gather, Tend, Build, Mine, Study, Fence, Capture, Hunt, Care, Board }
+public enum BuildingKind : byte { Center, Hut, Storage, House, Workshop, Mine, School, Dock }
 public enum CommandKind : byte { Order, Stop, Place, Train, CancelTrain, Rally, Demolish, Research, Work, Zone, Priority, Release, Animal }
-/// <summary>Áreas do mapa. As depois de <see cref="Pasture"/> só existem como comando: fazer cerca, fazer cercado e marcar animais.</summary>
-public enum ZoneKind : byte { None, Grow, Fruit, Chop, Fish, Pasture, Fence, Pen, Capture, Hunt }
+/// <summary>Áreas do mapa. As depois de <see cref="Pasture"/> só existem como comando: fazer cerca, fazer cercado, marcar animais e fazer ponte.</summary>
+public enum ZoneKind : byte { None, Grow, Fruit, Chop, Fish, Pasture, Fence, Pen, Capture, Hunt, Bridge }
 /// <summary>Tarefas que um aldeão livre escolhe sozinho.</summary>
 public enum Duty : byte { Build, Grow, Fruit, Fish, Chop, Mine, Study, Animals, Hunt }
-public enum BuildingGroup : byte { None, Housing, Production, Storage, Knowledge }
+public enum BuildingGroup : byte { None, Housing, Production, Storage, Knowledge, Water }
 
 /// <summary>
 /// Tudo o que um jogador pode fazer passa por aqui; a tela nunca altera o mundo diretamente.
@@ -28,7 +28,7 @@ public sealed record BuildingSpec(BuildingGroup Group, string Name, string Help,
 public static class Rules
 {
     public const int TicksPerSecond = 10;
-    public const int BaseCapacity = 10, MaxCapacity = 30, StraightStep = 4, DiagonalStep = 6;
+    public const int BaseCapacity = 10, MaxCapacity = 40, StraightStep = 4, DiagonalStep = 6;
     public const int TrainTicks = 100, MaxQueue = 5, MaxUnits = 60, StartUnits = 3;
     public const int AdvanceUnits = 8;
 
@@ -47,6 +47,7 @@ public static class Rules
         new(BuildingGroup.Production, "Oficina", "Todos os aldeões coletam mais rápido.", 3, 300, 0, 1, false, 0, 80, 60, 20),
         new(BuildingGroup.Production, "Mina", "Pedra e metal que não acabam, até 4 aldeões. Só em solo rochoso.", 2, 250, 0, 0, false, 0, 60, 0, 0),
         new(BuildingGroup.Knowledge, "Casa do saber", "Onde até 3 aldeões estudam a pesquisa escolhida.", 2, 150, 0, 0, false, 0, 40, 0, 0),
+        new(BuildingGroup.Water, "Cais", "Na margem. Faz até 3 barcos e recebe recursos.", 2, 200, 0, 0, true, 0, 60, 0, 0),
     ];
 
     public static BuildingSpec Of(BuildingKind kind) => Buildings[(int)kind];
@@ -89,6 +90,8 @@ public static class Rules
     public const int Builders = 3, DutyCount = 9;
 
     public const int FenceWork = 15, MaxFences = 800, TameWork = 30, HitWork = 12, ButcherWork = 5, CareWork = 25;
+    public const int BridgeWood = 2, BridgeWork = 25, BoatsPerDock = 3, BoatLoad = 10;
+    public static readonly int[] BoatCost = [0, 40, 0, 0];
     public const int ChildTicks = 4800, BirthEvery = 1800, BirthFood = 20;
 
     /// <summary>Na ordem de <see cref="Duty"/>.</summary>

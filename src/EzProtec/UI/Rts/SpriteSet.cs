@@ -96,6 +96,13 @@ internal sealed class SpriteSet
     /// <param name="links">Lados com outra cerca: 1 cima, 2 baixo, 4 esquerda, 8 direita.</param>
     public Sprite FenceOf(int links, bool done) => _fences[links + (done ? 16 : 0)] ??= (done ? Fence(links) : Faint(Fence(links), 0x70)).Enlarge(Scale);
 
+    private readonly Sprite?[] _bridges = new Sprite?[8];
+    private Sprite? _boatRight, _boatLeft;
+
+    /// <param name="ends">Lados onde a ponte termina na água e leva corrimão: 1 cima, 2 baixo.</param>
+    public Sprite BridgeOf(int ends, bool done) => _bridges[ends + (done ? 4 : 0)] ??= (done ? Bridge(ends) : Faint(Bridge(ends), 0x70)).Enlarge(Scale);
+    public Sprite BoatOf(bool left) => left ? _boatLeft ??= Boat().Flip().Enlarge(Scale) : _boatRight ??= Boat().Enlarge(Scale);
+
     /// <summary>Em cima do animal: 0 a capturar, 1 a caçar, 2 pronto para colher.</summary>
     public Sprite SignOf(int sign) => _signs[sign] ??= Sign(sign).Enlarge(Scale);
 
@@ -320,6 +327,7 @@ internal sealed class SpriteSet
         BuildingKind.Workshop => Workshop(team),
         BuildingKind.Mine => Mine(team),
         BuildingKind.School => School(team),
+        BuildingKind.Dock => Dock(team),
         _ => throw new ArgumentOutOfRangeException(nameof(kind)),
     };
 
@@ -642,6 +650,39 @@ internal sealed class SpriteSet
         if ((links & 8) != 0) { c.Box(10, 9, 7, 1, Wood[0]); c.Box(10, 12, 7, 1, Wood[1]); }
         c.Box(7, 6, 3, 9, Wood[1]); c.Box(7, 6, 1, 9, Wood[0]); c.Box(9, 7, 1, 8, Wood[2]); c.Box(7, 6, 3, 1, 0xE5C08E);
         return c.Outline().Done(1, 6);
+    }
+
+    private static Sprite Bridge(int ends)
+    {
+        var c = new PixelCanvas(TileWidth, TileHeight + 5);
+        for (var x = 0; x < TileWidth; x++) c.Box(x, 4, 1, TileHeight, x % 4 == 3 ? Wood[2] : (x / 4) % 2 == 0 ? Wood[0] : Wood[1]);
+        if ((ends & 1) != 0) { c.Box(0, 2, TileWidth, 1, Wood[0]); c.Box(0, 3, TileWidth, 1, 0x1B1420); c.Box(2, 0, 2, 5, Wood[1]); c.Box(10, 0, 2, 5, Wood[1]); }
+        if ((ends & 2) != 0) { c.Box(0, 13, TileWidth, 1, 0xE5C08E); c.Box(0, 14, TileWidth, 2, Wood[2]); c.Box(0, 16, TileWidth, 1, 0x1B1420); c.Box(2, 11, 2, 5, Wood[1]); c.Box(10, 11, 2, 5, Wood[1]); }
+        return c.Done(0, 4);
+    }
+
+    /// <summary>Visto de lado; cobre as pernas de quem está dentro.</summary>
+    private static Sprite Boat()
+    {
+        var c = new PixelCanvas(26, 12);
+        c.Box(2, 3, 22, 1, 0xE5C08E); c.Box(1, 1, 2, 3, Wood[1]); c.Box(23, 1, 2, 3, Wood[1]);
+        for (var j = 0; j < 5; j++) c.Box(2 + j, 4 + j, 22 - 2 * j, 1, j < 2 ? Wood[0] : j < 4 ? Wood[1] : Wood[2]);
+        c.Box(4, 5, 18, 1, Wood[2]);
+        return c.Outline().Shadow(13, 9.5, 11, 1.8).Done(5, 0);
+    }
+
+    /// <summary>Casa de barcos: telhado de tábuas, rede secando e um barco virado.</summary>
+    private static Sprite Dock(uint[] team)
+    {
+        var c = new PixelCanvas(34, 34);
+        for (var x = 1; x < 33; x++) c.Box(x, 25, 1, 5, Plank(x, 25));
+        for (var x = 7; x < 27; x++) c.Box(x, 15, 1, 11, x < 12 ? 0xB98050u : x < 20 ? 0xA06E44u : 0x8E5A36u);
+        c.Box(13, 18, 8, 8, 0x3A2630); c.Box(14, 22, 6, 3, 0x643C28); c.Box(14, 22, 6, 1, Wood[0]);
+        c.Taper(17, 5, 11, 7, 13, (x, j) => j % 4 == 3 ? team[2] : x < 17 ? team[0] : team[1]);
+        for (var i = 0; i < 7; i++) for (var j = 0; j < 8; j++) if ((i + j) % 3 == 0) c.Dot(25 + i, 17 + j, 0xE6E2D6);
+        c.Box(24, 16, 8, 1, Wood[1]); c.Box(31, 16, 1, 10, Wood[2]);
+        c.Box(3, 18, 2, 8, Wood[1]); c.Ball(4, 18, 2, 1.6, 0xF3EEE2, 0xD9463A);
+        return c.Outline().Shadow(17, 30, 15, 2.5).Done(1, 9);
     }
 
     private static Sprite Sign(int sign)

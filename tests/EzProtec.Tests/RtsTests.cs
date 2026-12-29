@@ -712,17 +712,22 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
         var world = Start(3, 2);
         Play(world, 0, 1500);
         var good = world.Save();
-        for (var i = 0; i < good.Length; i += 7) Assert.Throws<InvalidDataException>(() => World.Load(good[..i]));
+        var cores = new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) };
+        Parallel.For(0, (good.Length + 6) / 7, cores, i => Assert.Throws<InvalidDataException>(() => World.Load(good[..(i * 7)])));
         var random = new Random(5);
-        for (var i = 0; i < 600; i++)
+        var broken = Enumerable.Range(0, 600).Select(_ =>
         {
             var bad = (byte[])good.Clone();
             for (var n = random.Next(1, 4); n > 0; n--) bad[random.Next(bad.Length)] = (byte)random.Next(256);
+            return bad;
+        }).ToArray();
+        Parallel.ForEach(broken, cores, bad =>
+        {
             World loaded;
             try { loaded = World.Load(bad); }
-            catch (InvalidDataException) { continue; }
+            catch (InvalidDataException) { return; }
             Run(loaded, 30); // valores estranhos mas aceitos não podem derrubar a simulação
-        }
+        });
     }
 
     [Fact]
@@ -981,5 +986,159 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
         Assert.Equal(world.Save(), World.Load(world.Save()).Save());
         Run(world, 200);
         Assert.NotEmpty(world.Animals);
+    }
+
+    // ---------- Água ----------
+
+    /// <summary>Um cais pronto no lugar mais perto da vila, com o primeiro barco na água.</summary>
+    private static Building MakeDock(World world)
+    {
+        var p = world.Players[0];
+        world.Learn(0, Tech.Boats);
+        for (var ring = 3; ring < 90; ring++)
+            for (var y = p.SpotY - ring; y <= p.SpotY + ring; y++)
+                for (var x = p.SpotX - ring; x <= p.SpotX + ring; x++)
+                {
+                    if (Math.Max(Math.Abs(x - p.SpotX), Math.Abs(y - p.SpotY)) != ring || !world.CanPlace(0, BuildingKind.Dock, x, y)) continue;
+                    p.Stock[1] = 500;
+                    Assert.Null(world.Apply(0, new RtsCommand(CommandKind.Place, Ids(world), x, y, (int)BuildingKind.Dock)));
+                    var dock = world.BuildingAt(x, y)!;
+                    for (var i = 0; i < 3000 && !dock.Done; i++) world.Tick();
+                    Assert.True(dock.Done);
+                    Assert.Null(world.Apply(0, new RtsCommand(CommandKind.Train, Arg: dock.Id)));
+                    Run(world, Rules.TrainTicks + 5);
+                    Assert.Single(world.Boats);
+                    return dock;
+                }
+        throw new InvalidOperationException("sem margem");
+    }
+
+    [Fact]
+    public void Cais_so_na_margem_com_pesquisa_e_ate_tres_barcos()
+    {
+        var world = Start();
+        var p = world.Players[0];
+        p.Stock[1] = 1000;
+        for (var i = 0; i < World.Size * World.Size; i++) Assert.False(world.CanPlace(0, BuildingKind.Dock, i % World.Size, i / World.Size));
+        var dock = MakeDock(world);
+        p.Stock[1] = 1000;
+        for (var i = 0; i < 2; i++) Assert.Null(world.Apply(0, new RtsCommand(CommandKind.Train, Arg: dock.Id)));
+        Assert.Equal(1000 - 2 * Rules.BoatCost[1], p.Stock[1]);
+        Assert.NotNull(world.Apply(0, new RtsCommand(CommandKind.Train, Arg: dock.Id)));
+        Assert.Null(world.Apply(0, new RtsCommand(CommandKind.CancelTrain, Arg: dock.Id)));
+        Assert.Equal(1000 - Rules.BoatCost[1], p.Stock[1]);
+        Run(world, 300);
+        Assert.Equal(2, world.Boats.Count);
+        Assert.All(world.Boats, b => Assert.True(world.GroundAt(b.X, b.Y) >= Ground.Shallow));
+        Assert.Equal(2, world.Boats.Select(b => (b.X, b.Y)).Distinct().Count());
+    }
+
+    [Fact]
+    public void Quem_esta_livre_pesca_de_barco_no_fundo_e_entrega_no_cais()
+    {
+        var world = Start();
+        var dock = MakeDock(world);
+        var p = world.Players[0];
+        var boat = world.Boats[0];
+        Assert.Null(world.Apply(0, new RtsCommand(CommandKind.Zone, X: Math.Max(0, boat.X - 18), Y: Math.Max(0, boat.Y - 18), Arg: (int)ZoneKind.Fish, X2: Math.Min(World.Size - 1, boat.X + 18), Y2: Math.Min(World.Size - 1, boat.Y + 18))));
+        world.Apply(0, new RtsCommand(CommandKind.Release, Ids(world)));
+        bool deep = false, delivered = false;
+        for (var i = 0; i < 6000; i++)
+        {
+            var food = p.Stock[0];
+            var sailors = world.Units.Where(u => u.Boat != 0).Select(u => (u, u.Amount)).ToArray();
+            world.Tick();
+            foreach (var (u, amount) in sailors)
+            {
+                if (u.Boat != 0) Assert.True((u.X, u.Y) == (boat.X, boat.Y) && world.GroundAt(u.X, u.Y) >= Ground.Shallow && boat.Captain == u.Id);
+                deep |= u.Working && u.Boat != 0 && Enumerable.Range(0, 9).All(k => !world.CanWalk(u.X + k % 3 - 1, u.Y + k / 3 - 1));
+                delivered |= u.Boat != 0 && amount >= 20 && u.Amount == 0 && p.Stock[0] >= food + 15;
+            }
+        }
+        Assert.True(deep && delivered, $"fundo {deep}, entregou {delivered}");
+        // Sem ter mais o que pescar, volta à terra.
+        Assert.Null(world.Apply(0, new RtsCommand(CommandKind.Zone, X: 0, Y: 0, Arg: 0, X2: World.Size - 1, Y2: World.Size - 1)));
+        Run(world, 1500);
+        Assert.All(world.Units, u => Assert.Equal(0, u.Boat));
+        Assert.Equal(0, boat.Captain);
+    }
+
+    [Fact]
+    public void Barco_atravessa_a_agua_e_deixa_a_pessoa_do_outro_lado()
+    {
+        var world = Start();
+        MakeDock(world);
+        var boat = world.Boats[0];
+        var u = world.Units[0];
+        Assert.Null(world.Apply(0, new RtsCommand(CommandKind.Order, [u.Id], boat.X, boat.Y)));
+        for (var i = 0; i < 1500 && u.Boat == 0; i++) world.Tick();
+        Assert.Equal(boat.Id, u.Boat);
+        Run(world, 200);
+        Assert.Equal(boat.Id, u.Boat); // espera ordens
+        // A margem mais distante deste lago.
+        var goal = (from y in Enumerable.Range(0, World.Size) from x in Enumerable.Range(0, World.Size)
+                    where world.CanWalk(x, y) && Math.Abs(x - boat.X) + Math.Abs(y - boat.Y) is > 12 and < 40 && world.Inland(x, y, boat) orderby -Math.Abs(x - boat.X) - Math.Abs(y - boat.Y) select (x, y)).First();
+        Assert.Null(world.Apply(0, new RtsCommand(CommandKind.Order, [u.Id], goal.x, goal.y)));
+        var copy = World.Load(world.Save()); // salvar com alguém embarcado
+        Assert.Equal(world.Save(), copy.Save());
+        for (var i = 0; i < 3000 && (u.X, u.Y) != goal; i++) world.Tick();
+        Assert.Equal((goal, 0, 0), ((u.X, u.Y), u.Boat, boat.Captain));
+        Assert.InRange(Math.Max(Math.Abs(boat.X - goal.x), Math.Abs(boat.Y - goal.y)), 0, 3);
+    }
+
+    [Fact]
+    public void Ponte_atravessa_a_agua_so_para_pessoas()
+    {
+        var world = Start();
+        var p = world.Players[0];
+        // O trecho reto de água mais perto da vila, com terra dos dois lados.
+        var (x, y, length) = (from cy in Enumerable.Range(p.SpotY - 40, 80) from cx in Enumerable.Range(p.SpotX - 40, 80)
+                              where World.Inside(cx, cy) && World.Inside(cx + 12, cy) && world.CanWalk(cx, cy) && world.GroundAt(cx + 1, cy) >= Ground.Shallow
+                              let wide = Enumerable.Range(1, 11).TakeWhile(i => world.GroundAt(cx + i, cy) >= Ground.Shallow).Count()
+                              where wide is > 1 and < 9 && world.CanWalk(cx + wide + 1, cy)
+                              orderby Math.Abs(cx - p.SpotX) + Math.Abs(cy - p.SpotY) select (cx, cy, wide)).First();
+        var command = new RtsCommand(CommandKind.Zone, X: x + 1, Y: y, Arg: (int)ZoneKind.Bridge, X2: x + length, Y2: y);
+        p.Stock[1] = 100;
+        Assert.NotNull(world.Apply(0, command));
+        world.Learn(0, Tech.Bridges);
+        p.Stock[1] = 1;
+        Assert.NotNull(world.Apply(0, command));
+        Assert.NotNull(world.Apply(0, command with { X = p.SpotX, Y = p.SpotY + 3, X2 = p.SpotX, Y2 = p.SpotY + 3 }));
+        p.Stock[1] = 100;
+        Assert.Null(world.Apply(0, command));
+        Assert.Equal(100 - length * Rules.BridgeWood, p.Stock[1]);
+        Assert.False(world.CanWalk(x + 1, y));
+        for (var i = 0; i < 4000 && p.Planned.Count > 0; i++) world.Tick();
+        Assert.Empty(p.Planned);
+        for (var i = 1; i <= length; i++) Assert.True(world.CanWalk(x + i, y) && !world.CanGraze(x + i, y) && world.BridgeAt(x + i, y) == 2);
+        // Com alguém em cima, não some.
+        var u = world.Units[0];
+        world.Apply(0, new RtsCommand(CommandKind.Order, [u.Id], x + 1, y));
+        for (var i = 0; i < 2000 && (u.X, u.Y) != (x + 1, y); i++) world.Tick();
+        Assert.Equal((x + 1, y), (u.X, u.Y));
+        world.Apply(0, new RtsCommand(CommandKind.Stop, [u.Id]));
+        var erase = command with { Arg = 0 };
+        Assert.Null(world.Apply(0, erase));
+        Assert.Equal(2, world.BridgeAt(x + 1, y));
+        Assert.Equal(world.Save(), World.Load(world.Save()).Save());
+        world.Apply(0, new RtsCommand(CommandKind.Order, Ids(world), p.SpotX, p.SpotY + 3));
+        Run(world, 1500);
+        Assert.Null(world.Apply(0, erase));
+        Assert.Equal(0, world.BridgeAt(x + 1, y));
+    }
+
+    /// <summary>Gravada antes dos barcos, com cercado, animais e uma pesquisa em curso.</summary>
+    private const string VillageWithoutBoats = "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";
+
+    [Fact]
+    public void Vila_sem_barcos_abre_com_cercado_e_animais()
+    {
+        var world = World.Load(Convert.FromBase64String(VillageWithoutBoats));
+        var p = world.Players[0];
+        Assert.True(p.Knows(Tech.Ropes) && !p.Knows(Tech.Boats) && p.Research == Tech.Bows);
+        Assert.Equal((26, 24, 3), (p.Fences.Count, world.Animals.Count, world.Units.Count));
+        Assert.Empty(world.Boats);
+        Assert.Equal(world.Save(), World.Load(world.Save()).Save());
+        Run(world, 500);
     }
 }

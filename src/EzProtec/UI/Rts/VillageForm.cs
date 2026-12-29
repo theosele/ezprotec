@@ -48,7 +48,7 @@ internal sealed class VillageForm : GuardedForm
         "Rocha: quanto mais laranja, mais metal; quanto mais cinza, mais pedra.", "Amarelo: cardumes. Azul-escuro: água funda.\nPescar demais em um lugar faz os peixes demorarem mais a voltar.",
         "Arraste para marcar. Quem está livre trabalha nelas sozinho.",
     ];
-    private static readonly string[] Groups = ["", "Moradia", "Produção", "Armazenamento", "Conhecimento"]; // na ordem de BuildingGroup
+    private static readonly string[] Groups = ["", "Moradia", "Produção", "Armazenamento", "Conhecimento", "Água"]; // na ordem de BuildingGroup
     private int _tab, _page;
     private BuildingGroup _group;
     private readonly Dictionary<BuildingKind, Bitmap> _pictures = [];
@@ -434,9 +434,16 @@ internal sealed class VillageForm : GuardedForm
     private PanelAction[] BuildActions(Player me)
     {
         var kinds = Enumerable.Range(0, Rules.BuildingCount).Select(i => (BuildingKind)i);
+        if (_group == BuildingGroup.Water)
+            return
+            [
+                BuildAction(me, BuildingKind.Dock),
+                AreaTool("Ponte", ZoneKind.Bridge, $"{Rules.BridgeWood} madeira por casa", "Arraste sobre a água, de margem a margem. As pessoas atravessam; os animais, só pela corda.", GameIcon.Bridge, me.Knows(Tech.Bridges) ? null : "Precisa da pesquisa Pontes."),
+                AreaTool("Apagar", ZoneKind.None, "Tira pontes e cercas", "O que ainda não foi feito devolve a madeira.", GameIcon.Erase),
+            ];
         if (_group != BuildingGroup.None) return [.. kinds.Where(k => Rules.Of(k).Group == _group).Select(k => BuildAction(me, k))];
         return [.. kinds.Where(k => Rules.Of(k).Group != BuildingGroup.None).GroupBy(k => Rules.Of(k).Group).OrderBy(g => g.Key).Select(g =>
-            new PanelAction(Groups[(int)g.Key], g.Count() == 1 ? "1 construção" : $"{g.Count()} construções", string.Join(", ", g.Select(k => Rules.Of(k).Name)) + ".", null,
+            new PanelAction(Groups[(int)g.Key], g.Key == BuildingGroup.Water ? "Cais e pontes" : g.Count() == 1 ? "1 construção" : $"{g.Count()} construções", string.Join(", ", g.Select(k => Rules.Of(k).Name)) + (g.Key == BuildingGroup.Water ? " e pontes." : "."), null,
                 () => { _group = g.Key; ShowPanels(); }, Icon: PictureOf(g.First())))];
     }
 
@@ -498,14 +505,18 @@ internal sealed class VillageForm : GuardedForm
 
     private int _lastWild;
 
+    /// <summary>Botão que liga uma ferramenta de arrastar no mapa.</summary>
+    private PanelAction AreaTool(string name, ZoneKind kind, string detail, string help, GameIcon icon, string? problem = null) => new(name, _map.Zoning == kind ? "Arraste no mapa" : detail, help + " Botão direito ou Esc termina.", problem, () =>
+    {
+        if (problem is not null) { Tell(problem); return; }
+        if (_map.Zoning == kind) _map.DropTool(); else _map.StartZoning(kind);
+        _moved = true;
+        ShowPanels();
+    }, Icon: IconOf(icon));
+
     private PanelAction[] AnimalActions()
     {
-        PanelAction Of(string name, ZoneKind kind, string detail, string help, GameIcon icon) => new(name, _map.Zoning == kind ? "Arraste no mapa" : detail, help + " Botão direito ou Esc termina.", null, () =>
-        {
-            if (_map.Zoning == kind) _map.DropTool(); else _map.StartZoning(kind);
-            _moved = true;
-            ShowPanels();
-        }, Icon: IconOf(icon));
+        PanelAction Of(string name, ZoneKind kind, string detail, string help, GameIcon icon) => AreaTool(name, kind, detail, help, icon);
         return
         [
             Of("Capturar", ZoneKind.Capture, "Marca selvagens", "Alguém vai até eles, atrai com comida e traz pela corda.", GameIcon.Rope), Of("Caçar", ZoneKind.Hunt, "Marca selvagens", "Dá carne e couro na hora.", GameIcon.Bow),
@@ -668,16 +679,17 @@ internal sealed class VillageForm : GuardedForm
         [.. Enumerable.Range(0, Techs.Count).Select(i => (Tech)i).Where(t => !me.Knows(t) && Techs.Of(t).Needs.All(me.Knows)).Take(8).Select(t => new PanelAction(Techs.Of(t).Name,
             me.Research == t ? "Estudando" : Price(Techs.Of(t).Cost), Techs.Of(t).Help, _world.WhyNotResearch(_me, t), () => Study(t), Icon: IconOf(TechTree.IconFor(t))))];
 
-    private static string Describe(Unit u)
+    private string Describe(Unit u)
     {
         var doing = u.Returning ? "Levando para a vila" : u.Order switch
         {
             Order.Move => "Andando", Order.Build => "Construindo", Order.Tend => "Cuidando da plantação", Order.Mine => "Trabalhando na mina", Order.Study => "Estudando",
-            Order.Fence => "Fazendo a cerca", Order.Capture => "Buscando um animal", Order.Hunt => "Caçando", Order.Care => "Cuidando dos animais",
+            Order.Board => "Indo para o barco", Order.Fence => _world.BridgeAt(u.Target % World.Size, u.Target / World.Size) > 0 ? "Fazendo a ponte" : "Fazendo a cerca", Order.Capture => "Buscando um animal", Order.Hunt => "Caçando", Order.Care => "Cuidando dos animais",
             Order.Gather when u.Wants == NodeKind.Fish => "Pescando", Order.Gather => "Coletando " + Rules.ResourceNames[(int)Rules.Yields(u.Wants)].ToLowerInvariant(),
             _ => u.Holding ? "Esperando ordens" : "À toa",
         };
         if (u.Auto) doing += " por conta própria";
+        if (u.Boat != 0) doing += ", de barco";
         if (u.Child) doing = $"Criança, cresce em {(u.Growth + 599) / 600} min\n" + doing;
         if (u.Amount > 0) doing += $"\nCarrega {u.Amount} de {Rules.ResourceNames[(int)u.Carrying].ToLowerInvariant()}";
         return u.Hungry ? doing + "\nCom fome: trabalha na metade da velocidade" : doing;
@@ -689,7 +701,7 @@ internal sealed class VillageForm : GuardedForm
     private PanelAction BuildAction(Player me, BuildingKind kind)
     {
         var spec = Rules.Of(kind);
-        var problem = spec.Era > me.Era ? $"Precisa da era {Rules.Eras[spec.Era]}." : me.CanPay(spec.Cost) ? null : "Faltam recursos.";
+        var problem = spec.Era > me.Era ? $"Precisa da era {Rules.Eras[spec.Era]}." : kind == BuildingKind.Dock && !me.Knows(Tech.Boats) ? "Precisa da pesquisa Barcos." : me.CanPay(spec.Cost) ? null : "Faltam recursos.";
         return new PanelAction(spec.Name, spec.Era > me.Era ? $"Era {Rules.Eras[spec.Era]}" : Price(spec.Cost), spec.Help, problem, () =>
         {
             if (problem is not null) Tell(problem);
@@ -719,10 +731,16 @@ internal sealed class VillageForm : GuardedForm
         {
             BuildingKind.Mine => $"Trabalhando: {_world.WorkersOf(b)} de {_world.RoomFor(b)}\nDá {_world.MetalAt(b.X, b.Y)}% metal e {100 - _world.MetalAt(b.X, b.Y)}% pedra.",
             BuildingKind.School => $"Estudando: {_world.WorkersOf(b)} de {_world.RoomFor(b)}\n{Studying(me).Text}",
+            BuildingKind.Dock => $"Barcos da vila: {_world.BoatsOf(_me)} de {_world.DocksOf(_me) * Rules.BoatsPerDock}\n" + (b.Queue > 0 ? $"Fazendo barcos: {b.Queue}" : "Marque uma área de pesca no lago, ou mande alguém clicar no barco."),
             _ => b.Spec.Help,
         };
+        PanelAction[] boats = b is not { Done: true, Kind: BuildingKind.Dock } ? [] :
+        [
+            new("Fazer barco", Price(Rules.BoatCost), "Leva uma pessoa e mais carga.", _world.BoatsOf(_me) + b.Queue >= _world.DocksOf(_me) * Rules.BoatsPerDock ? $"Cada cais comporta {Rules.BoatsPerDock} barcos." : me.CanPay(Rules.BoatCost) ? null : "Faltam recursos.",
+                () => Do(new RtsCommand(CommandKind.Train, Arg: b.Id)), Icon: IconOf(GameIcon.Boat)),
+        ];
         _panel.Show(name, b.Done ? about : $"Em obras: {b.Work * 100 / b.Spec.Work}%\nMais aldeões terminam mais rápido.", Tabs, -1, "",
-            [new PanelAction(b.Done ? "Demolir" : "Cancelar obra", b.Done ? "Não devolve nada" : "Devolve tudo", b.Done ? "Remove a construção." : "Desiste da construção.", null, () => Demolish(b), Icon: IconOf(GameIcon.Demolish))]);
+            [.. boats, new PanelAction(b.Done ? "Demolir" : "Cancelar obra", b.Done ? "Não devolve nada" : "Devolve tudo", b.Done ? "Remove a construção." : "Desiste da construção.", null, () => Demolish(b), Icon: IconOf(GameIcon.Demolish))]);
     }
 
     private void Demolish(Building b)
@@ -782,7 +800,7 @@ internal sealed class VillageForm : GuardedForm
         var before = _paused;
         _paused = true;
         Dialogs.Notice(this, "Botão esquerdo: escolher, ou arrastar para escolher vários\nBotão direito: mandar coletar, construir ou andar\n" +
-            "Dois cliques em um aldeão: escolher todos na tela\nSetas, WASD, borda da tela ou botão do meio: mover a câmera\nRoda do mouse: aproximar\nAba Áreas: arraste para marcar; quem está livre trabalha nelas sozinho\nAba Animais: faça um cercado e marque quem capturar; as pessoas pulam a cerca, os animais não\n\n" +
+            "Dois cliques em um aldeão: escolher todos na tela\nSetas, WASD, borda da tela ou botão do meio: mover a câmera\nRoda do mouse: aproximar\nAba Áreas: arraste para marcar; quem está livre trabalha nelas sozinho\nAba Animais: faça um cercado e marque quem capturar; as pessoas pulam a cerca, os animais não\nBotão direito em um barco: embarcar; em terra, desembarcar\n\n" +
             "1 a 9: botões do painel\nQ e E: trocar de aba\nShift ao construir: colocar várias\nTab: próximo aldeão à toa\nH: voltar para o centro da vila\nX: parar e esperar ordens\nDelete: demolir\nP: pausar\n" +
             "F5: trocar o fundo pela tela de agora\nF6: passar para a outra tela\nF11: trocar entre Overlay e Janela\nCtrl+roda do mouse: transparência\nCtrl+N: mundo novo\nEsc: cancelar ou voltar; sem nada escolhido, fechar\n\nA vila é salva sozinha a cada minuto e ao fechar.");
         _paused = before;

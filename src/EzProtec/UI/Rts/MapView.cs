@@ -262,9 +262,18 @@ internal sealed class MapView : Control
             {
                 int x = tile % World.Size, y = tile / World.Size;
                 if (x < left || x > right || y < top || y > bottom) continue;
+                if (World.BridgeAt(x, y) is > 0 and var bridge)
+                {
+                    int End(int ny, int bit) => World.Inside(x, ny) && World.GroundAt(x, ny) >= Ground.Shallow && World.BridgeAt(x, ny) == 0 ? bit : 0;
+                    Add(0, _sprites.BridgeOf(End(y - 1, 1) | End(y + 1, 2), bridge == 2), x * tw, y * th);
+                    continue;
+                }
                 int Joined(int nx, int ny, int bit) => World.FenceAt(nx, ny) > 0 ? bit : 0;
                 Add((y + 1) * th - 2 * Zoom, _sprites.FenceOf(Joined(x, y - 1, 1) | Joined(x, y + 1, 2) | Joined(x - 1, y, 4) | Joined(x + 1, y, 8), World.FenceAt(x, y) == 2), x * tw, y * th);
             }
+
+        foreach (var b in World.Boats)
+            if (b.Captain == 0 && b.X >= left && b.X <= right && b.Y >= top && b.Y <= bottom) Add((b.Y + 1) * th, _sprites.BoatOf(b.Id % 2 == 0), b.X * tw, b.Y * th + 2 * Zoom);
 
         Lively = false;
         foreach (var a in World.Animals)
@@ -283,6 +292,7 @@ internal sealed class MapView : Control
             var (x, y) = PlaceOf(u, between);
             if (Selected.Contains(u.Id)) Add(y + th - 1, _sprites.Ring, x, y);
             Add(y + th, _sprites.Villager(u.Owner, World.PersonOf(u), PoseOf(u), FacesLeft(u), u.Child), x, y, 1);
+            if (u.Boat != 0) Add(y + th, _sprites.BoatOf(FacesLeft(u)), x, y + 5 * Zoom, 2); // por cima das pernas
             if (u.Hungry && u.Owner == Me) Add(y + th, _sprites.Hungry, x, y, 1);
         }
         _pieces.Sort(static (a, b) => a.Order.CompareTo(b.Order));
@@ -298,7 +308,7 @@ internal sealed class MapView : Control
     }
 
     /// <summary>Por <see cref="ZoneKind"/>; None é o apagador.</summary>
-    private static readonly uint[] ZoneColors = [0xFF4040, 0xF0C030, 0xF0508C, 0x2FA84F, 0x30C8F0, 0xB8E06A, 0xD9A06A, 0xD9A06A, 0xFFE0A0, 0xFF5040];
+    private static readonly uint[] ZoneColors = [0xFF4040, 0xF0C030, 0xF0508C, 0x2FA84F, 0x30C8F0, 0xB8E06A, 0xD9A06A, 0xD9A06A, 0xFFE0A0, 0xFF5040, 0xE5C08E];
 
     /// <summary>Cor da casa no visualizador, ou 0 para deixar como está.</summary>
     public static uint LensColor(World world, Lens lens, int x, int y)

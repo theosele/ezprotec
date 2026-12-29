@@ -301,7 +301,7 @@ internal sealed class Minimap : VillageControl
         {
             var row = new Span<uint>((byte*)data.Scan0 + y * data.Stride, World.Size);
             for (var x = 0; x < World.Size; x++)
-                row[x] = MapView.LensColor(world, _lens, x, y) is > 0 and var paint && world.BuildingAt(x, y) is null ? 0xFF000000 | paint : PixelCanvas.Soften(0xFF000000 | (world.BuildingAt(x, y) is { } b ? SpriteSet.Teams[b.Owner][1] : world.NodeAt(x, y) switch
+                row[x] = MapView.LensColor(world, _lens, x, y) is > 0 and var paint && world.BuildingAt(x, y) is null ? 0xFF000000 | paint : PixelCanvas.Soften(0xFF000000 | (world.BuildingAt(x, y) is { } b ? SpriteSet.Teams[b.Owner][1] : world.BridgeAt(x, y) == 2 ? 0xC79A6Bu : world.NodeAt(x, y) switch
                 {
                     NodeKind.Tree => 0x2F6B3Au, NodeKind.Berry => 0xE8436Au, NodeKind.Stone => 0xC4C9D0u, NodeKind.Metal => 0xF2B33Du, NodeKind.Fruit => 0xF08A2Cu,
                     _ => world.GroundAt(x, y) switch

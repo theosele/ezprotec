@@ -127,9 +127,16 @@ public sealed partial class World
     /// <summary>O que só foi planejado devolve a madeira.</summary>
     private void EraseFences(int player, int x1, int y1, int x2, int y2)
     {
+        var crossing = Units.Exists(u => u.Boat == 0 && BridgeAt(u.X, u.Y) == 2);
         foreach (var tile in Players[player].Fences.Where(t => t % Size >= x1 && t % Size <= x2 && t / Size >= y1 && t / Size <= y2).ToArray())
         {
-            if ((_fence[tile] & 3) == 1) Players[player].Stock[(int)Resource.Wood]++;
+            var bridge = _ground[tile] >= Ground.Shallow;
+            if (bridge && crossing && (_fence[tile] & 3) == 2)
+            {
+                Notices.Add((player, "Há gente em uma ponte. Espere atravessarem para tirar."));
+                return;
+            }
+            if ((_fence[tile] & 3) == 1) Players[player].Stock[(int)Resource.Wood] += bridge ? Rules.BridgeWood : 1;
             SetFence(tile, player, 0);
         }
     }
@@ -148,9 +155,11 @@ public sealed partial class World
         }
         u.Working = true;
         u.Tried = false;
-        if ((u.Work += Effort(u, Duty.Build)) < (_amounts[tile] > 0 ? 3 * Rules.FenceWork : Rules.FenceWork)) return;
+        var bridge = _ground[tile] >= Ground.Shallow;
+        if ((u.Work += Effort(u, Duty.Build)) < (bridge ? Rules.BridgeWork : _amounts[tile] > 0 ? 3 * Rules.FenceWork : Rules.FenceWork)) return;
         if (_amounts[tile] > 0) { _amounts[tile] = 1; Take(tile); }
         SetFence(tile, u.Owner, 2);
+        if (bridge) _unreachable.Clear(); // abriu caminho
         MapVersion++;
         if (Players[u.Owner].Planned.Count == 0) CheckPens();
         NextFence(u);
@@ -159,7 +168,7 @@ public sealed partial class World
     /// <summary>Quem foi mandado fazer a cerca segue por ela; quem está livre escolhe de novo.</summary>
     private void NextFence(Unit u)
     {
-        var near = Players[u.Owner].Planned.Where(t => PathFinder.Distance(t % Size - u.X, t / Size - u.Y) < 150).DefaultIfEmpty(-1)
+        var near = Players[u.Owner].Planned.Where(t => Approachable(t) && PathFinder.Distance(t % Size - u.X, t / Size - u.Y) < 150).DefaultIfEmpty(-1)
             .MinBy(t => t < 0 ? 0 : PathFinder.Distance(t % Size - u.X, t / Size - u.Y));
         if (u.Auto || near < 0) Rest(u); else Give(u, Order.Fence, near);
     }
@@ -560,7 +569,7 @@ public sealed partial class World
 
     // ---------- Crianças ----------
 
-    private int CapacityOf(Unit u) => u.Child ? Players[u.Owner].Capacity / 2 : Players[u.Owner].Capacity;
+    private int CapacityOf(Unit u) => (u.Child ? Players[u.Owner].Capacity / 2 : Players[u.Owner].Capacity) + (u.Boat != 0 ? Rules.BoatLoad : 0);
 
     /// <summary>Com casa, espaço e comida sobrando, nascem crianças.</summary>
     private void CheckFamilies()
