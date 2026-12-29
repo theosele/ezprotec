@@ -85,7 +85,7 @@ internal sealed partial class MainForm : GuardedForm, IThemed
         _list.Opened += OpenChat;
         _list.MenuRequested += (id, at) => { _menuId = id; _chatMenu.Show(_list, at); };
         _avatars.Changed += () => { _profile.Invalidate(); _info.Invalidate(); _list.Invalidate(); face.Invalidate(); foreach (var chat in _chats.Values) Theme.Refresh(chat); };
-        // Os painéis vêm primeiro para ficarem por cima.
+        // Os painéis vêm primeiro para ficarem por cima. Não use BringToFront: passariam na frente do aviso que cobre a janela sem proteção.
         Controls.AddRange([_profile, _info, _search, _filter, _list, _new, _more, _railChats, _railBrowser, _railSettings, _railFace]);
 
         var trayMenu = Theme.Menu();
@@ -349,7 +349,7 @@ internal sealed partial class MainForm : GuardedForm, IThemed
         PerformLayout();
         _railChats.Checked = !visible;
         _railChats.Invalidate();
-        if (visible) { _profile.BringToFront(); _profile.Focus(); }
+        if (visible) _profile.Focus();
     }
 
     private void FillProfile()
@@ -371,7 +371,7 @@ internal sealed partial class MainForm : GuardedForm, IThemed
         _info.Visible = _infoOpen = visible;
         PerformLayout();
         Invalidate();
-        if (visible) { _info.BringToFront(); _info.Focus(); }
+        if (visible) _info.Focus();
         else if (_open is { } id && _chats.TryGetValue(id, out var chat)) chat.FocusInput();
     }
 

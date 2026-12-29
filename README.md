@@ -7,24 +7,24 @@ Um único `.exe` nativo, com o .NET embutido. Não há servidor: os computadores
 
 1. Copie `dist\EzProtec.exe` para cada PC (Windows 10 2004 ou mais novo, 64 bits) e abra.
 2. Crie um PIN de 4 a 8 números e informe seu nome. Se o Firewall do Windows perguntar, permita em **redes privadas**.
-3. Quem está com o EzProtec aberto aparece em "Outras pessoas na rede". Dois cliques abrem a conversa;
+3. Quem está com o EzProtec aberto aparece em "Outras pessoas na rede". Um clique abre a conversa;
    ao enviar a primeira mensagem, a pessoa entra nos seus contatos.
-4. Clique em **Verificar** e compare o código com a pessoa, pessoalmente ou por telefone.
+4. Clique no aviso de criptografia no começo da conversa e compare o código com a pessoa, pessoalmente ou por telefone.
 
-Fechar a janela deixa o programa perto do relógio, recebendo mensagens. Para encerrar: Sistema > Sair.
+Fechar a janela deixa o programa perto do relógio, recebendo mensagens. Para encerrar: Configurações > Sair.
 O programa não fica na barra de tarefas: minimizar também o esconde perto do relógio. O ícone ali ganha um ponto vermelho
 quando há algo não lido, e o Windows mostra uma notificação. Notificações aparecem em capturas de tela, por isso não trazem nome
-nem texto; para desligar, desmarque Sistema > Mostrar notificações do Windows.
+nem texto; para desligar, desmarque Configurações > Mostrar notificações do Windows.
 Mensagens para quem está off-line ficam guardadas no seu PC e seguem quando os dois estiverem abertos.
 
 ### PIN
 
-O PIN é pedido sempre que o EzProtec é aberto (não ao voltar do ícone perto do relógio). Para trocar, use Sistema > Alterar PIN.
+O PIN é pedido sempre que o EzProtec é aberto (não ao voltar do ícone perto do relógio). Para trocar, use Configurações > Alterar PIN.
 Quem esquecer só pode redefinir, e isso **apaga** histórico, contatos, grupos, arquivos e configurações deste computador.
 
 ### Grupos
 
-Sistema > Novo grupo. Só quem criou muda o nome e os participantes, até 50 pessoas; qualquer um pode sair.
+Botão **+** > Novo grupo. Só quem criou muda o nome e os participantes, até 50 pessoas; qualquer um pode sair.
 Não há servidor: cada mensagem vai direto para cada pessoa, e quem está off-line recebe quando ela e quem escreveu estiverem abertos.
 Os participantes precisam alcançar uns aos outros na rede.
 
@@ -45,9 +45,9 @@ O recorde é a maior troca de bola com cada contato. Os dois precisam da versão
 
 O EzProtec procura versões novas neste repositório do GitHub ao abrir e a cada 6 horas, e baixa sozinho.
 A troca acontece quando ele está escondido perto do relógio, sem janelas abertas; para não esperar, clique no aviso no rodapé
-ou use Ajuda > Procurar atualização. Nome, contatos e conversas continuam, e o PIN não é pedido de novo nesse reinício.
+ou use ⋮ > Procurar atualização. Nome, contatos e conversas continuam, e o PIN não é pedido de novo nesse reinício.
 
-Ajuda > Origem das atualizações troca o repositório do GitHub usado (`dono/repositório`); vazio volta ao padrão.
+⋮ > Origem das atualizações troca o repositório do GitHub usado (`dono/repositório`); vazio volta ao padrão.
 O repositório precisa ter uma Release com o `EzProtec.exe`. Use só um em que você confia, porque a instalação é automática.
 
 Em PCs sem internet, abra o `EzProtec.exe` novo com o antigo aberto e clique em **Atualizar**.
@@ -57,21 +57,21 @@ na mesma pasta. O Windows pode pedir a permissão de rede outra vez, e atalhos p
 
 ### Navegador protegido
 
-Sistema > Navegador protegido abre páginas em uma janela que não aparece em capturas. Usa o Edge WebView2 do próprio
+Configurações > Navegador protegido abre páginas em uma janela que não aparece em capturas. Usa o Edge WebView2 do próprio
 Windows (já vem no 11; em alguns PCs com Windows 10 precisa ser instalado). Digite um endereço ou uma busca.
 Páginas não podem usar câmera, microfone, localização nem notificações. 
-Os logins podem ser tratados de dois jeitos, em Sistema > Usar navegador em modo privado:
+Os logins podem ser tratados de dois jeitos, em Configurações > Usar navegador em modo privado:
 
 - **Desmarcado (padrão):** os logins ficam salvos. Com o navegador fechado, cookies e histórico ficam em um arquivo cifrado com o PIN.
   Com ele aberto, ficam em uma pasta comum protegida só pela conta do Windows; um programa malicioso no PC poderia lê-los.
 - **Marcado:** apaga tudo o que estava salvo, e nada novo é guardado depois de fechar. Arquivos baixados continuam no PC.
 
-Sistema > Apagar logins do navegador limpa os dados sem mudar o modo.
+Configurações > Apagar logins do navegador limpa os dados sem mudar o modo.
 Diálogos do próprio Windows, como o de escolher um arquivo para enviar, não são protegidos.
 
 ### Corrigir hora
 
-Sistema > Corrigir hora muda o relógio do Windows para 19h. Clicar de novo volta para a hora original mais o tempo que passou.
+Configurações > Corrigir hora muda o relógio do Windows para 19h. Clicar de novo volta para a hora original mais o tempo que passou.
 O Windows pede confirmação de administrador no primeiro uso a cada vez que o EzProtec é aberto.
 Fechar o EzProtec **não** desfaz a mudança: a opção continua marcada e pode ser desfeita depois, até após reiniciar o PC.
 Enquanto a hora está mudada, as mensagens enviadas e os outros programas também usam a hora alterada.
@@ -85,7 +85,7 @@ rode uma vez em um PowerShell **como administrador**, ajustando o caminho:
 New-NetFirewallRule -DisplayName EzProtec -Direction Inbound -Action Allow -Program "C:\EzProtec\EzProtec.exe" -Profile Private,Domain -RemoteAddress LocalSubnet
 ```
 
-Entre sub-redes ou VLANs diferentes o broadcast não passa: use Sistema > Conectar por endereço IP
+Entre sub-redes ou VLANs diferentes o broadcast não passa: use **+** > Conectar por endereço IP
 (e troque `LocalSubnet` pela faixa da outra rede). Wi-Fi com "isolamento de clientes" impede a conexão.
 
 ## Segurança
