@@ -1,0 +1,359 @@
+namespace EzProtec.Core.Rts;
+
+public sealed class Player(string key, string name, int spotX, int spotY)
+{
+    /// <summary>Identidade no EzProtec.</summary>
+    public string Key => key;
+    public string Name { get; set; } = name;
+    public int SpotX => spotX;
+    public int SpotY => spotY;
+    public int[] Stock { get; } = new int[4];
+    public int Era { get; internal set; }
+
+    // Contados a partir das unidades e construções; não vão para o save.
+    public int Units { get; internal set; }
+    public int Room { get; internal set; }
+    public bool Workshop { get; internal set; }
+    internal List<Building> DropOffs { get; } = [];
+
+    public bool CanPay(int[] cost)
+    {
+        for (var i = 0; i < cost.Length; i++) if (Stock[i] < cost[i]) return false;
+        return true;
+    }
+
+    internal void Pay(int[] cost, int sign = 1) { for (var i = 0; i < cost.Length; i++) Stock[i] -= cost[i] * sign; }
+}
+
+public sealed class Building
+{
+    public int Id { get; init; }
+    public int Owner { get; init; }
+    public BuildingKind Kind { get; init; }
+    public int X { get; init; }
+    public int Y { get; init; }
+    public int Work { get; internal set; }
+    public int Queue { get; internal set; }
+    public int Training { get; internal set; }
+    /// <summary>Passos já feitos da mudança de era; 0 se não há nenhuma.</summary>
+    public int Advancing { get; internal set; }
+    /// <summary>Para onde vão os aldeões novos, ou -1.</summary>
+    public int Rally { get; internal set; } = -1;
+
+    public BuildingSpec Spec => Rules.Of(Kind);
+    public bool Done => Work >= Spec.Work;
+    public bool Contains(int x, int y) => x >= X && y >= Y && x < X + Spec.Size && y < Y + Spec.Size;
+}
+
+public sealed class Unit
+{
+    public int Id { get; init; }
+    public int Owner { get; init; }
+    /// <summary>Casa ocupada; durante um passo, já é a de destino.</summary>
+    public int X { get; internal set; }
+    public int Y { get; internal set; }
+    public int FromX { get; internal set; }
+    public int FromY { get; internal set; }
+    public int Step { get; internal set; }
+    public int StepLength { get; internal set; }
+
+    public Order Order { get; internal set; }
+    /// <summary>Casa (mover e coletar) ou id da construção (roça e obra).</summary>
+    public int Target { get; internal set; } = -1;
+    /// <summary>O que estava coletando, para voltar a isso depois de uma obra.</summary>
+    public NodeKind Wants { get; internal set; }
+    public Resource Carrying { get; internal set; }
+    public int Amount { get; internal set; }
+    public bool Returning { get; internal set; }
+    public int Work { get; internal set; }
+
+    internal readonly List<int> Path = [];
+    internal int PathAt;
+    /// <summary>Já procurou caminho para o objetivo atual.</summary>
+    internal bool Tried;
+
+    public bool Walking => Step < StepLength;
+    /// <summary>Parado e trabalhando neste momento.</summary>
+    public bool Working { get; internal set; }
+
+    internal int Tile => World.At(X, Y);
+    internal void ClearPath() { Path.Clear(); PathAt = 0; Tried = false; }
+}
+
+/// <summary>
+/// A simulação inteira, sem tela nem rede. Só um computador roda <see cref="Tick"/>; os outros vão receber o estado dele
+/// (<see cref="Save"/>) e, por terem tudo o que está aqui, qualquer um pode continuar do mesmo ponto.
+/// </summary>
+public sealed partial class World
+{
+    public const int Size = 192, MaxPlayers = 6;
+    private const int SearchBudget = 9000, AutoGatherRange = 450;
+
+    private readonly NodeKind[] _kinds; // o que a seed pôs em cada casa
+    private readonly short[] _amounts;
+    private readonly int[] _occupied = new int[Size * Size]; // id da construção, ou 0
+    private readonly (int X, int Y)[] _spots;
+    /// <summary>Só o que difere da seed: casa -> passo em que renasce (0 se ainda tem algo ou não volta).</summary>
+    private readonly Dictionary<int, int> _changed = [];
+    private readonly Dictionary<int, Building> _byId = [];
+    private readonly List<int> _regrown = [];
+    private readonly PathFinder _paths;
+    private int _nextId = 1;
+
+    public uint Seed { get; }
+    public int Time { get; private set; }
+    public List<Player> Players { get; } = [];
+    public List<Unit> Units { get; } = [];
+    public List<Building> Buildings { get; } = [];
+    /// <summary>Avisos para mostrar; quem lê, esvazia.</summary>
+    public List<(int Player, string Text)> Notices { get; } = [];
+    /// <summary>Muda quando o minimapa precisa ser refeito.</summary>
+    public int MapVersion { get; private set; }
+
+    public World(uint seed)
+    {
+        Seed = seed;
+        (_kinds, _spots) = MapGenerator.Generate(seed);
+        _amounts = new short[_kinds.Length];
+        for (var i = 0; i < _kinds.Length; i++) _amounts[i] = (short)Rules.FullAmount(_kinds[i]);
+        _paths = new PathFinder(this);
+    }
+
+    // ---------- Consultas ----------
+
+    public static int At(int x, int y) => y * Size + x;
+    public static bool Inside(int x, int y) => (uint)x < Size && (uint)y < Size;
+
+    /// <summary>Recurso disponível na casa, ou None.</summary>
+    public NodeKind NodeAt(int x, int y) => NodeAt(At(x, y));
+    private NodeKind NodeAt(int tile) => _amounts[tile] > 0 ? _kinds[tile] : NodeKind.None;
+    public int AmountAt(int x, int y) => _amounts[At(x, y)];
+
+    /// <summary>Tipo do que está renascendo na casa, já visível como broto, ou None.</summary>
+    public NodeKind SproutAt(int x, int y)
+    {
+        var tile = At(x, y);
+        return _amounts[tile] == 0 && _kinds[tile] != NodeKind.None && _occupied[tile] == 0 && _changed.TryGetValue(tile, out var when)
+            && when > 0 && when - Time < Rules.RegrowTicks(_kinds[tile]) / 2 ? _kinds[tile] : NodeKind.None;
+    }
+
+    public Building? BuildingAt(int x, int y) => Inside(x, y) && _occupied[At(x, y)] is > 0 and var id ? _byId[id] : null;
+    public Building? FindBuilding(int id) => _byId.GetValueOrDefault(id);
+    public Building? CenterOf(int player) => Buildings.Find(b => b.Owner == player && b.Kind == BuildingKind.Center);
+
+    /// <param name="leaving">Casa de partida: quem ficou dentro de uma obra pode sair dela.</param>
+    internal bool CanWalk(int x, int y, int leaving = -1)
+    {
+        if (!Inside(x, y)) return false;
+        var tile = At(x, y);
+        if (_amounts[tile] > 0) return false;
+        var id = _occupied[tile];
+        return id == 0 || _byId[id].Kind == BuildingKind.Farm || (leaving >= 0 && _occupied[leaving] == id);
+    }
+
+    /// <summary>
+    /// Exige uma casa livre em volta: sem corredores, a vila se fecharia e os aldeões ficariam presos,
+    /// varrendo o mapa inteiro atrás de um caminho que não existe.
+    /// </summary>
+    public bool CanPlace(int player, BuildingKind kind, int x, int y)
+    {
+        var spec = Rules.Of(kind);
+        if (kind == BuildingKind.Center || spec.Era > Players[player].Era) return false;
+        for (var ty = y - 1; ty <= y + spec.Size; ty++)
+            for (var tx = x - 1; tx <= x + spec.Size; tx++)
+            {
+                if (!Inside(tx, ty) || _occupied[At(tx, ty)] != 0) return false;
+                if (_amounts[At(tx, ty)] > 0 && tx >= x && ty >= y && tx < x + spec.Size && ty < y + spec.Size) return false;
+            }
+        return true;
+    }
+
+    /// <returns>Null se pode avançar; senão, o que falta.</returns>
+    public string? WhyNotAdvance(int player)
+    {
+        var p = Players[player];
+        if (p.Era + 1 >= Rules.Eras.Length) return "As próximas eras ainda não chegaram.";
+        if (CenterOf(player) is not { Advancing: 0 }) return "A vila já está avançando.";
+        if (p.Units < Rules.AdvanceUnits) return $"Precisa de {Rules.AdvanceUnits} aldeões.";
+        return p.CanPay(Rules.AdvanceCost) ? null : "Faltam recursos.";
+    }
+
+    // ---------- Jogadores ----------
+
+    /// <summary>Índice do jogador, criando a vila dele se for novo; -1 se o mundo está cheio.</summary>
+    public int Join(string key, string name)
+    {
+        var index = Players.FindIndex(p => p.Key == key);
+        if (index >= 0) { Players[index].Name = name; return index; }
+        if (Players.Count >= MaxPlayers) return -1;
+        index = Players.Count;
+        var (x, y) = _spots[index];
+        var player = new Player(key, name, x, y);
+        Rules.StartStock.CopyTo(player.Stock, 0);
+        Players.Add(player);
+        var center = AddBuilding(new Building { Id = _nextId++, Owner = index, Kind = BuildingKind.Center, X = x - 1, Y = y - 1, Work = 1 });
+        for (var i = 0; i < Rules.StartUnits; i++) Spawn(center);
+        Recount();
+        return index;
+    }
+
+    private Building AddBuilding(Building b)
+    {
+        Buildings.Add(b);
+        _byId[b.Id] = b;
+        for (var y = b.Y; y < b.Y + b.Spec.Size; y++)
+            for (var x = b.X; x < b.X + b.Spec.Size; x++) _occupied[At(x, y)] = b.Id;
+        MapVersion++;
+        return b;
+    }
+
+    private void RemoveBuilding(Building b)
+    {
+        Buildings.Remove(b);
+        _byId.Remove(b.Id);
+        for (var y = b.Y; y < b.Y + b.Spec.Size; y++)
+            for (var x = b.X; x < b.X + b.Spec.Size; x++) _occupied[At(x, y)] = 0;
+        MapVersion++;
+        Recount();
+    }
+
+    private void Recount()
+    {
+        foreach (var p in Players) { (p.Units, p.Room, p.Workshop) = (0, 0, false); p.DropOffs.Clear(); }
+        foreach (var u in Units) Players[u.Owner].Units++;
+        foreach (var b in Buildings)
+        {
+            if (!b.Done) continue;
+            var p = Players[b.Owner];
+            p.Room = Math.Min(Rules.MaxUnits, p.Room + b.Spec.Room);
+            if (b.Spec.DropOff) p.DropOffs.Add(b);
+            p.Workshop |= b.Kind == BuildingKind.Workshop;
+        }
+    }
+
+    private bool Spawn(Building at)
+    {
+        // Em volta da construção, começando pela frente; espalha quem nasce em sequência.
+        List<(int X, int Y)> free = [];
+        for (var y = at.Y + at.Spec.Size; y >= at.Y - 1; y--)
+            for (var x = at.X - 1; x <= at.X + at.Spec.Size; x++)
+                if (!at.Contains(x, y) && CanWalk(x, y)) free.Add((x, y));
+        if (free.Count == 0) return false;
+        var (sx, sy) = free[Players[at.Owner].Units % Math.Min(free.Count, at.Spec.Size + 2)];
+        var unit = new Unit { Id = _nextId++, Owner = at.Owner, X = sx, Y = sy, FromX = sx, FromY = sy };
+        Units.Add(unit);
+        Players[at.Owner].Units++;
+        if (at.Rally >= 0) OrderTo([unit], at.Rally % Size, at.Rally / Size);
+        return true;
+    }
+
+    // ---------- Comandos ----------
+
+    /// <returns>Null se foi aceito; senão, o motivo para mostrar ao jogador. Nada do comando é presumido válido.</returns>
+    public string? Apply(int player, RtsCommand c)
+    {
+        if ((uint)player >= Players.Count) return "Jogador desconhecido.";
+        var p = Players[player];
+        var units = c.Units is { Length: > 0 and <= Rules.MaxUnits } ids ? Units.FindAll(u => u.Owner == player && ids.Contains(u.Id)) : [];
+        var building = FindBuilding(c.Arg) is { } found && found.Owner == player ? found : null;
+        switch (c.Kind)
+        {
+            case CommandKind.Order when Inside(c.X, c.Y):
+                OrderTo(units, c.X, c.Y);
+                return null;
+            case CommandKind.Stop:
+                foreach (var u in units) { Give(u, Order.Idle, -1); u.Wants = NodeKind.None; }
+                return null;
+            case CommandKind.Place when c.Arg > 0 && c.Arg < Rules.BuildingCount:
+                var kind = (BuildingKind)c.Arg;
+                if (!CanPlace(player, kind, c.X, c.Y)) return "Não dá para construir aí. Deixe uma casa livre entre as construções.";
+                if (units.Count == 0) return "Escolha um aldeão para construir.";
+                if (!p.CanPay(Rules.Of(kind).Cost)) return "Faltam recursos.";
+                p.Pay(Rules.Of(kind).Cost);
+                var site = AddBuilding(new Building { Id = _nextId++, Owner = player, Kind = kind, X = c.X, Y = c.Y });
+                foreach (var u in units) Give(u, Order.Build, site.Id);
+                if (kind != BuildingKind.Farm)
+                    foreach (var u in Units)
+                        if (u.Order == Order.Idle && site.Contains(u.X, u.Y)) Give(u, Order.Move, FreeNear(site.X, site.Y + site.Spec.Size, 0));
+                return null;
+            case CommandKind.Train when building is { Kind: BuildingKind.Center }:
+                if (building.Queue >= Rules.MaxQueue) return "A fila está cheia.";
+                if (p.Units + building.Queue >= p.Room) return p.Room >= Rules.MaxUnits ? "A vila chegou ao limite de aldeões." : "Falta moradia. Construa uma cabana.";
+                if (!p.CanPay(Rules.VillagerCost)) return "Falta comida.";
+                p.Pay(Rules.VillagerCost);
+                building.Queue++;
+                return null;
+            case CommandKind.CancelTrain when building is { Queue: > 0 }:
+                p.Pay(Rules.VillagerCost, -1);
+                if (--building.Queue == 0) building.Training = 0;
+                return null;
+            case CommandKind.Rally when building is { Kind: BuildingKind.Center } && Inside(c.X, c.Y):
+                building.Rally = building.Contains(c.X, c.Y) ? -1 : At(c.X, c.Y);
+                return null;
+            case CommandKind.Demolish when building is not null && building.Kind != BuildingKind.Center:
+                if (!building.Done) p.Pay(building.Spec.Cost, -1); // cancelar a obra devolve tudo
+                RemoveBuilding(building);
+                return null;
+            case CommandKind.Advance:
+                if (WhyNotAdvance(player) is { } reason) return reason;
+                p.Pay(Rules.AdvanceCost);
+                CenterOf(player)!.Advancing = 1;
+                return null;
+            default:
+                return "Comando inválido.";
+        }
+    }
+
+    /// <summary>Decide pelo que há na casa: coletar, construir, plantar, entregar ou andar.</summary>
+    private void OrderTo(List<Unit> units, int x, int y)
+    {
+        var node = NodeAt(x, y);
+        var building = BuildingAt(x, y);
+        var index = 0;
+        foreach (var u in units)
+        {
+            if (node != NodeKind.None)
+            {
+                Give(u, Order.Gather, At(x, y));
+                u.Wants = node;
+            }
+            else if (building is { Done: false } && building.Owner == u.Owner) Give(u, Order.Build, building.Id);
+            else if (building is { Kind: BuildingKind.Farm } && building.Owner == u.Owner && FarmIsFree(building, u))
+            {
+                Give(u, Order.Farm, building.Id);
+                u.Wants = NodeKind.None;
+            }
+            else if (building is { Spec.DropOff: true } && building.Owner == u.Owner && u.Amount > 0)
+            {
+                Give(u, Order.Gather, -1);
+                u.Returning = true;
+            }
+            else
+            {
+                Give(u, Order.Move, FreeNear(x, y, index++));
+                u.Wants = NodeKind.None;
+            }
+        }
+    }
+
+    private static void Give(Unit u, Order order, int target)
+    {
+        u.Order = order;
+        u.Target = target;
+        u.Returning = false;
+        u.Work = 0;
+        u.ClearPath();
+    }
+
+    /// <summary>A enésima casa livre em volta do ponto, para um grupo não parar todo no mesmo lugar.</summary>
+    private int FreeNear(int x, int y, int index)
+    {
+        for (var ring = 0; ring < 12; ring++)
+            for (var dy = -ring; dy <= ring; dy++)
+                for (var dx = -ring; dx <= ring; dx++)
+                    if (Math.Max(Math.Abs(dx), Math.Abs(dy)) == ring && CanWalk(x + dx, y + dy) && index-- == 0) return At(x + dx, y + dy);
+        return At(Math.Clamp(x, 0, Size - 1), Math.Clamp(y, 0, Size - 1));
+    }
+
+    private bool FarmIsFree(Building farm, Unit worker) => !Units.Exists(u => u != worker && u.Order == Order.Farm && u.Target == farm.Id);
+}

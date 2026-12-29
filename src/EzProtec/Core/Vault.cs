@@ -84,6 +84,7 @@ public static class Vault
         BrowserData.Erase(dir);
         foreach (var folder in (string[])["arquivos", "historico"])
             if (Directory.Exists(Path.Combine(dir, folder))) Directory.Delete(Path.Combine(dir, folder), true);
+        foreach (var village in Directory.GetFiles(dir, "vila.dat*")) File.Delete(village);
         File.Delete(Path.Combine(dir, "contatos.dat"));
         File.Delete(Path.Combine(dir, "contatos.dat.tmp"));
         File.Delete(PathIn(dir));

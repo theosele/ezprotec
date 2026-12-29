@@ -119,6 +119,7 @@ internal sealed partial class MainForm : GuardedForm, IThemed
         _systemMenu.Items.Add(notify);
         _systemMenu.Items.Add(_clockItem);
         _systemMenu.Items.Add(new ToolStripSeparator());
+        _systemMenu.Items.Add("Jogar Vila", null, (_, _) => OpenVillage());
         _systemMenu.Items.Add("Navegador protegido", null, (_, _) => new BrowserForm(_browser).Show());
         _privateItem.Checked = _browser.Private;
         _privateItem.Click += (_, _) => TogglePrivate();
@@ -522,6 +523,7 @@ internal sealed partial class MainForm : GuardedForm, IThemed
                 chat.MenuRequested += (owner, at) => { _menuId = id; _chatMenu.Show(owner, new Point(owner.Width, at.Y), ToolStripDropDownDirection.BelowLeft); };
                 chat.UpdateRequested += () => CheckUpdate(true);
                 chat.PongRequested += () => _pong.Request(id);
+                chat.VillageRequested += OpenVillage;
                 chat.InviteAnswered += accept => _pong.Answer(id, accept);
                 Controls.Add(chat);
                 PerformLayout();
@@ -644,6 +646,12 @@ internal sealed partial class MainForm : GuardedForm, IThemed
         if (error is not null) Dialogs.Notice(this, error);
     }
 
+    private void OpenVillage()
+    {
+        if (Application.OpenForms.OfType<Rts.VillageForm>().FirstOrDefault() is { } open) open.Activate();
+        else new Rts.VillageForm(_store).Show();
+    }
+
     public void ShowFromTray()
     {
         Show();
@@ -666,6 +674,7 @@ internal sealed partial class MainForm : GuardedForm, IThemed
             _tray.Visible = false;
             // Fecha o navegador antes, para os dados dele serem cifrados na saída.
             foreach (var form in Application.OpenForms.OfType<BrowserForm>().ToArray()) form.Close();
+            foreach (var form in Application.OpenForms.OfType<Rts.VillageForm>().ToArray()) form.Close(); // salva a vila
             return;
         }
         e.Cancel = true;

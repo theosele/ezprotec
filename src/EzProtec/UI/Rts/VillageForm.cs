@@ -1,0 +1,465 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Security.Cryptography;
+using EzProtec.Core;
+using EzProtec.Core.Rts;
+using EzProtec.Security;
+
+namespace EzProtec.UI.Rts;
+
+/// <summary>
+/// Jogo de vila em tela cheia, sem borda, com o print alinhado ao monitor: a vila parece estar em cima das janelas. Liga o mundo à tela: traduz cliques em <see cref="RtsCommand"/>, dá os passos da simulação
+/// e decide quando vale a pena desenhar.
+/// </summary>
+internal sealed class VillageForm : GuardedForm
+{
+    private const int SaveEverySeconds = 60, NoteSeconds = 6;
+
+    private readonly ChatStore _store;
+    private readonly MapView _map = new();
+    private readonly ResourceBar _bar = new();
+    private readonly VillagePanel _panel = new();
+    private readonly Minimap _minimap = new();
+    private readonly System.Windows.Forms.Timer _timer = new() { Interval = 30 };
+    private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private readonly HashSet<Keys> _held = [];
+    private Rectangle _screen = Screen.FromPoint(Cursor.Position).Bounds;
+    private bool _following;
+
+    private World _world = null!;
+    private int _me;
+    private double _last, _owed, _lastSave, _noteUntil;
+    private string _note = "";
+    private bool _paused, _moved = true, _saveFailed;
+    private int _quiet, _lastIdle;
+
+    public VillageForm(ChatStore store)
+    {
+        _store = store;
+        Text = "EzProtec - Vila";
+        FormBorderStyle = FormBorderStyle.None;
+        StartPosition = FormStartPosition.Manual;
+        Bounds = _screen;
+        BackColor = Color.Black;
+        KeyPreview = true;
+        Controls.AddRange([_bar, _panel, _minimap, _map]); // o mapa por último, embaixo das barras
+
+        _map.SetBackground(TakePicture());
+        _map.SelectionChanged += () => { _moved = true; ShowPanels(); };
+        _map.Commanded += OnCommand;
+        _map.Placed += OnPlaced;
+        _map.MouseMove += (_, _) => _moved |= _map.Placing is not null || MouseButtons != MouseButtons.None;
+        _minimap.Chosen += (x, y) => { _map.LookAt(x, y); _moved = true; };
+        _timer.Tick += (_, _) => Beat();
+        _bar.CloseRequested += Close;
+        _bar.FadeChosen += SetFade;
+        _bar.Under = _panel.Under = _minimap.Under = _map;
+        _map.Fade = Math.Clamp(store.VillageFade, 0, MapView.MaxFade);
+        _map.BackgroundChanged += RepaintPanels;
+        Tell("F1 mostra os controles. Esc fecha e salva.");
+        Open(LoadWorld());
+    }
+
+    // ---------- Mundo ----------
+
+    private World LoadWorld()
+    {
+        try
+        {
+            if (_store.LoadVillage() is { } data) return World.Load(data);
+        }
+        catch (Exception e) when (e is InvalidDataException or CryptographicException or IOException or UnauthorizedAccessException)
+        {
+            // Guarda o arquivo ruim em vez de gravar por cima dele.
+            _store.SetVillageAside();
+            Tell("A vila salva não pôde ser aberta. Uma nova foi criada, e a antiga ficou guardada.");
+        }
+        return new World((uint)Random.Shared.NextInt64(uint.MaxValue));
+    }
+
+    private void Open(World world)
+    {
+        _world = world;
+        _me = world.Join(_store.Identity.Id, _store.MyName);
+        (_map.World, _map.Me) = (world, _me);
+        _map.Selected.Clear();
+        _map.SelectedBuilding = 0;
+        _map.StartPlacing(null);
+        GoHome();
+    }
+
+    private void Save()
+    {
+        _lastSave = _clock.Elapsed.TotalSeconds;
+        try { _store.SaveVillage(_world.Save()); _saveFailed = false; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            if (!_saveFailed) Tell("Não foi possível salvar a vila: " + e.Message);
+            _saveFailed = true;
+        }
+    }
+
+    private void NewWorld()
+    {
+        if (!Dialogs.Confirm(this, "Começar um mundo novo apaga a vila atual.\n\nNão é possível desfazer.", "Apagar e começar outro")) return;
+        Open(new World((uint)Random.Shared.NextInt64(uint.MaxValue)));
+        Save();
+        _moved = true;
+    }
+
+    private void Do(RtsCommand command)
+    {
+        if (_world.Apply(_me, command) is { } problem) Tell(problem);
+        _moved = true;
+        ShowPanels();
+    }
+
+    private void Tell(string text) { _note = text; _noteUntil = _clock.Elapsed.TotalSeconds + NoteSeconds; }
+
+    // ---------- Fundo ----------
+
+    /// <summary>Print do monitor onde o jogo está. As janelas do EzProtec não saem nele, por causa da proteção contra captura.</summary>
+    private Bitmap? TakePicture()
+    {
+        var picture = new Bitmap(_screen.Width, _screen.Height, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+        try
+        {
+            using var g = Graphics.FromImage(picture);
+            g.CopyFromScreen(_screen.Location, Point.Empty, _screen.Size);
+            return picture;
+        }
+        catch (Win32Exception) { picture.Dispose(); return null; } // tela bloqueada
+    }
+
+    private void SetFade(int percent)
+    {
+        percent = Math.Clamp(percent, 0, MapView.MaxFade);
+        if (percent == _map.Fade) return;
+        _map.Fade = percent;
+        _moved = true;
+        RepaintPanels();
+    }
+
+    private void RepaintPanels() { _bar.Invalidate(); _panel.Invalidate(); _minimap.Invalidate(); }
+
+    /// <summary>O Windows (Win+Shift+seta, escala, resolução) ou o F6 mudou a janela: ocupa a tela nova e usa o print dela.</summary>
+    private void FollowScreen()
+    {
+        if (_following || !_timer.Enabled || IsDisposed) return;
+        _following = true;
+        // Depois da mudança terminar; no meio dela o tamanho ainda é o antigo.
+        BeginInvoke(() =>
+        {
+            _following = false;
+            if (IsDisposed) return;
+            var screen = Screen.FromControl(this).Bounds;
+            var changed = screen != _screen;
+            _screen = screen;
+            if (Bounds != screen) Bounds = screen;
+            if (changed) _map.SetBackground(TakePicture());
+            _moved = true;
+        });
+    }
+
+    private void NextScreen()
+    {
+        var all = Screen.AllScreens;
+        if (all.Length < 2) { Tell("Só há uma tela."); return; }
+        Bounds = all[(Array.FindIndex(all, s => s.Bounds == _screen) + 1) % all.Length].Bounds;
+    }
+
+    protected override void OnMove(EventArgs e) { base.OnMove(e); if (_timer is not null) FollowScreen(); }
+
+    protected override void WndProc(ref Message m)
+    {
+        base.WndProc(ref m);
+        const int WM_DISPLAYCHANGE = 0x7E, WM_DPICHANGED = 0x2E0;
+        if (m.Msg is WM_DISPLAYCHANGE or WM_DPICHANGED) FollowScreen();
+    }
+
+    // ---------- Ritmo ----------
+
+    protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Theme.Frame(this); }
+
+    protected override void OnLoad(EventArgs e)
+    {
+        base.OnLoad(e);
+        Bounds = _screen; // de novo: o ajuste de escala do Windows pode ter mudado o tamanho
+        _map.Zoom = Math.Max(1, (int)Math.Round(DeviceDpi / 96.0));
+        GoHome();
+        ShowPanels();
+        _last = _clock.Elapsed.TotalSeconds;
+        _timer.Start();
+    }
+
+    private void Beat()
+    {
+        var now = _clock.Elapsed.TotalSeconds;
+        var passed = Math.Min(now - _last, 0.5); // depois de uma pausa longa do computador, não tenta recuperar tudo
+        _last = now;
+        var active = ActiveForm == this;
+        if (active) MoveCamera((float)passed);
+
+        var ticked = false;
+        if (!_paused)
+        {
+            for (_owed += passed * Rules.TicksPerSecond; _owed >= 1; _owed--) { _world.Tick(); ticked = true; }
+            if (now - _lastSave > SaveEverySeconds) Save();
+        }
+        if (ticked)
+        {
+            foreach (var (player, text) in _world.Notices) if (player == _me) Tell(text);
+            _world.Notices.Clear();
+        }
+        if (ticked && _world.Time % 3 == 0) ShowPanels(); // cliques e teclas já atualizam na hora
+        else if (_moved) _minimap.Show(_world, _map.Visible01);
+        if (!Visible || Guard == GuardLevel.None) return;
+
+        // Com alguém andando, desenha sempre; com tudo parado, só para o fogo mexer.
+        // Sem o foco, um quadro por passo basta: o jogo está ao lado enquanto a pessoa faz outra coisa.
+        _quiet++;
+        var walking = !_paused && _world.Units.Exists(u => u.Walking);
+        if (!(_moved || (active ? walking || (ticked && _quiet >= 3) : ticked))) return;
+        _moved = false;
+        _quiet = 0;
+        _map.Render(_paused ? 0 : (float)_owed);
+    }
+
+    private void MoveCamera(float seconds)
+    {
+        bool Held(params Keys[] keys) => keys.Any(_held.Contains);
+        int dx = 0, dy = 0;
+        if (Held(Keys.Left, Keys.A)) dx--;
+        if (Held(Keys.Right, Keys.D)) dx++;
+        if (Held(Keys.Up, Keys.W)) dy--;
+        if (Held(Keys.Down, Keys.S)) dy++;
+        // Encostar o mouse na borda também anda, mas não durante uma seleção que saiu da janela.
+        var mouse = PointToClient(Cursor.Position);
+        if (ClientRectangle.Contains(mouse) && MouseButtons == MouseButtons.None)
+        {
+            const int edge = 4;
+            if (mouse.X < edge) dx--;
+            if (mouse.X >= ClientSize.Width - edge) dx++;
+            if (mouse.Y < edge) dy--;
+            if (mouse.Y >= ClientSize.Height - edge) dy++;
+        }
+        if ((dx | dy) == 0) return;
+        var step = LogicalToDeviceUnits(900) * Math.Min(seconds, 0.1f);
+        _map.Pan(Math.Sign(dx) * step, Math.Sign(dy) * step);
+        _moved = true;
+    }
+
+    protected override void OnLayout(LayoutEventArgs e)
+    {
+        base.OnLayout(e);
+        if (_map is null) return;
+        int side = LogicalToDeviceUnits(132), gap = LogicalToDeviceUnits(10), width = ClientSize.Width, height = ClientSize.Height;
+        int bar = Math.Min(width, LogicalToDeviceUnits(1360)), panel = Math.Min(width - side - 3 * gap, LogicalToDeviceUnits(1000));
+        _map.SetBounds(0, 0, width, height);
+        _bar.SetBounds((width - bar) / 2, 0, bar, LogicalToDeviceUnits(36));
+        _minimap.SetBounds(gap, height - side - gap, side, side);
+        _panel.SetBounds(Math.Max(side + 2 * gap, (width - panel) / 2), height - side - gap, Math.Max(1, panel), side);
+        _moved = true;
+    }
+
+    // ---------- Ordens ----------
+
+    private int[] SelectedIds => [.. _map.Selected];
+
+    private void OnCommand(int x, int y)
+    {
+        if (_map.Selected.Count > 0) Do(new RtsCommand(CommandKind.Order, SelectedIds, x, y));
+        else if (_world.FindBuilding(_map.SelectedBuilding) is { Kind: BuildingKind.Center } center && center.Owner == _me)
+            Do(new RtsCommand(CommandKind.Rally, X: x, Y: y, Arg: center.Id));
+    }
+
+    private void OnPlaced(BuildingKind kind, int x, int y, bool more)
+    {
+        var builders = SelectedIds;
+        // Sem ninguém selecionado, vai o mais próximo, de preferência um que esteja à toa.
+        if (builders.Length == 0)
+            builders = [.. _world.Units.Where(u => u.Owner == _me && u.Order != Order.Build)
+                .OrderBy(u => (u.Order == Order.Idle ? 0 : 200) + PathFinder.Distance(u.X - x, u.Y - y)).Take(1).Select(u => u.Id)];
+        Do(new RtsCommand(CommandKind.Place, builders, x, y, (int)kind));
+        if (more && !_world.Players[_me].CanPay(Rules.Of(kind).Cost)) _map.StartPlacing(null);
+    }
+
+    private void GoHome()
+    {
+        var home = _world.CenterOf(_me)!;
+        _map.LookAt(home.X + 1.5f, home.Y + 1.5f);
+        _moved = true;
+    }
+
+    private void NextIdle()
+    {
+        var idle = _world.Units.FindAll(u => u.Owner == _me && u.Order == Order.Idle);
+        if (idle.Count == 0) { Tell("Ninguém está à toa."); return; }
+        var unit = idle[_lastIdle++ % idle.Count];
+        _map.Selected.Clear();
+        _map.SelectedBuilding = 0;
+        _map.Selected.Add(unit.Id);
+        _map.LookAt(unit.X, unit.Y);
+        _moved = true;
+        ShowPanels();
+    }
+
+    // ---------- Painéis ----------
+
+    private void ShowPanels()
+    {
+        _map.Selected.RemoveWhere(id => !_world.Units.Exists(u => u.Id == id));
+        var building = _world.FindBuilding(_map.SelectedBuilding);
+        if (building is null) _map.SelectedBuilding = 0;
+        if (_clock.Elapsed.TotalSeconds > _noteUntil) _note = "";
+        var me = _world.Players[_me];
+        _bar.Show(me, _world.Units.Count(u => u.Owner == _me && u.Order == Order.Idle), _note, _paused);
+        _minimap.Show(_world, _map.Visible01);
+
+        if (building is not null) ShowBuilding(me, building);
+        else
+        {
+            var units = _world.Units.FindAll(u => _map.Selected.Contains(u.Id));
+            var (title, text) = units.Count switch
+            {
+                0 => (me.Name, "Arraste para escolher aldeões e clique com o botão direito em árvores, frutas ou pedras.\nF1 mostra todos os controles."),
+                1 => ("Aldeão", Describe(units[0])),
+                _ => ($"{units.Count} aldeões", string.Join("\n", units.GroupBy(u => Describe(u).Split('\n')[0]).OrderByDescending(g => g.Count()).Take(4).Select(g => $"{g.Count()}  {g.Key}"))),
+            };
+            _panel.Show(title, text, [.. Enumerable.Range(1, Rules.BuildingCount - 1).Select(i => BuildAction(me, (BuildingKind)i))]);
+        }
+    }
+
+    private static string Describe(Unit u)
+    {
+        var doing = u.Order switch
+        {
+            Order.Move => "Andando", Order.Build => "Construindo", Order.Farm => "Trabalhando na roça",
+            Order.Gather when u.Returning => "Levando para a vila", Order.Gather => "Coletando " + Rules.ResourceNames[(int)Rules.Yields(u.Wants)].ToLowerInvariant(),
+            _ => "À toa",
+        };
+        return u.Amount > 0 ? $"{doing}\nCarrega {u.Amount} de {Rules.ResourceNames[(int)u.Carrying].ToLowerInvariant()}" : doing;
+    }
+
+    private static string Price(int[] cost) => cost.Sum() == 0 ? "Grátis"
+        : string.Join("  ", cost.Select((n, i) => (n, i)).Where(c => c.n > 0).Select(c => $"{c.n} {Rules.ResourceNames[c.i].ToLowerInvariant()}"));
+
+    private PanelAction BuildAction(Player me, BuildingKind kind)
+    {
+        var spec = Rules.Of(kind);
+        var problem = spec.Era > me.Era ? $"Precisa da era {Rules.Eras[spec.Era]}." : me.CanPay(spec.Cost) ? null : "Faltam recursos.";
+        return new PanelAction(spec.Name, spec.Era > me.Era ? $"Era {Rules.Eras[spec.Era]}" : Price(spec.Cost), spec.Help, problem, () =>
+        {
+            if (problem is not null) Tell(problem);
+            else _map.StartPlacing(kind);
+            _moved = true;
+        });
+    }
+
+    private void ShowBuilding(Player me, Building b)
+    {
+        var name = b.Kind == BuildingKind.Center && _world.Players[b.Owner].Era > 0 ? "Centro da aldeia" : b.Spec.Name;
+        if (b.Owner != _me) { _panel.Show(name, "De " + _world.Players[b.Owner].Name, []); return; }
+        if (b.Kind == BuildingKind.Center)
+        {
+            var why = _world.WhyNotAdvance(_me);
+            var last = me.Era + 1 >= Rules.Eras.Length;
+            _panel.Show(name, (b.Queue > 0 ? $"Aldeões na fila: {b.Queue}\n" : "") + (b.Advancing > 0 ? "Avançando de era...\n" : "")
+                + "Botão direito no mapa define para onde vão os novos aldeões.",
+            [
+                new PanelAction("Criar aldeão", Price(Rules.VillagerCost), "Coleta e constrói.",
+                    me.Units + b.Queue >= me.Room ? "Falta moradia." : me.CanPay(Rules.VillagerCost) ? null : "Falta comida.", () => Do(new RtsCommand(CommandKind.Train, Arg: b.Id))),
+                new PanelAction("Tirar da fila", "Devolve a comida", "Cancela o último aldeão da fila.",
+                    b.Queue > 0 ? null : "A fila está vazia.", () => { if (b.Queue > 0) Do(new RtsCommand(CommandKind.CancelTrain, Arg: b.Id)); }),
+                new PanelAction(last ? "Próxima era" : "Avançar: " + Rules.Eras[me.Era + 1], last ? "Em breve" : Price(Rules.AdvanceCost),
+                    last ? "Vila, Cidade e Cidade moderna vêm nas próximas versões." : "Libera construções novas.", why, () => Do(new RtsCommand(CommandKind.Advance))),
+            ]);
+            return;
+        }
+        _panel.Show(name, b.Done ? b.Spec.Help : $"Em obras: {b.Work * 100 / b.Spec.Work}%\nMais aldeões terminam mais rápido.",
+            [new PanelAction(b.Done ? "Demolir" : "Cancelar obra", b.Done ? "Não devolve nada" : "Devolve tudo", b.Done ? "Remove a construção." : "Desiste da construção.", null, () => Demolish(b))]);
+    }
+
+    private void Demolish(Building b)
+    {
+        if (b.Done && !Dialogs.Confirm(this, $"Demolir: {b.Spec.Name}? Os recursos gastos não voltam.", "Demolir")) return;
+        Do(new RtsCommand(CommandKind.Demolish, Arg: b.Id));
+    }
+
+    // ---------- Teclado ----------
+
+    protected override void OnPreviewKeyDown(PreviewKeyDownEventArgs e)
+    {
+        if (e.KeyCode is Keys.Up or Keys.Down or Keys.Left or Keys.Right or Keys.Tab) e.IsInputKey = true;
+        base.OnPreviewKeyDown(e);
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        var first = _held.Add(e.KeyCode);
+        if (!first || e.Alt) return;
+        switch (e.KeyCode)
+        {
+            case >= Keys.D1 and <= Keys.D6: _panel.Press(e.KeyCode - Keys.D1); break;
+            case >= Keys.NumPad1 and <= Keys.NumPad6: _panel.Press(e.KeyCode - Keys.NumPad1); break;
+            case Keys.Escape:
+                if (_map.Placing is not null) _map.StartPlacing(null);
+                else if (_map.Selected.Count == 0 && _map.SelectedBuilding == 0) { Close(); return; }
+                else { _map.Selected.Clear(); _map.SelectedBuilding = 0; }
+                break;
+            case Keys.Tab: NextIdle(); break;
+            case Keys.H: GoHome(); _map.Selected.Clear(); _map.SelectedBuilding = _world.CenterOf(_me)!.Id; break;
+            case Keys.X when _map.Selected.Count > 0: Do(new RtsCommand(CommandKind.Stop, SelectedIds)); break;
+            case Keys.Delete when _world.FindBuilding(_map.SelectedBuilding) is { } b && b.Owner == _me && b.Kind != BuildingKind.Center: Demolish(b); break;
+            case Keys.P: _paused = !_paused; break;
+            case Keys.F1: ShowHelp(); break;
+            case Keys.F5: _map.SetBackground(TakePicture()); Tell("Fundo trocado pela tela de agora."); break;
+            case Keys.F6: NextScreen(); break;
+            case Keys.N when e.Control: NewWorld(); break;
+            case Keys.Add or Keys.Oemplus: _map.Zoom++; break;
+            case Keys.Subtract or Keys.OemMinus: _map.Zoom--; break;
+            default: return;
+        }
+        _moved = true;
+        ShowPanels();
+    }
+
+    private void ShowHelp()
+    {
+        var before = _paused;
+        _paused = true;
+        Dialogs.Notice(this, "Botão esquerdo: escolher, ou arrastar para escolher vários\nBotão direito: mandar coletar, construir ou andar\n" +
+            "Dois cliques em um aldeão: escolher todos na tela\nSetas, WASD, borda da tela ou botão do meio: mover a câmera\nRoda do mouse: aproximar\n\n" +
+            "1 a 6: botões do painel\nShift ao construir: colocar várias\nTab: próximo aldeão à toa\nH: voltar para o centro da vila\nX: parar\nDelete: demolir\nP: pausar\n" +
+            "F5: trocar o fundo pela tela de agora\nF6: passar para a outra tela\nCtrl+roda do mouse: transparência\nCtrl+N: mundo novo\nEsc: cancelar; sem nada escolhido, fechar\n\nA vila é salva sozinha a cada minuto e ao fechar.");
+        _paused = before;
+        _last = _clock.Elapsed.TotalSeconds;
+    }
+
+    protected override void OnKeyUp(KeyEventArgs e) { base.OnKeyUp(e); _held.Remove(e.KeyCode); }
+    protected override void OnDeactivate(EventArgs e) { base.OnDeactivate(e); _held.Clear(); }
+
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        base.OnMouseWheel(e);
+        if (ModifierKeys.HasFlag(Keys.Control)) { SetFade(_map.Fade - Math.Sign(e.Delta) * 5); return; }
+        _map.ZoomAt(_map.Zoom + Math.Sign(e.Delta), _map.PointToClient(PointToScreen(e.Location)));
+        _moved = true;
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        _timer.Stop();
+        Save();
+        try { if (_store.VillageFade != _map.Fade) _store.VillageFade = _map.Fade; }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException) { /* só uma preferência */ }
+        base.OnFormClosed(e);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _timer.Dispose();
+        base.Dispose(disposing);
+    }
+}

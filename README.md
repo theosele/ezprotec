@@ -36,10 +36,18 @@ O arquivo salvo fica fora do EzProtec, sem criptografia.
 
 ### Comandos
 
-Digite na conversa: `/ajuda`, `/pong`, `/recorde`, `/verificar` ou `/atualizar`. Para enviar um texto que começa com barra, use `//`.
+Digite na conversa: `/ajuda`, `/pong`, `/vila`, `/recorde`, `/verificar` ou `/atualizar`. Para enviar um texto que começa com barra, use `//`.
 
 `/pong` convida a pessoa para uma partida em outra janela. Mouse, setas ou W/S movem a raquete, e ganha quem fizer 7 pontos.
 O recorde é a maior troca de bola com cada contato. Os dois precisam da versão 0.2.0 ou mais nova.
+
+### Vila
+
+`/vila` em qualquer conversa, ou Configurações > Jogar Vila, abre um jogo de estratégia: comece com uma fogueira e três aldeões, colete recursos,
+construa e avance para a Aldeia. Por enquanto é para uma pessoa; F1 mostra os controles e Esc fecha.
+Ele ocupa a tela inteira, e o fundo é um print dela tirado ao abrir, que fica só na memória; F5 tira outro.
+Se o jogo mudar de monitor (F6 ou Win+Shift+seta), o fundo passa a ser o do monitor novo. A barra de cima tem um controle de transparência. As janelas do EzProtec não aparecem nele.
+A vila é salva cifrada a cada minuto e ao fechar. Com a janela fechada, o tempo não passa.
 
 ### Atualizações
 

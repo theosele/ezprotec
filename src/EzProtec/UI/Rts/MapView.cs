@@ -1,0 +1,374 @@
+using EzProtec.Core.Rts;
+
+namespace EzProtec.UI.Rts;
+
+/// <summary>O mapa: câmera, seleção e desenho. Não muda o mundo; só avisa o que o jogador pediu.</summary>
+internal sealed class MapView : Control
+{
+    private readonly record struct Piece(long Order, Sprite Sprite, int X, int Y);
+
+    private readonly Frame _frame = new();
+    private readonly List<Piece> _pieces = [];
+    private SpriteSet _sprites = new(1);
+    private Image? _background;
+    private float _cameraX, _cameraY; // em pixels de arte
+    private Point? _press, _drag;
+    private Point _mouse;
+    private bool _stale = true;
+
+    public World World = null!;
+    public int Me;
+    /// <summary>Transparência de tudo, de 0 a <see cref="MaxFade"/>: além disso o jogo sumiria.</summary>
+    public int Fade;
+    public const int MaxFade = 85;
+    /// <summary>Ids dos aldeões selecionados.</summary>
+    public readonly HashSet<int> Selected = [];
+    public int SelectedBuilding;
+    public BuildingKind? Placing { get; private set; }
+
+    public event Action? SelectionChanged;
+    public event Action? BackgroundChanged;
+    /// <summary>Botão direito em uma casa do mapa.</summary>
+    public event Action<int, int>? Commanded;
+    public event Action<BuildingKind, int, int, bool>? Placed;
+
+    public MapView()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.Opaque | ControlStyles.ResizeRedraw, true);
+        SetStyle(ControlStyles.Selectable, false);
+    }
+
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public int Zoom
+    {
+        get => _sprites.Scale;
+        set
+        {
+            value = Math.Clamp(value, 1, 6);
+            if (value != Zoom) ZoomAt(value, new Point(Width / 2, Height / 2));
+        }
+    }
+
+    public RectangleF Visible01 => new(_cameraX / (World.Size * SpriteSet.TileWidth), _cameraY / (World.Size * SpriteSet.TileHeight),
+        (float)Width / Zoom / (World.Size * SpriteSet.TileWidth), (float)Height / Zoom / (World.Size * SpriteSet.TileHeight));
+
+    public void SetBackground(Image? picture)
+    {
+        _background?.Dispose();
+        _background = picture;
+        _stale = true;
+    }
+
+    protected override void OnResize(EventArgs e) { base.OnResize(e); _stale = true; Pan(0, 0); }
+
+    // ---------- Câmera ----------
+
+    public void LookAt(float tileX, float tileY)
+    {
+        _cameraX = tileX * SpriteSet.TileWidth - Width / 2f / Zoom;
+        _cameraY = tileY * SpriteSet.TileHeight - Height / 2f / Zoom;
+        Pan(0, 0);
+    }
+
+    /// <param name="dx">Em pixels da tela.</param>
+    public void Pan(float dx, float dy)
+    {
+        if (World is null) return;
+        float w = World.Size * SpriteSet.TileWidth, h = World.Size * SpriteSet.TileHeight, vw = (float)Width / Zoom, vh = (float)Height / Zoom;
+        // Não passa da borda do mapa; só embaixo sobra espaço para o que ficaria atrás dos painéis.
+        var spare = (float)LogicalToDeviceUnits(150) / Zoom;
+        _cameraX = vw >= w ? (w - vw) / 2 : Math.Clamp(_cameraX + dx / Zoom, 0, w - vw);
+        _cameraY = vh >= h + spare ? (h - vh) / 2 : Math.Clamp(_cameraY + dy / Zoom, 0, Math.Max(0, h + spare - vh));
+    }
+
+    /// <summary>Aproxima mantendo no lugar o ponto sob o mouse.</summary>
+    public void ZoomAt(int zoom, Point at)
+    {
+        zoom = Math.Clamp(zoom, 1, 6);
+        if (zoom == Zoom) return;
+        _cameraX += (float)at.X / Zoom - (float)at.X / zoom;
+        _cameraY += (float)at.Y / Zoom - (float)at.Y / zoom;
+        _sprites = new SpriteSet(zoom);
+        Pan(0, 0);
+    }
+
+    private (int X, int Y) Origin => ((int)MathF.Round(_cameraX * Zoom), (int)MathF.Round(_cameraY * Zoom));
+
+    private (int X, int Y) TileAt(Point p)
+    {
+        var (ox, oy) = Origin;
+        return ((int)Math.Floor((double)(p.X + ox) / (SpriteSet.TileWidth * Zoom)), (int)Math.Floor((double)(p.Y + oy) / (SpriteSet.TileHeight * Zoom)));
+    }
+
+    // ---------- Desenho ----------
+
+    public void Render(float betweenTicks)
+    {
+        if (World is null || Width == 0 || Height == 0) return;
+        if (_stale || _frame.Width != Width || _frame.Height != Height)
+        {
+            _frame.Prepare(Width, Height, _background);
+            _stale = false;
+            BackgroundChanged?.Invoke();
+        }
+        _frame.Begin();
+        Collect(betweenTicks);
+        foreach (var p in _pieces) _frame.Draw(p.Sprite, p.X, p.Y);
+        DrawMarks();
+        _frame.Fade(Fade);
+        using var g = CreateGraphics();
+        _frame.Show(g);
+    }
+
+    /// <summary>As barras ficam com metade da transparência: com a mesma do mapa, o texto delas se confundiria com o da tela.</summary>
+    public void FadePanel(Graphics g, Rectangle place) => _frame.FadePanel(g, place, Fade / 2);
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        if (_frame.Width == Width && _frame.Height == Height) _frame.Show(e.Graphics);
+        else Render(0); // primeira vez: já aparece pronta, sem piscar
+    }
+
+    private void Collect(float between)
+    {
+        _pieces.Clear();
+        int tw = SpriteSet.TileWidth * Zoom, th = SpriteSet.TileHeight * Zoom;
+        var (ox, oy) = Origin;
+        // Fora do mapa, escuro.
+        int endX = World.Size * tw - ox, endY = World.Size * th - oy;
+        const uint outside = 0x70000000;
+        if (oy < 0) _frame.Fill(0, 0, Width, -oy, outside);
+        if (endY < Height) _frame.Fill(0, endY, Width, Height - endY, outside);
+        int innerTop = Math.Max(0, -oy), innerHeight = Math.Min(Height, endY) - innerTop;
+        if (ox < 0) _frame.Fill(0, innerTop, -ox, innerHeight, outside);
+        if (endX < Width) _frame.Fill(endX, innerTop, Width - endX, innerHeight, outside);
+
+        // As árvores são mais altas que a casa delas: olha algumas linhas abaixo da tela.
+        int left = Math.Max(0, ox / tw - 1), right = Math.Min(World.Size - 1, (ox + Width) / tw + 1);
+        int top = Math.Max(0, oy / th - 1), bottom = Math.Min(World.Size - 1, (oy + Height) / th + 2);
+        for (var y = top; y <= bottom; y++)
+            for (var x = left; x <= right; x++)
+            {
+                var look = (int)(MapGenerator.Hash(World.Seed, x, y) >> 8 & 0xFFFF);
+                var sprite = World.NodeAt(x, y) switch
+                {
+                    NodeKind.Tree => _sprites.Trees[look % 4],
+                    NodeKind.Berry => World.AmountAt(x, y) > 15 ? _sprites.Berries[0] : _sprites.Bush,
+                    NodeKind.Stone => _sprites.Stones[look % 2],
+                    NodeKind.Metal => _sprites.Metals[look % 2],
+                    _ => null,
+                };
+                if (sprite is not null) Add((y + 1) * th, sprite, x * tw, y * th);
+                else if (World.SproutAt(x, y) != NodeKind.None) Add((y + 1) * th, _sprites.Sprouts[0], x * tw, y * th);
+                else if (look % 14 == 0 && World.BuildingAt(x, y) is null) Add(-1, _sprites.Tufts[look / 14 % 3], x * tw, y * th);
+            }
+
+        foreach (var b in World.Buildings)
+        {
+            if (b.X > right + 1 || b.Y > bottom + 3 || b.X + b.Spec.Size < left || b.Y + b.Spec.Size < top) continue;
+            int x = b.X * tw, y = b.Y * th, foot = (b.Y + b.Spec.Size) * th;
+            if (!b.Done) Add(0, _sprites.Site(b.Kind), x, y);
+            else if (b.Kind == BuildingKind.Farm) Add(0, _sprites.Farm((World.Time / 150 + b.Id) % 4), x, y);
+            else
+            {
+                Add(foot, _sprites.Building(b.Owner, b.Kind, World.Players[b.Owner].Era), x, y);
+                if (b.Kind == BuildingKind.Center && World.Players[b.Owner].Era == 0) Add(foot, _sprites.Fire[World.Time / 2 % 3], x, y, 1);
+            }
+        }
+
+        foreach (var u in World.Units)
+        {
+            if (Math.Max(u.X, u.FromX) < left || Math.Min(u.X, u.FromX) > right || Math.Max(u.Y, u.FromY) < top || Math.Min(u.Y, u.FromY) > bottom) continue;
+            var (x, y) = PlaceOf(u, between);
+            if (Selected.Contains(u.Id)) Add(y + th - 1, _sprites.Ring, x, y);
+            Add(y + th, _sprites.Villager(u.Owner, PoseOf(u), FacesLeft(u)), x, y, 1);
+        }
+        _pieces.Sort(static (a, b) => a.Order.CompareTo(b.Order));
+
+        void Add(int depth, Sprite sprite, int x, int y, int layer = 0) =>
+            _pieces.Add(new Piece(((long)depth << 20) + x * 2 + layer, sprite, x - ox, y - oy));
+    }
+
+    /// <summary>Posição no mapa, em pixels da tela, deslizando entre as casas. Cada um fica um pouco fora do centro, para não se cobrirem.</summary>
+    private (int X, int Y) PlaceOf(Unit u, float between)
+    {
+        var part = u.Walking ? Math.Min(1, (u.Step + between) / u.StepLength) : 1;
+        var x = (u.FromX + (u.X - u.FromX) * part) * SpriteSet.TileWidth + u.Id * 5 % 7 - 3;
+        var y = (u.FromY + (u.Y - u.FromY) * part) * SpriteSet.TileHeight + u.Id * 3 % 5 - 2;
+        return ((int)(x * Zoom), (int)(y * Zoom));
+    }
+
+    private SpriteSet.Pose PoseOf(Unit u)
+    {
+        var beat = (World.Time + u.Id) % 4 < 2;
+        if (u.Working) return (World.Time + u.Id * 3) % 8 < 4 ? SpriteSet.Pose.WorkA : SpriteSet.Pose.WorkB;
+        var loaded = u.Amount > 0 && (u.Returning || u.Order == Order.Idle);
+        if (u.Walking) return loaded ? beat ? SpriteSet.Pose.LoadA : SpriteSet.Pose.LoadB : beat ? SpriteSet.Pose.WalkA : SpriteSet.Pose.WalkB;
+        return loaded ? SpriteSet.Pose.LoadStand : SpriteSet.Pose.Stand;
+    }
+
+    private bool FacesLeft(Unit u)
+    {
+        var goal = !u.Working ? u.X : u.Order == Order.Gather && u.Target >= 0 ? u.Target % World.Size : World.FindBuilding(u.Target)?.X ?? u.X;
+        return goal != u.X ? goal < u.X : u.X != u.FromX ? u.X < u.FromX : u.Id % 2 == 0;
+    }
+
+    private void DrawMarks()
+    {
+        int tw = SpriteSet.TileWidth * Zoom, th = SpriteSet.TileHeight * Zoom;
+        var (ox, oy) = Origin;
+        foreach (var b in World.Buildings)
+        {
+            int x = b.X * tw - ox, y = b.Y * th - oy, w = b.Spec.Size * tw;
+            if (b.Id == SelectedBuilding)
+            {
+                _frame.Border(x, y, w, b.Spec.Size * th, Math.Max(1, Zoom / 2), 0xFF8CFF6B);
+                if (b.Rally >= 0) _frame.Draw(_sprites.Ring, b.Rally % World.Size * tw - ox, b.Rally / World.Size * th - oy);
+            }
+            if (!b.Done) Bar(x, y, w, (float)b.Work / b.Spec.Work, 0xFFF2B33D);
+            else if (b.Advancing > 0) Bar(x, y, w, (float)b.Advancing / Rules.AdvanceTicks, 0xFFC9A0FF);
+            else if (b.Queue > 0) Bar(x, y, w, (float)b.Training / Rules.TrainTicks, 0xFF7FB8FF);
+        }
+        if (Placing is { } kind && ClientRectangle.Contains(_mouse))
+        {
+            var (x, y) = GhostTile(kind);
+            var ok = World.CanPlace(Me, kind, x, y);
+            var size = Rules.Of(kind).Size;
+            _frame.Fill(x * tw - ox, y * th - oy, size * tw, size * th, ok ? 0x6040FF60u : 0x60FF3030u);
+            _frame.Draw(kind == BuildingKind.Farm ? _sprites.Farm(3) : _sprites.Building(Me, kind, 0), x * tw - ox, y * th - oy, ok ? 0x60FF80u : 0xFF4040u);
+        }
+        if (DragBox() is { } box) _frame.Border(box.X, box.Y, box.Width, box.Height, Math.Max(1, Zoom / 2), 0xFF8CFF6B);
+
+        void Bar(int x, int y, int w, float part, uint color)
+        {
+            var thick = Math.Max(2, Zoom); // legível também de longe
+            _frame.Fill(x, y - 4 * thick, w, 3 * thick, 0xFF1B1420);
+            _frame.Fill(x + thick, y - 3 * thick, (int)((w - 2 * thick) * part), thick, color);
+        }
+    }
+
+    // ---------- Mouse ----------
+
+    public void StartPlacing(BuildingKind? kind) => Placing = kind;
+
+    private (int X, int Y) GhostTile(BuildingKind kind)
+    {
+        var back = Rules.Of(kind).Size - 1;
+        return TileAt(new Point(_mouse.X - back * SpriteSet.TileWidth * Zoom / 2, _mouse.Y - back * SpriteSet.TileHeight * Zoom / 2));
+    }
+
+    private Rectangle? DragBox()
+    {
+        if (_press is not { } a || Math.Abs(_mouse.X - a.X) + Math.Abs(_mouse.Y - a.Y) < 8) return null;
+        return Rectangle.FromLTRB(Math.Min(a.X, _mouse.X), Math.Min(a.Y, _mouse.Y), Math.Max(a.X, _mouse.X) + 1, Math.Max(a.Y, _mouse.Y) + 1);
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        _mouse = e.Location;
+        if (e.Button == MouseButtons.Middle) _drag = e.Location;
+        else if (e.Button == MouseButtons.Right)
+        {
+            if (Placing is not null) Placing = null;
+            else if (_press is null) { var (x, y) = TargetAt(e.Location); if (World.Inside(x, y)) Commanded?.Invoke(x, y); }
+        }
+        else if (e.Button == MouseButtons.Left && Placing is { } kind)
+        {
+            var (x, y) = GhostTile(kind);
+            var more = ModifierKeys.HasFlag(Keys.Shift);
+            if (!more && World.CanPlace(Me, kind, x, y)) Placing = null;
+            Placed?.Invoke(kind, x, y, more);
+        }
+        else if (e.Button == MouseButtons.Left) _press = e.Location;
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        _mouse = e.Location;
+        if (_drag is not { } from) return;
+        Pan(from.X - e.X, from.Y - e.Y);
+        _drag = e.Location;
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        if (e.Button == MouseButtons.Middle) _drag = null;
+        if (e.Button != MouseButtons.Left || _press is null) return;
+        _mouse = e.Location;
+        var box = DragBox();
+        _press = null;
+        if (!ModifierKeys.HasFlag(Keys.Shift)) { Selected.Clear(); SelectedBuilding = 0; }
+        if (box is { } area) SelectIn(area);
+        else if (UnitAt(e.Location) is { } unit)
+        {
+            if (unit.Owner == Me && !Selected.Add(unit.Id)) Selected.Remove(unit.Id);
+            SelectedBuilding = 0;
+        }
+        else if (BuildingUnder(e.Location) is { } building && Selected.Count == 0) SelectedBuilding = building.Id;
+        SelectionChanged?.Invoke();
+    }
+
+    /// <summary>Dois cliques em um aldeão escolhem todos os que estão na tela.</summary>
+    protected override void OnMouseDoubleClick(MouseEventArgs e)
+    {
+        base.OnMouseDoubleClick(e);
+        if (e.Button != MouseButtons.Left || Placing is not null || UnitAt(e.Location)?.Owner != Me) return;
+        _press = null;
+        SelectIn(ClientRectangle);
+        SelectionChanged?.Invoke();
+    }
+
+    protected override void OnMouseCaptureChanged(EventArgs e)
+    {
+        base.OnMouseCaptureChanged(e);
+        if (!Capture && MouseButtons == MouseButtons.None) _press = _drag = null;
+    }
+
+    private Rectangle BodyOf(Unit u)
+    {
+        var (x, y) = PlaceOf(u, 0);
+        var (ox, oy) = Origin;
+        var body = new Rectangle(x - ox + 3 * Zoom, y - oy - 5 * Zoom, 10 * Zoom, 15 * Zoom);
+        if (Zoom == 1) body.Inflate(3, 2); // de longe, uma folga para acertar o clique
+        return body;
+    }
+
+    private void SelectIn(Rectangle area)
+    {
+        SelectedBuilding = 0;
+        foreach (var u in World.Units) if (u.Owner == Me && area.IntersectsWith(BodyOf(u))) Selected.Add(u.Id);
+    }
+
+    private Unit? UnitAt(Point p)
+    {
+        Unit? best = null;
+        foreach (var u in World.Units) if (BodyOf(u).Contains(p) && (best is null || u.Y >= best.Y)) best = u;
+        return best;
+    }
+
+    /// <summary>Clicar no telhado também vale: a construção é desenhada acima da área que ocupa.</summary>
+    private Building? BuildingUnder(Point p)
+    {
+        var (x, y) = TileAt(p);
+        if (World.BuildingAt(x, y) is { } b) return b;
+        if (World.Inside(x, y) && World.NodeAt(x, y) != NodeKind.None) return null;
+        return World.BuildingAt(x, y + 1) is { Done: true, Kind: not BuildingKind.Farm } below ? below : null;
+    }
+
+    private (int X, int Y) TargetAt(Point p)
+    {
+        var (x, y) = TileAt(p);
+        if (!World.Inside(x, y) || World.NodeAt(x, y) != NodeKind.None || World.BuildingAt(x, y) is not null) return (x, y);
+        if (World.Inside(x, y + 1) && World.NodeAt(x, y + 1) == NodeKind.Tree) return (x, y + 1); // clicou na copa
+        return BuildingUnder(p) is not null ? (x, y + 1) : (x, y);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) { _background?.Dispose(); _frame.Dispose(); }
+        base.Dispose(disposing);
+    }
+}

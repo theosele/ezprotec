@@ -1,0 +1,371 @@
+using EzProtec.Core.Rts;
+
+namespace EzProtec.UI.Rts;
+
+/// <summary>
+/// Todos os desenhos do jogo, feitos por código para não pesar no executável. Uma casa do mapa tem 16 x 12 pixels:
+/// mais baixa que larga, como se vista de cima e um pouco de frente.
+/// </summary>
+internal sealed class SpriteSet
+{
+    public const int TileWidth = 16, TileHeight = 12;
+
+    /// <summary>Uma cor por jogador: clara, média e escura.</summary>
+    public static readonly uint[][] Teams =
+    [
+        [0x7FB8FF, 0x3B7DE0, 0x24509E], [0xFF9A8A, 0xD9463A, 0x8E2520], [0xFFE07A, 0xE0A81E, 0x96690B],
+        [0xC9A0FF, 0x8C53D6, 0x57308F], [0x8FE9D5, 0x2FAE93, 0x1A6B5B], [0xFFB6E0, 0xD95BA5, 0x8E3269],
+    ];
+
+    public readonly int Scale;
+    public readonly Sprite[] Trees, Sprouts, Berries, Stones, Metals, Fire, Tufts;
+    public readonly Sprite Bush, Ring;
+    /// <summary>[jogador][tipo]; a fogueira é o tipo 0 e o centro da aldeia, o último.</summary>
+    private readonly Sprite?[,] _buildings;
+    private readonly Sprite?[,,] _villagers;
+    private readonly Sprite[] _sites;
+    private readonly Sprite[] _crops;
+
+    public SpriteSet(int scale)
+    {
+        Scale = scale;
+        Sprite[] Big(params Sprite[] sprites) => [.. sprites.Select(s => s.Enlarge(scale))];
+        Trees = Big(Oak(0), Pine(0), Oak(1), Pine(1));
+        Sprouts = Big(Sprout());
+        Berries = Big(BerryBush(true));
+        Bush = BerryBush(false).Enlarge(scale);
+        Stones = Big(Rocks(0, false), Rocks(1, false));
+        Metals = Big(Rocks(0, true), Rocks(1, true));
+        Fire = Big(Flames(0), Flames(1), Flames(2));
+        Tufts = Big(Tuft(0), Tuft(1), Tuft(2));
+        Ring = SelectionRing().Enlarge(scale);
+        _sites = Big(Site(2), Site(3));
+        _crops = Big(Field(0), Field(1), Field(2), Field(3));
+        _buildings = new Sprite?[Teams.Length, Rules.BuildingCount + 1];
+        _villagers = new Sprite?[Teams.Length, 8, 2];
+    }
+
+    // Os que dependem da cor do jogador são criados só quando aparecem.
+    public Sprite Building(int owner, BuildingKind kind, int era)
+    {
+        var index = kind == BuildingKind.Center && era > 0 ? Rules.BuildingCount : (int)kind;
+        return _buildings[owner, index] ??= Draw(kind, era, Teams[owner]).Enlarge(Scale);
+    }
+
+    public Sprite Site(BuildingKind kind) => _sites[Rules.Of(kind).Size - 2];
+    /// <param name="stage">0 terra, 3 maduro.</param>
+    public Sprite Farm(int stage) => _crops[stage];
+
+    public enum Pose { Stand, WalkA, WalkB, WorkA, WorkB, LoadStand, LoadA, LoadB }
+
+    public Sprite Villager(int owner, Pose pose, bool left)
+    {
+        ref var sprite = ref _villagers[owner, (int)pose, left ? 1 : 0];
+        if (sprite is not null) return sprite;
+        var drawn = Person(Teams[owner], pose);
+        return sprite = (left ? drawn.Flip() : drawn).Enlarge(Scale);
+    }
+
+    // ---------- Natureza ----------
+
+    private static readonly uint[] Leaves = [0x9BD655, 0x63B03E, 0x3C8A38, 0x256436], Needles = [0x6FBF73, 0x3F9159, 0x27694A, 0x184A3C];
+    private static readonly uint[] Wood = [0xB98050, 0x8E5A36, 0x643C28], Grey = [0xD9DCE0, 0xA9AFB8, 0x7B828F, 0x565C6B];
+
+    private static Sprite Oak(int variant)
+    {
+        var c = new PixelCanvas(20, 27);
+        c.Box(8, 18, 4, 6, Wood[1]); c.Box(8, 18, 1, 6, Wood[0]); c.Box(11, 18, 1, 6, Wood[2]);
+        if (variant == 0)
+        {
+            c.Ball(10, 13, 8.5, 6.5, Leaves[1], Leaves[2], Leaves[3]);
+            c.Ball(6.5, 9.5, 5, 4.5, Leaves);
+            c.Ball(13, 8.5, 5.5, 5, Leaves);
+            c.Ball(9.5, 5.5, 5, 4, Leaves[0], Leaves[0], Leaves[1], Leaves[2]);
+        }
+        else
+        {
+            c.Ball(10, 12.5, 7.5, 7, Leaves[1], Leaves[2], Leaves[3]);
+            c.Ball(12.5, 11, 5.5, 4.5, Leaves);
+            c.Ball(8, 7, 5.5, 5, Leaves);
+        }
+        return c.Outline().Shadow(10, 23.5, 8, 3).Done(2, 14);
+    }
+
+    private static Sprite Pine(int variant)
+    {
+        var c = new PixelCanvas(20, 30);
+        c.Box(9, 22, 3, 5, Wood[1]); c.Box(11, 22, 1, 5, Wood[2]);
+        uint Tone(int x, int j) => Needles[Math.Clamp((x - 5 + j / 2 + (x * 5 + j * 3) % 3) / 4, 0, 3)];
+        c.Taper(10, 13, 10, 3, variant == 0 ? 8 : 7, Tone);
+        c.Taper(10, 7, 9, 2, variant == 0 ? 6.5 : 6, Tone);
+        c.Taper(10, variant == 0 ? 1 : 3, 9, 0.6, 4.5, Tone);
+        for (var x = 4; x < 17; x += 3) { c.Dot(x, 22, Needles[3]); c.Dot(x + 1, 15, Needles[3]); }
+        return c.Outline().Shadow(10, 26.5, 7, 2.5).Done(2, 17);
+    }
+
+    private static Sprite Sprout()
+    {
+        var c = new PixelCanvas(16, 12);
+        c.Box(7, 6, 1, 4, Wood[1]);
+        c.Ball(5.5, 5.5, 2.4, 1.8, Leaves[0], Leaves[1]); c.Ball(9.5, 4.5, 2.4, 1.8, Leaves[0], Leaves[1]);
+        return c.Outline().Shadow(8, 10, 4, 1.5).Done();
+    }
+
+    /// <summary>Capim e flores no chão vazio: sem eles não se percebe a câmera andar, porque o fundo é fixo.</summary>
+    private static Sprite Tuft(int variant)
+    {
+        var c = new PixelCanvas(16, 12);
+        foreach (var (x, y) in variant == 1 ? [(4, 5), (10, 8)] : ((int, int)[])[(6 + variant, 6)])
+        {
+            c.Box(x, y, 1, 3, Leaves[2]); c.Box(x + 2, y - 1, 1, 4, Leaves[1]); c.Box(x + 4, y, 1, 3, Leaves[2]); c.Dot(x + 1, y + 2, Leaves[3]); c.Dot(x + 3, y + 2, Leaves[3]);
+        }
+        if (variant == 2) { c.Dot(9, 4, 0xFFFFFF); c.Dot(11, 4, 0xFFFFFF); c.Dot(10, 3, 0xFFFFFF); c.Dot(10, 5, 0xFFFFFF); c.Dot(10, 4, 0xF2B33D); }
+        return c.Done();
+    }
+
+    private static Sprite SelectionRing()
+    {
+        var c = new PixelCanvas(16, 9);
+        for (var i = 0; i < 64; i++) c.Dot((int)(8 + Math.Cos(i * Math.PI / 32) * 6.9), (int)(4.5 + Math.Sin(i * Math.PI / 32) * 3.4), 0x8CFF6B);
+        return c.Done(0, -4);
+    }
+
+    private static Sprite BerryBush(bool full)
+    {
+        var c = new PixelCanvas(18, 16);
+        c.Ball(6, 9, 5, 4.5, Leaves); c.Ball(12, 9.5, 5, 4.5, Leaves); c.Ball(9, 6, 5, 4, Leaves[0], Leaves[1], Leaves[2]);
+        if (full)
+            foreach (var (x, y) in ((int, int)[])[(4, 8), (7, 5), (10, 7), (13, 8), (7, 10), (11, 11), (14, 11), (4, 11), (11, 4)])
+            {
+                c.Dot(x, y, 0xE8436A); c.Dot(x + 1, y, 0xB4244E); c.Dot(x, y + 1, 0xB4244E); c.Dot(x + 1, y + 1, 0x7E1539);
+            }
+        return c.Outline().Shadow(9, 13, 8, 2.5).Done(1, 4);
+    }
+
+    private static Sprite Rocks(int variant, bool metal)
+    {
+        var c = new PixelCanvas(18, 16);
+        uint[] tones = metal ? [0xC2A08C, 0x8D6A60, 0x64484A, 0x432F38] : Grey;
+        if (variant == 0) { c.Ball(11, 7.5, 5.5, 5.5, tones); c.Ball(5.5, 10, 4.5, 3.5, tones); c.Ball(12.5, 12, 3, 2, tones); }
+        else { c.Ball(7, 7.5, 5.5, 5, tones); c.Ball(13, 10, 3.8, 3.8, tones); c.Ball(5, 12, 3, 2, tones); }
+        if (metal)
+            foreach (var (x, y) in ((int, int)[])[(6, 6), (10, 5), (12, 9), (5, 10), (9, 9), (13, 6)])
+            {
+                c.Dot(x, y, 0xFFF0B0); c.Dot(x + 1, y, 0xF2B33D); c.Dot(x, y + 1, 0xF2B33D); c.Dot(x + 1, y + 1, 0xA86A1C);
+            }
+        else { c.Dot(9, 6, Grey[3]); c.Dot(10, 7, Grey[3]); c.Dot(10, 8, Grey[3]); c.Dot(5, 9, Grey[3]); }
+        return c.Outline().Shadow(9, 13, 8.5, 2.5).Done(1, 4);
+    }
+
+    // ---------- Construções ----------
+
+    private static Sprite Draw(BuildingKind kind, int era, uint[] team) => kind switch
+    {
+        BuildingKind.Center => era == 0 ? Camp(team) : Hall(team),
+        BuildingKind.Hut => Hut(team),
+        BuildingKind.Storage => Storage(team),
+        BuildingKind.House => House(team),
+        BuildingKind.Workshop => Workshop(team),
+        _ => Field(0),
+    };
+
+    private static void Flag(PixelCanvas c, int x, int y, uint[] team)
+    {
+        c.Box(x, y, 1, 11, Wood[2]);
+        c.Box(x + 1, y, 6, 4, team[1]); c.Box(x + 1, y, 6, 1, team[0]); c.Box(x + 5, y + 3, 2, 1, team[2]);
+        c.Dot(x + 6, y + 4, team[2]);
+    }
+
+    private static uint Plank(int x, int y) => (x % 4 == 3 ? Wood[2] : (x / 4 + y / 3) % 3 == 0 ? Wood[0] : Wood[1]);
+    private static uint Thatch(int x, int j) => ((uint[])[0xF0CE7A, 0xD9A94C, 0xB5823A, 0x8B5E2E])[Math.Clamp((j * 2 + (x * 7 + j * 5) % 7) / 8, 0, 3)];
+
+    /// <summary>Acampamento de 3 x 3 casas: barraca, troncos em volta e o círculo de pedras onde fica o fogo.</summary>
+    private static Sprite Camp(uint[] team)
+    {
+        var c = new PixelCanvas(48, 44);
+        // Barraca de couro, atrás.
+        c.Taper(13, 4, 17, 1, 11, (x, j) => x < 13 ? (j + x) % 6 == 0 ? 0xD9B88Au : 0xE8CFA0u : (j + x) % 6 == 0 ? 0xA87C54u : 0xBE9468u);
+        c.Taper(13, 11, 10, 0.6, 3.5, (_, _) => 0x3A2630);
+        c.Box(11, 1, 1, 4, Wood[2]); c.Box(15, 1, 1, 4, Wood[2]); c.Dot(12, 4, Wood[1]); c.Dot(14, 4, Wood[1]);
+        c.Box(3, 18, 7, 2, team[1]); c.Box(17, 18, 7, 2, team[2]);
+        Flag(c, 35, 6, team);
+        // Lenha empilhada.
+        for (var i = 0; i < 3; i++) { c.Box(35 - i, 19 + i * 3, 9, 3, Wood[i % 2]); c.Dot(35 - i, 20 + i * 3, 0xE5C08E); c.Dot(36 - i, 20 + i * 3, 0xE5C08E); }
+        // Troncos para sentar.
+        c.Box(4, 32, 8, 4, Wood[1]); c.Box(4, 32, 8, 1, Wood[0]); c.Box(4, 32, 2, 4, 0xE5C08E);
+        c.Box(37, 34, 8, 4, Wood[1]); c.Box(37, 34, 8, 1, Wood[0]); c.Box(43, 34, 2, 4, 0xE5C08E);
+        // Pedras em volta do fogo.
+        for (var i = 0; i < 12; i++)
+        {
+            var angle = i * Math.PI / 6;
+            c.Ball(24 + Math.Cos(angle) * 8, 34 + Math.Sin(angle) * 5, 2, 1.7, Grey[0], Grey[1], Grey[2]);
+        }
+        c.Ball(24, 34, 6, 3.2, 0x4A3436, 0x33232B);
+        return c.Outline().Shadow(13, 21, 13, 3).Shadow(24, 36, 12, 6).Shadow(38, 28, 8, 2).Done(0, 8);
+    }
+
+    /// <summary>Fogo do acampamento, desenhado por cima dele; ancorado no mesmo canto.</summary>
+    private static Sprite Flames(int frame)
+    {
+        var c = new PixelCanvas(14, 18);
+        c.Box(2, 14, 10, 2, Wood[1]); c.Box(4, 13, 6, 1, Wood[0]);
+        int sway = frame - 1, tall = frame == 1 ? 1 : 0;
+        c.Taper(7, 4 - tall, 11 + tall, 0.6, 4.6, (_, _) => 0xE8552D);
+        c.Box(7 + sway, 2 - tall, 1, 3, 0xE8552D); c.Dot(3 + frame * 3, 4, 0xE8552D);
+        c.Taper(7 + sway, 7, 8, 0.6, 3.2, (_, _) => 0xF9A03F);
+        c.Taper(7, 10, 5, 0.6, 2, (_, _) => 0xFFE98A);
+        return c.Done(-17, -11);
+    }
+
+    private static Sprite Hut(uint[] team)
+    {
+        var c = new PixelCanvas(34, 34);
+        for (var x = 7; x < 27; x++) c.Box(x, 19, 1, 11 - (Math.Abs(x - 17) > 8 ? 1 : 0), x < 11 ? 0xE2C79Bu : x < 20 ? 0xCDAA7Au : 0xA17F59u);
+        for (var x = 9; x < 27; x += 4) c.Box(x, 20, 1, 9, 0x8D6A48);
+        c.Box(14, 21, 6, 9, 0x3A2630); c.Box(14, 21, 6, 2, team[1]); c.Box(14, 21, 3, 1, team[0]);
+        c.Taper(17, 3, 18, 1.5, 15, Thatch);
+        for (var x = 3; x < 31; x += 3) c.Dot(x, 21, 0x8B5E2E);
+        c.Box(15, 1, 4, 3, 0x8B5E2E); c.Box(15, 1, 2, 1, 0xF0CE7A);
+        return c.Outline().Shadow(17, 30, 14, 3).Done(1, 9);
+    }
+
+    private static Sprite Storage(uint[] team)
+    {
+        var c = new PixelCanvas(34, 34);
+        // Barracão aberto na frente.
+        for (var x = 4; x < 30; x++) for (var y = 13; y < 30; y++) c.Dot(x, y, y < 24 ? 0x4A3436u : 0x6B4B3Au);
+        c.Box(4, 13, 2, 17, Wood[0]); c.Box(28, 13, 2, 17, Wood[2]);
+        // Caixote, saco e barril.
+        c.Box(7, 21, 8, 8, Wood[0]); c.Box(7, 21, 8, 1, 0xDDAA74); c.Box(7, 28, 8, 1, Wood[2]); c.Box(10, 22, 2, 6, Wood[1]);
+        c.Ball(18.5, 25.5, 3, 3.8, 0xF1DFB4, 0xD6B983, 0xA98A5A); c.Box(18, 21, 1, 2, 0xA98A5A);
+        c.Box(23, 20, 5, 9, Wood[1]); c.Box(23, 20, 1, 9, Wood[0]); c.Box(23, 22, 5, 1, Grey[2]); c.Box(23, 26, 5, 1, Grey[2]);
+        c.Taper(17, 4, 11, 12, 15.5, (x, j) => j % 4 == 3 ? Wood[2] : Plank(x, j));
+        c.Box(3, 15, 28, 1, team[1]); c.Box(3, 16, 28, 1, team[2]);
+        return c.Outline().Shadow(17, 30, 15, 3).Done(1, 9);
+    }
+
+    private static Sprite House(uint[] team)
+    {
+        var c = new PixelCanvas(34, 38);
+        c.Box(5, 18, 24, 16, 0xEFE3C8); c.Box(23, 18, 6, 16, 0xCDBB9A);
+        c.Box(5, 30, 24, 4, Grey[2]); for (var x = 5; x < 29; x += 5) { c.Box(x, 30, 4, 2, Grey[1]); c.Box(x + 2, 32, 2, 1, Grey[3]); }
+        c.Box(5, 18, 1, 16, Wood[1]); c.Box(28, 18, 1, 16, Wood[2]); c.Box(5, 24, 24, 1, Wood[1]);
+        c.Box(14, 23, 6, 11, Wood[1]); c.Box(14, 23, 1, 11, Wood[0]); c.Box(19, 23, 1, 11, Wood[2]); c.Dot(18, 29, 0xF2B33D);
+        c.Box(7, 25, 5, 4, 0xFFD979); c.Box(9, 25, 1, 4, Wood[1]); c.Box(22, 25, 5, 4, 0xFFD979); c.Box(24, 25, 1, 4, Wood[1]);
+        c.Box(24, 1, 4, 9, Grey[1]); c.Box(27, 1, 1, 9, Grey[3]); c.Box(24, 1, 4, 1, Grey[0]);
+        c.Taper(17, 4, 16, 10, 15.5, (x, j) => j == 0 ? team[0] : j % 4 == 3 ? team[2] : (x + j / 4 * 2) % 4 == 0 ? team[2] : x < 12 ? team[0] : team[1]);
+        return c.Outline().Shadow(17, 34, 15, 3).Done(1, 13);
+    }
+
+    private static Sprite Workshop(uint[] team)
+    {
+        var c = new PixelCanvas(50, 50);
+        for (var x = 5; x < 45; x++) for (var y = 24; y < 46; y++) c.Dot(x, y, Plank(x, y));
+        c.Box(5, 42, 40, 4, Grey[2]); for (var x = 5; x < 45; x += 6) c.Box(x, 42, 5, 2, Grey[1]);
+        // Forja acesa à esquerda, porta larga à direita.
+        c.Box(9, 30, 13, 14, Grey[1]); c.Box(9, 30, 13, 1, Grey[0]); c.Box(21, 30, 1, 14, Grey[3]);
+        c.Box(12, 34, 7, 10, 0x3A2630); c.Box(13, 38, 5, 6, 0xE8552D); c.Box(14, 40, 3, 4, 0xFFE98A);
+        c.Box(28, 29, 13, 17, 0x4A3436); c.Box(28, 29, 13, 1, Wood[0]); c.Box(27, 29, 1, 17, Wood[0]); c.Box(41, 29, 1, 17, Wood[2]);
+        c.Box(31, 40, 8, 2, Grey[1]); c.Box(33, 42, 4, 2, Grey[2]); c.Box(32, 44, 6, 2, Grey[3]);
+        c.Box(9, 2, 7, 14, Grey[1]); c.Box(9, 2, 2, 14, Grey[0]); c.Box(15, 2, 1, 14, Grey[3]); c.Box(8, 2, 9, 2, Grey[2]);
+        c.Taper(25, 9, 17, 18, 23.5, (x, j) => j == 0 ? 0xC58A5Au : j % 5 == 4 ? 0x5A3A34u : (x + j / 5 * 3) % 6 == 0 ? 0x6E4538u : x < 18 ? 0xA8683Fu : 0x8B5237u);
+        c.Box(30, 14, 11, 7, team[2]); c.Box(31, 15, 9, 5, team[1]); c.Box(34, 16, 4, 1, 0xFFFFFF); c.Box(35, 17, 1, 2, 0xFFFFFF);
+        return c.Outline().Shadow(25, 46, 23, 3).Done(1, 13);
+    }
+
+    /// <summary>Centro da aldeia: salão de madeira e pedra, com torre e estandartes.</summary>
+    private static Sprite Hall(uint[] team)
+    {
+        var c = new PixelCanvas(50, 60);
+        c.Box(4, 32, 42, 24, 0xEFE3C8); c.Box(36, 32, 10, 24, 0xCDBB9A);
+        for (var x = 4; x <= 45; x += 8) c.Box(x, 32, 2, 24, Wood[1]);
+        c.Box(4, 40, 42, 1, Wood[1]);
+        c.Box(4, 51, 42, 5, Grey[2]); for (var x = 4; x < 46; x += 6) { c.Box(x, 51, 5, 2, Grey[1]); c.Box(x + 3, 54, 3, 1, Grey[3]); }
+        c.Box(20, 40, 11, 16, Wood[2]); c.Box(21, 41, 4, 15, Wood[1]); c.Box(26, 41, 4, 15, Wood[1]); c.Dot(24, 49, 0xF2B33D); c.Dot(26, 49, 0xF2B33D);
+        foreach (var x in (int[])[8, 38]) { c.Box(x, 43, 4, 5, 0xFFD979); c.Box(x, 45, 4, 1, Wood[1]); }
+        foreach (var x in (int[])[14, 33]) { c.Box(x, 34, 4, 11, team[1]); c.Box(x, 34, 1, 11, team[0]); c.Box(x + 1, 45, 2, 1, team[2]); c.Dot(x + 1, 38, 0xFFFFFF); c.Dot(x + 2, 38, 0xFFFFFF); }
+        c.Taper(25, 16, 18, 18, 24, (x, j) => j == 0 ? 0xF0CE7Au : Thatch(x, j));
+        // Torre no meio do telhado.
+        c.Box(18, 9, 15, 13, 0xE2D2B0); c.Box(28, 9, 5, 13, 0xBBA685); c.Box(18, 21, 15, 1, Wood[2]);
+        c.Box(23, 12, 5, 7, 0x3A2630); c.Box(24, 13, 3, 3, 0xF2B33D);
+        c.Taper(25, 2, 9, 1, 10, (x, j) => j % 3 == 2 ? team[2] : x < 24 ? team[0] : team[1]);
+        return c.Outline().Shadow(25, 56, 24, 3).Done(1, 23);
+    }
+
+    private static Sprite Field(int stage)
+    {
+        var c = new PixelCanvas(32, 28);
+        c.Box(1, 5, 30, 22, 0x7A4E33);
+        for (var y = 6; y < 27; y += 4) { c.Box(1, y, 30, 2, 0x94633F); c.Box(1, y + 2, 30, 1, 0x5C3828); }
+        if (stage > 0)
+            for (var y = 7; y < 27; y += 4)
+                for (var x = 3 + y % 8 / 4; x < 30; x += 3)
+                {
+                    c.Box(x, y - stage, 1, stage + 1, stage == 3 ? 0xD9A94Cu : Leaves[1]);
+                    c.Dot(x + 1, y - stage + 1, stage == 3 ? 0xF7DE7Eu : Leaves[0]);
+                    if (stage == 3) c.Dot(x, y - 4, 0xF7DE7E);
+                }
+        return c.Outline().Done(0, 4);
+    }
+
+    /// <summary>Canteiro de obras: terra batida, estacas e tábuas.</summary>
+    private static Sprite Site(int size)
+    {
+        int w = size * TileWidth, h = size * TileHeight;
+        var c = new PixelCanvas(w, h + 8);
+        for (var y = 10; y < h + 6; y++) for (var x = 2; x < w - 2; x++) c.Dot(x, y, (x * 7 + y * 11) % 9 < 2 ? 0x7A5A40u : 0x94704Fu);
+        foreach (var x in (int[])[2, w - 5]) foreach (var y in (int[])[2, h - 5]) { c.Box(x, y, 3, 11, Wood[0]); c.Box(x + 2, y, 1, 11, Wood[2]); }
+        c.Box(3, 5, w - 6, 2, Wood[1]);
+        for (var i = 0; i < 3; i++) c.Box(w / 2 - 7 + i, h / 2 + 3 + i * 2, 13, 2, Wood[i % 2]);
+        return c.Outline().Done(0, 8);
+    }
+
+    // ---------- Aldeão ----------
+
+    private static readonly string[] Head =
+    [
+        "...hhhh...",
+        "..hhhhhh..",
+        "..hhsssh..",
+        "..hsesse..",
+        "..sssssS..",
+        "...ssSS...",
+    ];
+    private static readonly string[] Body =
+    [
+        "..attttb..",
+        ".sattttbS.",
+        ".sattttbS.",
+        "..kkkkkk..",
+        "..attttb..",
+    ];
+
+    private static Sprite Person(uint[] team, Pose pose)
+    {
+        var c = new PixelCanvas(18, 20);
+        uint Tone(char ch) => ch switch
+        {
+            'h' => 0x6B3F2A, 's' => 0xF2C49B, 'S' => 0xC98F6B, 'e' => 0x2A1B22, 'a' => team[0], 't' => team[1], 'b' => team[2], 'k' => 0x5A3A28, _ => 0x4A3428,
+        };
+        var load = pose >= Pose.LoadStand;
+        var step = pose switch { Pose.WalkA or Pose.LoadA => 1, Pose.WalkB or Pose.LoadB => 2, _ => 0 };
+        var bob = step == 1 ? 1 : 0;
+        // Pernas: juntas, ou uma à frente da outra.
+        c.Box(6 + (step == 2 ? -1 : 0), 15, 2, step == 1 ? 2 : 3, 0x4A3428);
+        c.Box(10 + (step == 1 ? 1 : 0), 15, 2, step == 2 ? 2 : 3, 0x35242A);
+        c.Text(4, 10 - bob, Body, Tone);
+        c.Text(4, 4 - bob, Head, Tone);
+        if (load) { c.Ball(4.5, 9.5 - bob, 3.2, 3.8, 0xF1DFB4, 0xD6B983, 0xA98A5A); c.Dot(4, 6 - bob, 0x8D6A48); }
+        if (pose == Pose.WorkA)
+        {
+            // Ferramenta erguida.
+            c.Box(13, 3, 1, 9, Wood[0]); c.Box(12, 2, 4, 2, Grey[1]); c.Dot(12, 2, Grey[0]); c.Box(12, 9, 2, 2, 0xF2C49B);
+        }
+        else if (pose == Pose.WorkB)
+        {
+            for (var i = 0; i < 5; i++) c.Dot(12 + i / 2 + 1, 12 + i / 2, Wood[0]);
+            c.Box(13, 13, 3, 1, Wood[0]); c.Box(15, 12, 2, 4, Grey[1]); c.Dot(15, 12, Grey[0]); c.Box(12, 11, 2, 2, 0xF2C49B);
+        }
+        return c.Outline().Shadow(9, 18, 5, 1.8).Done(1, 9);
+    }
+}

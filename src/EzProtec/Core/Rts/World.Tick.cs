@@ -1,0 +1,216 @@
+namespace EzProtec.Core.Rts;
+
+public sealed partial class World
+{
+    /// <summary>Avança um décimo de segundo.</summary>
+    public void Tick()
+    {
+        Time++;
+        _paths.Spent = 0;
+        // Cada passo começa por uma unidade diferente, para o limite de buscas não prejudicar sempre as mesmas.
+        for (int i = 0, n = Units.Count; i < n; i++) Advance(Units[(i + Time) % n]);
+        for (var i = 0; i < Buildings.Count; i++) Advance(Buildings[i]);
+        if (Time % Rules.TicksPerSecond == 0) Regrow();
+    }
+
+    private void Regrow()
+    {
+        _regrown.Clear();
+        foreach (var (tile, when) in _changed)
+            if (when > 0 && when <= Time && _occupied[tile] == 0 && !Units.Exists(u => u.Tile == tile || (u.Walking && At(u.FromX, u.FromY) == tile)))
+                _regrown.Add(tile);
+        if (_regrown.Count == 0) return;
+        foreach (var tile in _regrown)
+        {
+            _amounts[tile] = (short)Rules.FullAmount(_kinds[tile]);
+            _changed.Remove(tile);
+        }
+        MapVersion++;
+    }
+
+    private void Advance(Building b)
+    {
+        if (b.Kind != BuildingKind.Center) return;
+        var p = Players[b.Owner];
+        if (b.Queue > 0)
+        {
+            if (b.Training < Rules.TrainTicks) b.Training++;
+            // Sem moradia (uma cabana foi demolida) ou sem espaço em volta, espera.
+            else if (p.Units < p.Room && Spawn(b)) { b.Queue--; b.Training = 0; }
+        }
+        if (b.Advancing > 0 && ++b.Advancing > Rules.AdvanceTicks)
+        {
+            b.Advancing = 0;
+            p.Era++;
+            MapVersion++;
+            Notices.Add((b.Owner, $"Sua vila chegou à era {Rules.Eras[p.Era]}!"));
+        }
+    }
+
+    // ---------- Aldeões ----------
+
+    private void Advance(Unit u)
+    {
+        u.Working = false;
+        if (u.Walking && ++u.Step < u.StepLength) return;
+        if (u.PathAt < u.Path.Count)
+        {
+            var next = u.Path[u.PathAt];
+            if (CanWalk(next % Size, next / Size, u.Tile)) { StepTo(u, next); u.PathAt++; return; }
+            u.ClearPath(); // algo surgiu no caminho
+        }
+        switch (u.Order)
+        {
+            case Order.Move:
+                if (u.Tried || u.Tile == u.Target) Give(u, Order.Idle, -1);
+                else GoTo(u, new NearRect(u.Target % Size, u.Target / Size, 1, 0));
+                break;
+            case Order.Gather when u.Returning: Deliver(u); break;
+            case Order.Gather: Gather(u); break;
+            case Order.Farm when u.Returning: Deliver(u); break;
+            case Order.Farm: Farm(u); break;
+            case Order.Build: Build(u); break;
+        }
+    }
+
+    private static void StepTo(Unit u, int tile)
+    {
+        (u.FromX, u.FromY) = (u.X, u.Y);
+        (u.X, u.Y) = (tile % Size, tile / Size);
+        u.Step = 0;
+        u.StepLength = u.X != u.FromX && u.Y != u.FromY ? Rules.DiagonalStep : Rules.StraightStep;
+    }
+
+    /// <summary>Procura o caminho uma vez por objetivo; se o limite do passo acabou, tenta no próximo.</summary>
+    private void GoTo(Unit u, NearRect goal)
+    {
+        if (_paths.Spent >= SearchBudget) return;
+        _paths.Find(u.Tile, ref goal, u.Path);
+        u.PathAt = 0;
+        u.Tried = true;
+    }
+
+    private void Gather(Unit u)
+    {
+        if (u.Target < 0) { Rest(u); return; }
+        int tx = u.Target % Size, ty = u.Target / Size;
+        var beside = Math.Max(Math.Abs(tx - u.X), Math.Abs(ty - u.Y)) <= 1;
+        if (beside && NodeAt(u.Target) == u.Wants && u.Wants != NodeKind.None)
+        {
+            Collect(u, Rules.Yields(u.Wants), Rules.GatherTicks(Rules.Yields(u.Wants), Players[u.Owner].Workshop), u.Target);
+            return;
+        }
+        if (!beside && !u.Tried) { GoTo(u, new NearRect(tx, ty, 1, 1)); return; }
+        // Acabou, ou não dá para chegar nele: passa para o mais próximo do mesmo tipo.
+        if (_paths.Spent >= SearchBudget) return;
+        var goal = new NearNode(this, u.Wants);
+        if (u.Wants != NodeKind.None && _paths.Find(u.Tile, ref goal, u.Path, AutoGatherRange))
+        {
+            u.Target = goal.Found;
+            u.PathAt = 0;
+            u.Tried = true;
+            u.Work = 0;
+            return;
+        }
+        u.ClearPath();
+        u.Target = -1;
+        u.Wants = NodeKind.None;
+        if (u.Amount > 0) u.Returning = true; else Rest(u);
+    }
+
+    private void Farm(Unit u)
+    {
+        if (FindBuilding(u.Target) is not { Done: true } farm) { Rest(u); return; }
+        // Trabalha andando pela roça, só pelo visual.
+        var spot = At(farm.X + (Time / 80 + u.Id) % 2, farm.Y + (Time / 160 + u.Id) % 2);
+        if (!farm.Contains(u.X, u.Y))
+        {
+            if (u.Tried) { Rest(u); return; }
+            GoTo(u, new NearRect(farm.X, farm.Y, farm.Spec.Size, 0));
+        }
+        else if (u.Tile != spot && u.Work == 0) { u.Tried = false; StepTo(u, spot); }
+        else Collect(u, Resource.Food, Rules.FarmTicks(Players[u.Owner].Workshop), -1);
+    }
+
+    /// <param name="node">Casa de onde sai o recurso, ou -1 se não acaba.</param>
+    private void Collect(Unit u, Resource resource, int ticks, int node)
+    {
+        u.Working = true;
+        u.Tried = false;
+        if (u.Carrying != resource) { u.Carrying = resource; u.Amount = 0; }
+        if (u.Amount < Rules.Capacity)
+        {
+            if (++u.Work < ticks) return;
+            u.Work = 0;
+            u.Amount++;
+            if (node >= 0) Take(node);
+        }
+        if (u.Amount >= Rules.Capacity) { u.Returning = true; u.ClearPath(); }
+    }
+
+    private void Take(int tile)
+    {
+        _changed[tile] = 0;
+        if (--_amounts[tile] > 0) return;
+        if (Rules.RegrowTicks(_kinds[tile]) is > 0 and var wait) _changed[tile] = Time + wait;
+        MapVersion++;
+    }
+
+    private void Deliver(Unit u)
+    {
+        var goal = new NearAny(Players[u.Owner].DropOffs);
+        if (goal.Reached(u.X, u.Y))
+        {
+            Players[u.Owner].Stock[(int)u.Carrying] += u.Amount;
+            u.Amount = 0;
+            u.Returning = false;
+            u.ClearPath();
+            if (u.Target < 0) Rest(u);
+            return;
+        }
+        if (_paths.Spent >= SearchBudget) return;
+        if (!u.Tried && _paths.Find(u.Tile, ref goal, u.Path)) { u.PathAt = 0; u.Tried = true; }
+        else Give(u, Order.Idle, -1); // cercado, sem ter onde entregar
+    }
+
+    private void Build(Unit u)
+    {
+        if (FindBuilding(u.Target) is not { Done: false } site) { AfterBuilding(u); return; }
+        var goal = new NearRect(site.X, site.Y, site.Spec.Size, 1);
+        if (!goal.Reached(u.X, u.Y))
+        {
+            if (u.Tried) Give(u, Order.Idle, -1); else GoTo(u, goal);
+            return;
+        }
+        u.Working = true;
+        u.Tried = false;
+        site.Work++;
+        if (!site.Done) return;
+        MapVersion++;
+        Recount();
+        Notices.Add((site.Owner, $"{site.Spec.Name}: construção pronta."));
+    }
+
+    /// <summary>Terminada a obra: planta na roça, ajuda em outra obra próxima ou volta ao que coletava.</summary>
+    private void AfterBuilding(Unit u)
+    {
+        if (FindBuilding(u.Target) is { Kind: BuildingKind.Farm } farm && farm.Owner == u.Owner && FarmIsFree(farm, u))
+        {
+            Give(u, Order.Farm, farm.Id);
+            return;
+        }
+        Building? next = null;
+        var nearest = 15 * 10;
+        foreach (var b in Buildings)
+            if (b.Owner == u.Owner && !b.Done && PathFinder.Distance(b.X - u.X, b.Y - u.Y) is var d && d < nearest) (next, nearest) = (b, d);
+        if (next is not null) Give(u, Order.Build, next.Id);
+        else Rest(u);
+    }
+
+    /// <summary>Volta ao recurso que coletava antes, se houver; senão, fica à toa.</summary>
+    private static void Rest(Unit u)
+    {
+        if (u.Wants != NodeKind.None) Give(u, Order.Gather, u.Tile);
+        else Give(u, Order.Idle, -1);
+    }
+}

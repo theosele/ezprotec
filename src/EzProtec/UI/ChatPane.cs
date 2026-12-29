@@ -40,6 +40,7 @@ internal sealed partial class ChatPane : UserControl, IThemed
     public event Action<Control, Point>? MenuRequested;
     public event Action? UpdateRequested;
     public event Action? PongRequested;
+    public event Action? VillageRequested;
     public event Action<bool>? InviteAnswered;
 
     public ChatPane(ChatStore store, ChatNode node, Avatars avatars, Shelf shelf, string id)
@@ -53,6 +54,7 @@ internal sealed partial class ChatPane : UserControl, IThemed
         [
             ("ajuda", "mostra esta lista", ShowHelp),
             ("recorde", "mostra os recordes do pong", ShowRecords),
+            ("vila", "abre o jogo de construir uma vila", () => VillageRequested?.Invoke()),
             ("atualizar", "procura uma versão nova do EzProtec", () => UpdateRequested?.Invoke()),
         ];
         if (!IsGroup) _commands =

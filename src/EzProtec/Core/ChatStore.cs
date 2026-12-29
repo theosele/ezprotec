@@ -50,6 +50,7 @@ public sealed partial class ChatStore
         // Até a 0.3.0 havia "Notifications", desligado por padrão; o nome novo faz todos voltarem ao padrão ligado.
         public bool NotificationsOff { get; set; }
         public bool BrowserPrivate { get; set; }
+        public int VillageFade { get; set; }
         /// <summary>Null para o repositório padrão.</summary>
         public string? UpdateSource { get; set; }
         public List<Contact> Contacts { get; set; } = [];
