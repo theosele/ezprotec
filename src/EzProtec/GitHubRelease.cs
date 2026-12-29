@@ -11,8 +11,8 @@ namespace EzProtec;
 /// </summary>
 public sealed record GitHubRelease(Version Version, string Url, string Sha256, long Size)
 {
-    private const string Latest = "https://api.github.com/repos/espinafr/ezprotec/releases/latest";
-    private const string Downloads = "https://github.com/espinafr/ezprotec/releases/download/";
+    private const string Latest = "https://api.github.com/repos/theosele/ezprotec/releases/latest";
+    private const string Downloads = "https://github.com/theosele/ezprotec/releases/download/";
     private const long MaxSize = 200L * 1024 * 1024;
 
     /// <summary>Lê a resposta da API. Null se não houver um EzProtec.exe que dê para conferir.</summary>

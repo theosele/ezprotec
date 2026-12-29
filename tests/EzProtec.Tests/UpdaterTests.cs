@@ -55,7 +55,7 @@ public sealed class UpdaterTests : IDisposable
     public void So_atualiza_para_versao_mais_nova(string mine, string? other, bool expected) =>
         Assert.Equal(expected, Updater.IsNewer(new Version(mine), other is null ? null : new Version(other)));
 
-    private static string Json(string url = "https://github.com/espinafr/ezprotec/releases/download/v0.5.0/EzProtec.exe", string digest = "sha256:") =>
+    private static string Json(string url = "https://github.com/theosele/ezprotec/releases/download/v0.5.0/EzProtec.exe", string digest = "sha256:") =>
         $$"""{"tag_name":"v0.5.0","assets":[{"name":"outro.txt"},{"name":"EzProtec.exe","size":10,"digest":"{{digest}}{{new string('A', 64)}}","browser_download_url":"{{url}}"}]}""";
 
     [Fact]
