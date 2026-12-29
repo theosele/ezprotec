@@ -25,12 +25,16 @@ internal sealed class MapView : Control
     public readonly HashSet<int> Selected = [];
     public int SelectedBuilding;
     public BuildingKind? Placing { get; private set; }
+    /// <summary>O próximo clique escolhe o que demolir.</summary>
+    public bool Demolishing { get; private set; }
+    public bool HasTool => Demolishing || Placing is not null;
 
     public event Action? SelectionChanged;
     public event Action? BackgroundChanged;
     /// <summary>Botão direito em uma casa do mapa.</summary>
     public event Action<int, int>? Commanded;
     public event Action<BuildingKind, int, int, bool>? Placed;
+    public event Action<Building>? DemolishChosen;
 
     public MapView()
     {
@@ -237,6 +241,8 @@ internal sealed class MapView : Control
             _frame.Fill(x * tw - ox, y * th - oy, size * tw, size * th, ok ? 0x6040FF60u : 0x60FF3030u);
             _frame.Draw(kind == BuildingKind.Farm ? _sprites.Farm(3) : _sprites.Building(Me, kind, 0), x * tw - ox, y * th - oy, ok ? 0x60FF80u : 0xFF4040u);
         }
+        if (Demolishing && ClientRectangle.Contains(_mouse) && BuildingUnder(_mouse) is { } doomed && doomed.Owner == Me && doomed.Kind != BuildingKind.Center)
+            _frame.Fill(doomed.X * tw - ox, doomed.Y * th - oy, doomed.Spec.Size * tw, doomed.Spec.Size * th, 0x80FF3030);
         if (DragBox() is { } box) _frame.Border(box.X, box.Y, box.Width, box.Height, Math.Max(1, Zoom / 2), 0xFF8CFF6B);
 
         void Bar(int x, int y, int w, float part, uint color)
@@ -249,7 +255,9 @@ internal sealed class MapView : Control
 
     // ---------- Mouse ----------
 
-    public void StartPlacing(BuildingKind? kind) => Placing = kind;
+    public void StartPlacing(BuildingKind? kind) { DropTool(); Placing = kind; }
+    public void StartDemolishing() { DropTool(); Demolishing = true; Cursor = Cursors.Cross; }
+    public void DropTool() { Placing = null; Demolishing = false; Cursor = Cursors.Default; }
 
     private (int X, int Y) GhostTile(BuildingKind kind)
     {
@@ -270,7 +278,7 @@ internal sealed class MapView : Control
         if (e.Button == MouseButtons.Middle) _drag = e.Location;
         else if (e.Button == MouseButtons.Right)
         {
-            if (Placing is not null) Placing = null;
+            if (HasTool) DropTool();
             else if (_press is null) { var (x, y) = TargetAt(e.Location); if (World.Inside(x, y)) Commanded?.Invoke(x, y); }
         }
         else if (e.Button == MouseButtons.Left && Placing is { } kind)
@@ -279,6 +287,10 @@ internal sealed class MapView : Control
             var more = ModifierKeys.HasFlag(Keys.Shift);
             if (!more && World.CanPlace(Me, kind, x, y)) Placing = null;
             Placed?.Invoke(kind, x, y, more);
+        }
+        else if (e.Button == MouseButtons.Left && Demolishing)
+        {
+            if (BuildingUnder(e.Location) is { } chosen) DemolishChosen?.Invoke(chosen);
         }
         else if (e.Button == MouseButtons.Left) _press = e.Location;
     }
@@ -315,7 +327,7 @@ internal sealed class MapView : Control
     protected override void OnMouseDoubleClick(MouseEventArgs e)
     {
         base.OnMouseDoubleClick(e);
-        if (e.Button != MouseButtons.Left || Placing is not null || UnitAt(e.Location)?.Owner != Me) return;
+        if (e.Button != MouseButtons.Left || HasTool || UnitAt(e.Location)?.Owner != Me) return;
         _press = null;
         SelectIn(ClientRectangle);
         SelectionChanged?.Invoke();

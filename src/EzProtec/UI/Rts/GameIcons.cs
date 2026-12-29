@@ -1,0 +1,68 @@
+namespace EzProtec.UI.Rts;
+
+/// <summary>Os quatro primeiros na ordem de <see cref="Core.Rts.Resource"/>.</summary>
+internal enum GameIcon { Food, Wood, Stone, Metal, People, Idle, Everyone, Stop, Demolish, NewPerson, LessPerson, NextEra }
+
+/// <summary>Ícones das barras, desenhados por código como o resto.</summary>
+internal static class GameIcons
+{
+    private static readonly uint[] Skin = [0xF2C49B, 0xC98F6B], Blue = [0x7FB8FF, 0x3B7DE0, 0x24509E], Red = [0xFF9A8A, 0xD9463A, 0x8E2520];
+
+    /// <summary>Largura do ícone ampliado por um número inteiro até caber no espaço, para não borrar nem entortar os pixels.</summary>
+    public static int Fit(Image icon, int room) => icon.Width * Math.Max(1, room / Math.Max(icon.Width, icon.Height));
+
+    private static void Person(PixelCanvas c, double x, int y, uint[] shirt)
+    {
+        c.Ball(x, y + 6.5, 3.6, 3.4, shirt);
+        c.Ball(x, y + 1.5, 2.3, 2.3, Skin);
+        c.Box((int)(x - 2), y - 1, 4, 2, 0x6B3F2A);
+    }
+
+    public static Bitmap Draw(GameIcon icon)
+    {
+        var small = icon <= GameIcon.People;
+        var c = small ? new PixelCanvas(12, 12) : new PixelCanvas(16, 16);
+        switch (icon)
+        {
+            case GameIcon.Food: c.Ball(6, 7, 4, 4, 0xFF8FA6, 0xE8436A, 0xB4244E); c.Box(6, 1, 1, 3, 0x643C28); c.Box(7, 1, 3, 2, 0x63B03E); break;
+            case GameIcon.Wood: c.Box(1, 5, 9, 5, 0x8E5A36); c.Box(1, 5, 9, 1, 0xB98050); c.Ball(9, 7.5, 2, 2.6, 0xF0D2A4, 0xD9A94C); break;
+            case GameIcon.Stone: c.Ball(6, 6.5, 4.8, 4, 0xD9DCE0, 0xA9AFB8, 0x7B828F, 0x565C6B); break;
+            case GameIcon.Metal: c.Taper(6, 3, 7, 2.5, 5, (x, j) => j == 0 ? 0xFFF0B0u : x < 5 ? 0xF2C86Bu : 0xC08428u); break;
+            case GameIcon.People: c.Ball(6, 3.5, 2.4, 2.5, Skin); c.Ball(6, 9.5, 4, 3.4, Blue); break;
+            case GameIcon.Idle:
+                Person(c, 6, 5, Blue);
+                Zed(9, 1, 5); Zed(11, 8, 3);
+                break;
+            case GameIcon.Everyone:
+                Person(c, 4, 3, [0x8FE9D5, 0x2FAE93, 0x1A6B5B]); Person(c, 12, 3, [0xFFE07A, 0xE0A81E, 0x96690B]);
+                c.Outline(); Person(c, 8, 6, Blue);
+                break;
+            case GameIcon.Stop:
+                c.Taper(8, 2, 3, 3, 6, (_, _) => Red[0]); c.Box(2, 5, 12, 6, Red[1]); c.Taper(8, 11, 3, 6, 3, (_, _) => Red[2]);
+                c.Box(4, 7, 8, 2, 0xFFFFFF);
+                break;
+            case GameIcon.Demolish:
+                for (var i = 0; i < 9; i++) { c.Dot(3 + i, 13 - i, 0x8E5A36); c.Dot(4 + i, 13 - i, 0xB98050); }
+                for (var i = 0; i < 6; i++) { c.Dot(7 + i, 1 + i, 0xD9DCE0); c.Dot(7 + i, 2 + i, 0xA9AFB8); c.Dot(8 + i, 1 + i, 0xA9AFB8); c.Dot(6 + i, 2 + i, 0x7B828F); c.Dot(6 + i, 3 + i, 0x7B828F); }
+                break;
+            case GameIcon.NewPerson:
+                Person(c, 6, 5, Blue);
+                c.Box(12, 2, 2, 6, 0x8CE36B); c.Box(10, 4, 6, 2, 0x8CE36B);
+                break;
+            case GameIcon.LessPerson:
+                Person(c, 6, 5, Blue);
+                c.Box(10, 4, 5, 2, Red[0]);
+                break;
+            case GameIcon.NextEra:
+                c.Taper(8, 1, 6, 0.6, 6.5, (_, j) => j < 3 ? 0xFFF0B0u : 0xF2B33Du); c.Box(6, 7, 4, 7, 0xC08428); c.Box(6, 7, 1, 7, 0xF2B33D);
+                break;
+        }
+        return c.Outline().Done().ToBitmap();
+
+        void Zed(int x, int y, int size)
+        {
+            c.Box(x, y, size, 1, 0xFFFFFF); c.Box(x, y + size - 1, size, 1, 0xFFFFFF);
+            for (var i = 0; i < size; i++) c.Dot(x + size - 1 - i, y + i, 0xFFFFFF);
+        }
+    }
+}

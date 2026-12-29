@@ -166,6 +166,27 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
     }
 
     [Fact]
+    public void Tarefa_acha_o_recurso_mais_proximo_e_avisa_quando_acaba()
+    {
+        var world = Start();
+        var kinds = (NodeKind[])[NodeKind.Berry, NodeKind.Tree, NodeKind.Stone];
+        foreach (var (id, kind) in Ids(world).Zip(kinds)) Assert.Null(world.Apply(0, new RtsCommand(CommandKind.Work, [id], Arg: (int)kind)));
+        Run(world, 600);
+        Assert.Equal(kinds, world.Units.Select(u => u.Wants));
+        Assert.All(world.Players[0].Stock.Take(3).Zip(Rules.StartStock), s => Assert.True(s.First > s.Second));
+        Assert.NotNull(world.Apply(0, new RtsCommand(CommandKind.Work, Ids(world), Arg: 99)));
+        Assert.NotNull(world.Apply(0, new RtsCommand(CommandKind.Work, [], Arg: 1)));
+        // Pedra não renasce: com todos nela, uma hora acaba.
+        world.Notices.Clear();
+        world.Apply(0, new RtsCommand(CommandKind.Work, Ids(world), Arg: (int)NodeKind.Stone));
+        for (var y = 0; y < World.Size; y++)
+            for (var x = 0; x < World.Size; x++) if (world.NodeAt(x, y) == NodeKind.Stone) world.Empty(x, y);
+        Run(world, 300);
+        Assert.Contains(world.Notices, n => n.Text.StartsWith("Pedra"));
+        Assert.All(world.Units, u => Assert.Equal(Order.Idle, u.Order));
+    }
+
+    [Fact]
     public void Comandos_invalidos_nao_mudam_nada()
     {
         var world = Start(players: 2);

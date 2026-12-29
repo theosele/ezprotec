@@ -4,15 +4,16 @@ public enum Resource : byte { Food, Wood, Stone, Metal }
 public enum NodeKind : byte { None, Tree, Berry, Stone, Metal }
 public enum Order : byte { Idle, Move, Gather, Farm, Build }
 public enum BuildingKind : byte { Center, Hut, Storage, Farm, House, Workshop }
-public enum CommandKind : byte { Order, Stop, Place, Train, CancelTrain, Rally, Demolish, Advance }
+public enum CommandKind : byte { Order, Stop, Place, Train, CancelTrain, Rally, Demolish, Advance, Work }
+public enum BuildingGroup : byte { None, Housing, Production, Storage }
 
 /// <summary>
 /// Tudo o que um jogador pode fazer passa por aqui; a tela nunca altera o mundo diretamente.
-/// <paramref name="Arg"/> é o id da construção ou, em <see cref="CommandKind.Place"/>, o tipo dela.
+/// <paramref name="Arg"/> é o id da construção; em <see cref="CommandKind.Place"/>, o tipo dela; em <see cref="CommandKind.Work"/>, o <see cref="NodeKind"/>.
 /// </summary>
 public sealed record RtsCommand(CommandKind Kind, int[]? Units = null, int X = 0, int Y = 0, int Arg = 0);
 
-public sealed record BuildingSpec(string Name, string Help, int Size, int Work, int Room, int Era, bool DropOff, params int[] Cost);
+public sealed record BuildingSpec(BuildingGroup Group, string Name, string Help, int Size, int Work, int Room, int Era, bool DropOff, params int[] Cost);
 
 /// <summary>Números do jogo. Tempos em passos da simulação, 10 por segundo.</summary>
 public static class Rules
@@ -31,12 +32,12 @@ public static class Rules
     /// <summary>Na ordem de <see cref="BuildingKind"/>.</summary>
     private static readonly BuildingSpec[] Buildings =
     [
-        new("Fogueira", "O coração da vila. Cria aldeões e recebe recursos.", 3, 1, 5, 0, true, 0, 0, 0, 0),
-        new("Cabana", "Abriga mais 4 aldeões.", 2, 120, 4, 0, false, 0, 30, 0, 0),
-        new("Depósito", "Recebe recursos. Construa perto de árvores e pedras.", 2, 120, 0, 0, true, 0, 40, 0, 0),
-        new("Roça", "Comida que não acaba. Trabalha um aldeão por vez.", 2, 100, 0, 1, false, 0, 50, 0, 0),
-        new("Casa", "Abriga mais 8 aldeões.", 2, 200, 8, 1, false, 0, 50, 30, 0),
-        new("Oficina", "Todos os aldeões coletam mais rápido.", 3, 300, 0, 1, false, 0, 80, 60, 20),
+        new(BuildingGroup.None, "Fogueira", "O coração da vila. Cria aldeões e recebe recursos.", 3, 1, 5, 0, true, 0, 0, 0, 0),
+        new(BuildingGroup.Housing, "Cabana", "Abriga mais 4 aldeões.", 2, 120, 4, 0, false, 0, 30, 0, 0),
+        new(BuildingGroup.Storage, "Depósito", "Recebe recursos. Construa perto de árvores e pedras.", 2, 120, 0, 0, true, 0, 40, 0, 0),
+        new(BuildingGroup.Production, "Roça", "Comida que não acaba. Trabalha um aldeão por vez.", 2, 100, 0, 1, false, 0, 50, 0, 0),
+        new(BuildingGroup.Housing, "Casa", "Abriga mais 8 aldeões.", 2, 200, 8, 1, false, 0, 50, 30, 0),
+        new(BuildingGroup.Production, "Oficina", "Todos os aldeões coletam mais rápido.", 3, 300, 0, 1, false, 0, 80, 60, 20),
     ];
 
     public static BuildingSpec Of(BuildingKind kind) => Buildings[(int)kind];

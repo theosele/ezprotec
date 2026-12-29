@@ -112,6 +112,7 @@ public sealed partial class World
             u.Work = 0;
             return;
         }
+        if (u.Wants != NodeKind.None) Notices.Add((u.Owner, $"{Rules.ResourceNames[(int)Rules.Yields(u.Wants)]}: não há mais por perto."));
         u.ClearPath();
         u.Target = -1;
         u.Wants = NodeKind.None;
@@ -155,6 +156,9 @@ public sealed partial class World
         if (Rules.RegrowTicks(_kinds[tile]) is > 0 and var wait) _changed[tile] = Time + wait;
         MapVersion++;
     }
+
+    /// <summary>Esgota a casa, para os testes.</summary>
+    internal void Empty(int x, int y) { while (_amounts[At(x, y)] > 0) Take(At(x, y)); }
 
     private void Deliver(Unit u)
     {

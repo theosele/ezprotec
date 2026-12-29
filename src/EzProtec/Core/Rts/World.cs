@@ -264,6 +264,14 @@ public sealed partial class World
             case CommandKind.Stop:
                 foreach (var u in units) { Give(u, Order.Idle, -1); u.Wants = NodeKind.None; }
                 return null;
+            case CommandKind.Work when c.Arg is > 0 and <= (int)NodeKind.Metal:
+                if (units.Count == 0) return "Ninguém disponível.";
+                foreach (var u in units)
+                {
+                    Give(u, Order.Gather, u.Tile); // de onde está, procura o mais próximo
+                    u.Wants = (NodeKind)c.Arg;
+                }
+                return null;
             case CommandKind.Place when c.Arg > 0 && c.Arg < Rules.BuildingCount:
                 var kind = (BuildingKind)c.Arg;
                 if (!CanPlace(player, kind, c.X, c.Y)) return "Não dá para construir aí. Deixe uma casa livre entre as construções.";
