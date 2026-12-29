@@ -17,8 +17,10 @@ internal sealed class SidePanel : ScrollView
     private int _over = -1; // -2: a foto
     private int _cursor = -1;
 
-    public string Title = "", Heading = "", Detail = "", Hint = "A foto escolhida aqui aparece só neste computador.";
+    public string Title = "", Heading = "", Detail = "", Hint = "";
     public string PersonId = "";
+    /// <summary>Falso em um grupo de que o usuário não participa mais.</summary>
+    public bool CanChangePhoto = true;
     public List<PanelRow> Rows = [];
 
     public SidePanel(Avatars avatars, string closeIcon, Action close)
@@ -63,7 +65,8 @@ internal sealed class SidePanel : ScrollView
         g.Clear(Theme.Surface);
         var face = Face;
         _avatars.Draw(g, PersonId, face);
-        if (_over == -2)
+        if (!CanChangePhoto) { /* só a foto */ }
+        else if (_over == -2)
         {
             Theme.Fill(g, face, face.Width, Color.FromArgb(140, 0, 0, 0));
             Theme.Glyph(g, Theme.Icons.Camera, new RectangleF(face.X, face.Y + S(46), face.Width, S(36)), S(26), Color.White);

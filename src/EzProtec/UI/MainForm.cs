@@ -84,7 +84,7 @@ internal sealed partial class MainForm : GuardedForm, IThemed
         _filter.Changed += RefreshList;
         _list.Opened += OpenChat;
         _list.MenuRequested += (id, at) => { _menuId = id; _chatMenu.Show(_list, at); };
-        _avatars.Changed += () => { _profile.Invalidate(); _info.Invalidate(); _list.Invalidate(); face.Invalidate(); foreach (var chat in _chats.Values) Theme.Refresh(chat); };
+        _avatars.Changed += () => { if (_infoOpen) FillInfo(); _profile.Invalidate(); _info.Invalidate(); _list.Invalidate(); face.Invalidate(); foreach (var chat in _chats.Values) Theme.Refresh(chat); };
         // Os painéis vêm primeiro para ficarem por cima. Não use BringToFront: passariam na frente do aviso que cobre a janela sem proteção.
         Controls.AddRange([_profile, _info, _search, _filter, _list, _new, _more, _railChats, _railBrowser, _railSettings, _railFace]);
 
@@ -153,7 +153,7 @@ internal sealed partial class MainForm : GuardedForm, IThemed
         Item("Dados do contato", c => { OpenChat(c.Id); ShowInfo(true); });
         GroupItem("Dados do grupo", g => { OpenChat(g.Id); ShowInfo(true); });
         Item("Mudar foto...", c => _avatars.ShowMenu(this, PointToClient(Cursor.Position), c.Id));
-        GroupItem("Mudar foto...", g => _avatars.ShowMenu(this, PointToClient(Cursor.Position), g.Id));
+        GroupItem("Mudar foto...", g => _avatars.ShowMenu(this, PointToClient(Cursor.Position), g.Id), _store.IsActive);
         Item("Adicionar aos contatos", c => { _store.AddContact(c.Id); RefreshContact(c.Id); }, c => !c.Added);
         Item("Código de segurança...", c => { if (Dialogs.Verify(this, _store, c)) RefreshContact(c.Id); });
         GroupItem("Editar grupo...", g => EditGroup(this, g.Id), IsMine);
@@ -228,6 +228,8 @@ internal sealed partial class MainForm : GuardedForm, IThemed
         _node.FileProgress += (hash, percent) => Post(() => { foreach (var chat in _chats.Values.ToArray()) chat.OnFileProgress(hash, percent); });
         _node.PongReceived += (id, packet) => Post(() => _pong.OnPacket(id, packet));
         _node.PhotoReceived += (id, data) => Post(() => _avatars.Receive(id, data));
+        _node.GroupPhotoChanged += id => Post(() => _avatars.Forget(id));
+        _avatars.GroupChosen += _node.SetGroupPhoto;
         _avatars.MineChanged += () => _ = _node.SetPhotoAsync(_avatars.ForSending());
         _ = _node.SetPhotoAsync(_avatars.ForSending());
         _pong.InviteChanged += OnInvite;
@@ -384,6 +386,8 @@ internal sealed partial class MainForm : GuardedForm, IThemed
         {
             var active = _store.IsActive(group);
             _info.Title = "Dados do grupo";
+            _info.CanChangePhoto = active;
+            _info.Hint = !active ? "" : _avatars.IsLocalOnly(id) ? "Só você vê esta foto. Clique para enviá-la ao grupo." : "Todos do grupo veem a mesma foto.";
             _info.Heading = group.Name;
             _info.Detail = active ? $"Grupo · {group.Members.Length} pessoas" : "Você não participa mais deste grupo.";
             if (IsMine(group)) rows.Add(new("Editar grupo", "Nome e participantes", Theme.Icons.Edit, () => EditGroup(this, id)));
@@ -404,6 +408,8 @@ internal sealed partial class MainForm : GuardedForm, IThemed
         else if (_store.Find(id) is { } contact)
         {
             _info.Title = "Dados do contato";
+            _info.CanChangePhoto = true;
+            _info.Hint = "A foto escolhida aqui aparece só neste computador.";
             _info.Heading = contact.Name;
             _info.Detail = _node.IsOnline(id) ? "on-line" : "off-line";
             rows.Add(new("Código de segurança", contact.Verified ? "Identidade verificada" : "Ainda não verificado. Clique para conferir", Theme.Icons.Shield,

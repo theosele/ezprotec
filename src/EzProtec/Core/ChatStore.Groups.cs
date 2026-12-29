@@ -138,6 +138,7 @@ public sealed partial class ChatStore
             if (group.Owner == Identity.Id && group.Members.Length > 0) Sign(group, group.Name, []);
             group.Left = true;
             ClearHistory(id);
+            DeleteGroupPhoto(id);
         }
     }
 

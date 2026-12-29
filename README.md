@@ -25,6 +25,7 @@ Quem esquecer só pode redefinir, e isso **apaga** histórico, contatos, grupos,
 ### Grupos
 
 Botão **+** > Novo grupo. Só quem criou muda o nome e os participantes, até 50 pessoas; qualquer um pode sair.
+A foto do grupo é a mesma para todos, e qualquer participante pode trocá-la ou removê-la.
 Não há servidor: cada mensagem vai direto para cada pessoa, e quem está off-line recebe quando ela e quem escreveu estiverem abertos.
 Os participantes precisam alcançar uns aos outros na rede.
 
