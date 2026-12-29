@@ -31,7 +31,8 @@ public sealed partial class World
     private bool Suits(ZoneKind kind, int tile) => _occupied[tile] == 0 && kind switch
     {
         ZoneKind.Fish => _ground[tile] >= Ground.Shallow,
-        ZoneKind.Grow => Rules.Fertility(_ground[tile]) > 0 && _amounts[tile] == 0 && _kinds[tile] != NodeKind.Fruit,
+        ZoneKind.Pasture => _ground[tile] < Ground.Ford && _fence[tile] == 0,
+        ZoneKind.Grow => Rules.Fertility(_ground[tile]) > 0 && _amounts[tile] == 0 && _fence[tile] == 0 && _kinds[tile] != NodeKind.Fruit,
         _ => _ground[tile] < Ground.Ford,
     };
 
@@ -65,8 +66,10 @@ public sealed partial class World
                 if (!mine && ++marked > Rules.MaxZoneTiles) { MapVersion++; return $"A vila pode marcar até {Rules.MaxZoneTiles} casas."; }
                 SetZone(tile, player, kind);
             }
+        if (kind == ZoneKind.None) EraseFences(player, x1, y1, x2, y2);
         MapVersion++;
         _unreachable.Clear();
+        CheckPens();
         return kind == ZoneKind.None || fits > 0 ? null : kind == ZoneKind.Fish ? "A área de pesca precisa ficar na água." : "Nada aí serve para essa área.";
     }
 
@@ -94,7 +97,7 @@ public sealed partial class World
 
     public static Duty? DutyOf(Unit u) => u.Order switch
     {
-        Order.Build => Duty.Build, Order.Tend => Duty.Grow, Order.Mine => Duty.Mine, Order.Study => Duty.Study,
+        Order.Build or Order.Fence => Duty.Build, Order.Capture or Order.Care => Duty.Animals, Order.Hunt => Duty.Hunt, Order.Tend => Duty.Grow, Order.Mine => Duty.Mine, Order.Study => Duty.Study,
         Order.Gather => u.Wants switch { NodeKind.Berry => Duty.Fruit, NodeKind.Fish => Duty.Fish, NodeKind.Tree => Duty.Chop, NodeKind.Stone or NodeKind.Metal => Duty.Mine, _ => null },
         _ => null,
     };
@@ -112,7 +115,8 @@ public sealed partial class World
         {
             if (other == u || other.Owner != u.Owner) continue;
             if (DutyOf(other) is { } duty) _onDuty[(int)duty] += 2;
-            if (other.Order is Order.Gather or Order.Tend && other.Target >= 0) _claimed.Add(other.Target);
+            if (other.Order is Order.Gather or Order.Tend or Order.Fence && other.Target >= 0) _claimed.Add(other.Target);
+            else if (other.Order is Order.Capture or Order.Care or Order.Hunt) _claimed.Add(-other.Target);
         }
         for (var level = 3; level > 0; level--)
         {
@@ -127,7 +131,7 @@ public sealed partial class World
                 var target = FindWork(u, (Duty)best);
                 if (target < 0) continue;
                 // O que carrega se perderia ao começar a juntar outra coisa: entrega antes.
-                var keeps = (Duty)best is Duty.Build or Duty.Study || (u.Carrying == Resource.Food ? (Duty)best is Duty.Grow or Duty.Fruit or Duty.Fish : u.Carrying == Resource.Wood && (Duty)best is Duty.Chop);
+                var keeps = (Duty)best is Duty.Build or Duty.Study or Duty.Animals or Duty.Hunt || (u.Carrying == Resource.Food ? (Duty)best is Duty.Grow or Duty.Fruit or Duty.Fish : u.Carrying == Resource.Wood && (Duty)best is Duty.Chop);
                 if (u.Amount > 0 && !keeps) BringHome(u); else Start(u, (Duty)best, target);
                 return;
             }
@@ -142,17 +146,23 @@ public sealed partial class World
         u.Returning = u.Auto = true;
     }
 
-    private static void Start(Unit u, Duty duty, int target)
+    private void Start(Unit u, Duty duty, int target)
     {
-        Give(u, duty switch { Duty.Build => Order.Build, Duty.Grow => Order.Tend, Duty.Mine => Order.Mine, Duty.Study => Order.Study, _ => Order.Gather }, target);
+        if (target >= FenceTask) Give(u, Order.Fence, target - FenceTask);
+        else Give(u, duty switch { Duty.Animals => FindAnimal(target)!.Task == AnimalTask.Capture ? Order.Capture : Order.Care, Duty.Hunt => Order.Hunt, Duty.Build => Order.Build, Duty.Grow => Order.Tend, Duty.Mine => Order.Mine, Duty.Study => Order.Study, _ => Order.Gather }, target);
         u.Wants = duty switch { Duty.Fruit => NodeKind.Berry, Duty.Fish => NodeKind.Fish, Duty.Chop => NodeKind.Tree, _ => NodeKind.None };
         u.Auto = true;
     }
+
+    /// <summary>Somado à casa de uma cerca a fazer, para não se confundir com o id de uma construção.</summary>
+    private const int FenceTask = 1 << 30;
 
     /// <returns>A casa ou o id da construção, ou -1 se não há o que fazer.</returns>
     private int FindWork(Unit u, Duty duty)
     {
         int best = -1, nearest = int.MaxValue;
+        if (u.Child && duty is Duty.Hunt or Duty.Mine) return -1;
+        if (duty is Duty.Animals or Duty.Hunt) return FindAnimalWork(u, duty);
         if (duty is Duty.Build or Duty.Mine or Duty.Study)
         {
             if (duty == Duty.Study && Players[u.Owner].Research is null) return -1;
@@ -162,6 +172,12 @@ public sealed partial class World
                 if (duty == Duty.Build ? b.Done || Units.Count(o => o.Order == Order.Build && o.Target == b.Id) >= Rules.Builders : b.Kind != (duty == Duty.Mine ? BuildingKind.Mine : BuildingKind.School) || !b.Done || !HasRoom(b, u)) continue;
                 (best, nearest) = (b.Id, d);
             }
+            if (duty == Duty.Build)
+                foreach (var tile in Players[u.Owner].Planned)
+                {
+                    var d = PathFinder.Distance(tile % Size - u.X, tile / Size - u.Y);
+                    if (d < nearest && !_claimed.Contains(tile) && !_unreachable.Contains(tile)) (best, nearest) = (FenceTask + tile, d);
+                }
             return best;
         }
         var kind = duty switch { Duty.Grow => ZoneKind.Grow, Duty.Fruit => ZoneKind.Fruit, Duty.Fish => ZoneKind.Fish, _ => ZoneKind.Chop };
@@ -234,7 +250,7 @@ public sealed partial class World
             if (u.Tried) GiveUp(u); else GoTo(u, goal);
             return;
         }
-        if (planted && u.Amount > Players[u.Owner].Capacity - Rules.CropYield) { BringHome(u); return; }
+        if (planted && u.Amount > 0 && u.Amount > CapacityOf(u) - Rules.CropYield) { BringHome(u); return; }
         u.Working = true;
         u.Tried = false;
         if ((u.Work += Effort(u, Duty.Grow)) < (planted ? Rules.HarvestTicks : Rules.SowTicks)) return;
@@ -250,10 +266,10 @@ public sealed partial class World
 
     // ---------- Pessoas ----------
 
-    /// <summary>Aparência e nome saem da seed e do id: não ocupam o save e são iguais em todos os computadores.</summary>
+    /// <summary>Aparência e nome saem de um número só, igual em todos os computadores.</summary>
     public Person PersonOf(Unit u)
     {
-        var dice = MapGenerator.Hash(Seed + 40, u.Id, 11);
+        var dice = u.Face;
         int Next(int limit) { var value = (int)(dice % (uint)limit); dice /= (uint)limit; return value; }
         var woman = Next(2) == 1;
         // Cabelo comprido é mais comum nelas, mas não exclusivo.

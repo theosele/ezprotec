@@ -1,15 +1,16 @@
 namespace EzProtec.Core.Rts;
 
-public enum Resource : byte { Food, Wood, Stone, Metal }
+public enum Resource : byte { Food, Wood, Stone, Metal, Hide }
 public enum NodeKind : byte { None, Tree, Berry, Stone, Metal, Fruit, Fish }
 /// <summary>Os três últimos são água; no vau dá para andar, mas não construir.</summary>
 public enum Ground : byte { Common, Fertile, Sand, Rock, Ford, Shallow, Deep }
-public enum Order : byte { Idle, Move, Gather, Tend, Build, Mine, Study }
+public enum Order : byte { Idle, Move, Gather, Tend, Build, Mine, Study, Fence, Capture, Hunt, Care }
 public enum BuildingKind : byte { Center, Hut, Storage, House, Workshop, Mine, School }
-public enum CommandKind : byte { Order, Stop, Place, Train, CancelTrain, Rally, Demolish, Research, Work, Zone, Priority, Release }
-public enum ZoneKind : byte { None, Grow, Fruit, Chop, Fish }
+public enum CommandKind : byte { Order, Stop, Place, Train, CancelTrain, Rally, Demolish, Research, Work, Zone, Priority, Release, Animal }
+/// <summary>Áreas do mapa. As depois de <see cref="Pasture"/> só existem como comando: fazer cerca, fazer cercado e marcar animais.</summary>
+public enum ZoneKind : byte { None, Grow, Fruit, Chop, Fish, Pasture, Fence, Pen, Capture, Hunt }
 /// <summary>Tarefas que um aldeão livre escolhe sozinho.</summary>
-public enum Duty : byte { Build, Grow, Fruit, Fish, Chop, Mine, Study }
+public enum Duty : byte { Build, Grow, Fruit, Fish, Chop, Mine, Study, Animals, Hunt }
 public enum BuildingGroup : byte { None, Housing, Production, Storage, Knowledge }
 
 /// <summary>
@@ -17,6 +18,7 @@ public enum BuildingGroup : byte { None, Housing, Production, Storage, Knowledge
 /// <paramref name="Arg"/> é o id da construção; em <see cref="CommandKind.Place"/>, o tipo dela; em <see cref="CommandKind.Work"/>, o <see cref="NodeKind"/>; em <see cref="CommandKind.Research"/>, a <see cref="Tech"/>.
 /// Em <see cref="CommandKind.Zone"/>, o <see cref="ZoneKind"/>, com None para apagar, e a área vai até <paramref name="X2"/>, <paramref name="Y2"/>.
 /// Em <see cref="CommandKind.Priority"/>, o nível, de 0 (nunca) a 3 (alta), e <paramref name="X"/> é a <see cref="Duty"/>.
+/// Em <see cref="CommandKind.Animal"/>, o id do animal, e <paramref name="X"/> é a <see cref="AnimalTask"/>.
 /// </summary>
 public sealed record RtsCommand(CommandKind Kind, int[]? Units = null, int X = 0, int Y = 0, int Arg = 0, int X2 = 0, int Y2 = 0);
 
@@ -26,14 +28,14 @@ public sealed record BuildingSpec(BuildingGroup Group, string Name, string Help,
 public static class Rules
 {
     public const int TicksPerSecond = 10;
-    public const int BaseCapacity = 10, MaxCapacity = 25, StraightStep = 4, DiagonalStep = 6;
+    public const int BaseCapacity = 10, MaxCapacity = 30, StraightStep = 4, DiagonalStep = 6;
     public const int TrainTicks = 100, MaxQueue = 5, MaxUnits = 60, StartUnits = 3;
     public const int AdvanceUnits = 8;
 
-    public static readonly int[] StartStock = [60, 60, 0, 0];
+    public static readonly int[] StartStock = [60, 60, 0, 0, 0];
     public static readonly int[] VillagerCost = [25, 0, 0, 0];
     public static readonly string[] Eras = ["Fogueira", "Aldeia"];
-    public static readonly string[] ResourceNames = ["Comida", "Madeira", "Pedra", "Metal"];
+    public static readonly string[] ResourceNames = ["Comida", "Madeira", "Pedra", "Metal", "Couro e lã"];
 
     /// <summary>Na ordem de <see cref="BuildingKind"/>.</summary>
     private static readonly BuildingSpec[] Buildings =
@@ -84,7 +86,13 @@ public static class Rules
     /// <summary>Uma refeição (1 de comida) a cada tanto; sem ela, a fome começa a pesar um pouco depois.</summary>
     public const int MealTicks = 200, HungryTicks = 450;
 
-    public const int Builders = 3, DutyCount = 7;
+    public const int Builders = 3, DutyCount = 9;
+
+    public const int FenceWork = 15, MaxFences = 800, TameWork = 30, HitWork = 12, ButcherWork = 5, CareWork = 25;
+    public const int ChildTicks = 4800, BirthEvery = 1800, BirthFood = 20;
+
+    /// <summary>Na ordem de <see cref="Duty"/>.</summary>
+    public static readonly string[] DutyNames = ["construir", "cultivar", "colher frutas", "pescar", "cortar árvores", "minerar", "estudar", "cuidar de animais", "caçar"];
 
     public static readonly string[] MenNames = ["Bento", "Caio", "Davi", "Elias", "Fábio", "Gil", "Heitor", "Ivo", "João", "Leo", "Mauro", "Nilo", "Otto", "Pedro", "Raul", "Saulo", "Tomás", "Ubirajara", "Vitor", "Zeca"];
     public static readonly string[] WomenNames = ["Alice", "Bia", "Clara", "Dora", "Elisa", "Flora", "Gabi", "Helena", "Iara", "Júlia", "Lia", "Marta", "Nina", "Olívia", "Paula", "Rita", "Sara", "Teresa", "Vera", "Zilda"];

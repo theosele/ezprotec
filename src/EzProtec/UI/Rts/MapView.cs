@@ -36,7 +36,11 @@ internal sealed class MapView : Control
     }
     /// <summary>Ids dos aldeões selecionados.</summary>
     public readonly HashSet<int> Selected = [];
-    public int SelectedBuilding;
+    public int SelectedBuilding, SelectedAnimal;
+    /// <summary>Há um animal andando na tela.</summary>
+    public bool Lively { get; private set; }
+    /// <summary>Botão direito em um animal.</summary>
+    public event Action<Animal>? AnimalCommanded;
     public BuildingKind? Placing { get; private set; }
     /// <summary>O próximo clique escolhe o que demolir.</summary>
     public bool Demolishing { get; private set; }
@@ -253,12 +257,32 @@ internal sealed class MapView : Control
             }
         }
 
+        foreach (var p in World.Players)
+            foreach (var tile in p.Fences)
+            {
+                int x = tile % World.Size, y = tile / World.Size;
+                if (x < left || x > right || y < top || y > bottom) continue;
+                int Joined(int nx, int ny, int bit) => World.FenceAt(nx, ny) > 0 ? bit : 0;
+                Add((y + 1) * th - 2 * Zoom, _sprites.FenceOf(Joined(x, y - 1, 1) | Joined(x, y + 1, 2) | Joined(x - 1, y, 4) | Joined(x + 1, y, 8), World.FenceAt(x, y) == 2), x * tw, y * th);
+            }
+
+        Lively = false;
+        foreach (var a in World.Animals)
+        {
+            if (Math.Max(a.X, a.FromX) < left || Math.Min(a.X, a.FromX) > right || Math.Max(a.Y, a.FromY) < top || Math.Min(a.Y, a.FromY) > bottom) continue;
+            Lively |= a.Walking;
+            var (x, y) = PlaceOf(a, between);
+            if (a.Id == SelectedAnimal) Add(y + th - 1, _sprites.Ring, x, y);
+            Add(y + th, _sprites.AnimalOf(a.Kind, a.Adult, a.Walking ? 1 + World.Time / 4 % 2 : 0, a.X != a.FromX ? a.X < a.FromX : a.Id % 2 == 0, a.Dead), x, y, 1);
+            if (a.LedBy == 0 && !a.Dead && (a.Task == AnimalTask.Capture && a.MarkedBy == Me ? 0 : a.Task == AnimalTask.Hunt && a.MarkedBy == Me ? 1 : a.Ready && a.Owner == Me ? 2 : -1) is >= 0 and var sign) Add(y + th, _sprites.SignOf(sign), x, y, 1);
+        }
+
         foreach (var u in World.Units)
         {
             if (Math.Max(u.X, u.FromX) < left || Math.Min(u.X, u.FromX) > right || Math.Max(u.Y, u.FromY) < top || Math.Min(u.Y, u.FromY) > bottom) continue;
             var (x, y) = PlaceOf(u, between);
             if (Selected.Contains(u.Id)) Add(y + th - 1, _sprites.Ring, x, y);
-            Add(y + th, _sprites.Villager(u.Owner, World.PersonOf(u), PoseOf(u), FacesLeft(u)), x, y, 1);
+            Add(y + th, _sprites.Villager(u.Owner, World.PersonOf(u), PoseOf(u), FacesLeft(u), u.Child), x, y, 1);
             if (u.Hungry && u.Owner == Me) Add(y + th, _sprites.Hungry, x, y, 1);
         }
         _pieces.Sort(static (a, b) => a.Order.CompareTo(b.Order));
@@ -274,7 +298,7 @@ internal sealed class MapView : Control
     }
 
     /// <summary>Por <see cref="ZoneKind"/>; None é o apagador.</summary>
-    private static readonly uint[] ZoneColors = [0xFF4040, 0xF0C030, 0xF0508C, 0x2FA84F, 0x30C8F0];
+    private static readonly uint[] ZoneColors = [0xFF4040, 0xF0C030, 0xF0508C, 0x2FA84F, 0x30C8F0, 0xB8E06A, 0xD9A06A, 0xD9A06A, 0xFFE0A0, 0xFF5040];
 
     /// <summary>Cor da casa no visualizador, ou 0 para deixar como está.</summary>
     public static uint LensColor(World world, Lens lens, int x, int y)
@@ -323,18 +347,26 @@ internal sealed class MapView : Control
         return ((int)(x * Zoom), (int)(y * Zoom));
     }
 
+    private (int X, int Y) PlaceOf(Animal a, float between)
+    {
+        var part = a.Walking ? Math.Min(1, (a.Step + between) / a.StepLength) : 1;
+        var x = (a.FromX + (a.X - a.FromX) * part) * SpriteSet.TileWidth + a.Id * 5 % 9 - 4;
+        var y = (a.FromY + (a.Y - a.FromY) * part) * SpriteSet.TileHeight + a.Id * 3 % 5 - 2;
+        return ((int)(x * Zoom), (int)(y * Zoom));
+    }
+
     private SpriteSet.Pose PoseOf(Unit u)
     {
         var beat = (World.Time + u.Id) % 4 < 2;
         if (u.Working) return (World.Time + u.Id * 3) % 8 < 4 ? SpriteSet.Pose.WorkA : SpriteSet.Pose.WorkB;
-        var loaded = u.Amount > 0 && (u.Returning || u.Order is Order.Idle or Order.Tend);
+        var loaded = u.Amount > 0 && (u.Returning || u.Order is Order.Idle or Order.Tend or Order.Care);
         if (u.Walking) return loaded ? beat ? SpriteSet.Pose.LoadA : SpriteSet.Pose.LoadB : beat ? SpriteSet.Pose.WalkA : SpriteSet.Pose.WalkB;
         return loaded ? SpriteSet.Pose.LoadStand : SpriteSet.Pose.Stand;
     }
 
     private bool FacesLeft(Unit u)
     {
-        var goal = !u.Working ? u.X : u.Order is Order.Gather or Order.Tend && u.Target >= 0 ? u.Target % World.Size : World.FindBuilding(u.Target)?.X ?? u.X;
+        var goal = !u.Working ? u.X : u.Order is Order.Gather or Order.Tend or Order.Fence && u.Target >= 0 ? u.Target % World.Size : u.Order is Order.Capture or Order.Hunt or Order.Care ? World.FindAnimal(u.Target)?.X ?? u.X : World.FindBuilding(u.Target)?.X ?? u.X;
         return goal != u.X ? goal < u.X : u.X != u.FromX ? u.X < u.FromX : u.Id % 2 == 0;
     }
 
@@ -342,6 +374,13 @@ internal sealed class MapView : Control
     {
         int tw = SpriteSet.TileWidth * Zoom, th = SpriteSet.TileHeight * Zoom;
         var (ox, oy) = Origin;
+        foreach (var a in World.Animals)
+        {
+            // A corda, do aldeão ao animal.
+            if (a.LedBy == 0 || World.Units.Find(u => u.Id == a.LedBy) is not { } holder) continue;
+            var ((x1, y1), (x2, y2)) = (PlaceOf(holder, 0), PlaceOf(a, 0));
+            for (var i = 1; i < 6; i++) _frame.Fill((x1 * (6 - i) + x2 * i) / 6 + tw / 2 - ox, (y1 * (6 - i) + y2 * i) / 6 + th / 3 + (3 - Math.Abs(i - 3)) * Zoom / 2 - oy, Math.Max(2, Zoom), Zoom, 0xFFE5C08E);
+        }
         foreach (var b in World.Buildings)
         {
             int x = b.X * tw - ox, y = b.Y * th - oy, w = b.Spec.Size * tw;
@@ -416,6 +455,7 @@ internal sealed class MapView : Control
         else if (e.Button == MouseButtons.Right)
         {
             if (HasTool) DropTool();
+            else if (_press is null && Selected.Count > 0 && AnimalAt(e.Location) is { } animal) AnimalCommanded?.Invoke(animal);
             else if (_press is null) { var (x, y) = TargetAt(e.Location); if (World.Inside(x, y)) Commanded?.Invoke(x, y); }
         }
         else if (e.Button == MouseButtons.Left && Placing is { } kind)
@@ -459,12 +499,14 @@ internal sealed class MapView : Control
         var box = DragBox();
         _press = null;
         if (!ModifierKeys.HasFlag(Keys.Shift)) { Selected.Clear(); SelectedBuilding = 0; }
+        SelectedAnimal = 0;
         if (box is { } area) SelectIn(area);
         else if (UnitAt(e.Location) is { } unit)
         {
             if (unit.Owner == Me && !Selected.Add(unit.Id)) Selected.Remove(unit.Id);
             SelectedBuilding = 0;
         }
+        else if (Selected.Count == 0 && AnimalAt(e.Location) is { } animal) (SelectedAnimal, SelectedBuilding) = (animal.Id, 0);
         else if (BuildingUnder(e.Location) is { } building && Selected.Count == 0) SelectedBuilding = building.Id;
         SelectionChanged?.Invoke();
     }
@@ -504,6 +546,20 @@ internal sealed class MapView : Control
     {
         Unit? best = null;
         foreach (var u in World.Units) if (BodyOf(u).Contains(p) && (best is null || u.Y >= best.Y)) best = u;
+        return best;
+    }
+
+    private Animal? AnimalAt(Point p)
+    {
+        var (ox, oy) = Origin;
+        Animal? best = null;
+        foreach (var a in World.Animals)
+        {
+            var (x, y) = PlaceOf(a, 0);
+            var body = new Rectangle(x - ox, y - oy - 2 * Zoom, 16 * Zoom, 13 * Zoom);
+            if (Zoom == 1) body.Inflate(3, 2);
+            if (body.Contains(p) && (best is null || a.Y >= best.Y)) best = a;
+        }
         return best;
     }
 

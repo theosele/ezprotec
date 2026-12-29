@@ -21,7 +21,7 @@ internal sealed class TechTree : VillageControl
     public static GameIcon IconFor(Tech tech) => tech switch
     {
         Tech.Axes => GameIcon.Chop, Tech.Baskets => GameIcon.Basket, Tech.Rods => GameIcon.Fish, Tech.Sowing => GameIcon.Grow, Tech.Village => GameIcon.NextEra,
-        Tech.MetalTools => GameIcon.Build, Tech.Irrigation => GameIcon.Water, Tech.Granary => GameIcon.Food, Tech.Carts => GameIcon.Cart, Tech.Masonry => GameIcon.House, _ => GameIcon.Mine,
+        Tech.MetalTools => GameIcon.Build, Tech.Irrigation => GameIcon.Water, Tech.Granary => GameIcon.Food, Tech.Carts => GameIcon.Cart, Tech.Masonry => GameIcon.House, Tech.Ropes => GameIcon.Rope, Tech.Bows => GameIcon.Bow, Tech.Nets => GameIcon.Net, Tech.Clothes => GameIcon.Shirt, _ => GameIcon.Mine,
     };
 
     public void Show(World world, int me, Bitmap[] icons)

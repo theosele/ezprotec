@@ -10,6 +10,8 @@ public sealed partial class World
         // Cada passo começa por uma unidade diferente, para o limite de buscas não prejudicar sempre as mesmas.
         for (int i = 0, n = Units.Count; i < n; i++) Advance(Units[(i + Time) % n]);
         for (var i = 0; i < Buildings.Count; i++) Advance(Buildings[i]);
+        AdvanceAnimals();
+        if (Time % Rules.BirthEvery == 0) CheckFamilies();
         if (Time % Rules.TicksPerSecond == 0) { Regrow(); CheckHunger(); }
         if (Time % 600 == 0) _unreachable.Clear();
     }
@@ -18,7 +20,7 @@ public sealed partial class World
     {
         _regrown.Clear();
         foreach (var (tile, when) in _changed)
-            if (when > 0 && when <= Time && _occupied[tile] == 0 && (_zone[tile] & 7) != (int)ZoneKind.Grow && !Units.Exists(u => u.Tile == tile || (u.Walking && At(u.FromX, u.FromY) == tile)))
+            if (when > 0 && when <= Time && CanRegrow(tile) && !Units.Exists(u => u.Tile == tile || (u.Walking && At(u.FromX, u.FromY) == tile)) && !Animals.Exists(a => a.Tile == tile))
                 _regrown.Add(tile);
         if (_regrown.Count == 0) return;
         foreach (var tile in _regrown)
@@ -47,6 +49,7 @@ public sealed partial class World
     {
         u.Working = false;
         Eat(u);
+        if (u.Child && --u.Growth == 0) GrowUp(u);
         if (u.Walking && ++u.Step < u.StepLength) return;
         if (u.PathAt < u.Path.Count)
         {
@@ -54,7 +57,7 @@ public sealed partial class World
             _throughWoods = u.Squeezing;
             var open = CanWalk(next % Size, next / Size, u.Tile);
             _throughWoods = false;
-            if (open) { StepTo(u, next); u.PathAt++; return; }
+            if (open) { StepTo(u, next); u.PathAt++; if (u.Order == Order.Capture) Pull(u); return; }
             u.ClearPath(); // algo surgiu no caminho
         }
         switch (u.Order)
@@ -72,6 +75,11 @@ public sealed partial class World
             case Order.Mine: Mine(u); break;
             case Order.Build: Build(u); break;
             case Order.Study: Study(u); break;
+            case Order.Fence: RaiseFence(u); break;
+            case Order.Capture: Capture(u); break;
+            case Order.Hunt when u.Returning: Deliver(u); break;
+            case Order.Hunt: Hunt(u); break;
+            case Order.Care: Care(u); break;
         }
     }
 
@@ -164,14 +172,14 @@ public sealed partial class World
         u.Working = true;
         u.Tried = false;
         if (u.Carrying != resource || u.Amount == 0) { u.Carrying = resource; u.Amount = 0; }
-        if (u.Amount < Players[u.Owner].Capacity)
+        if (u.Amount < CapacityOf(u))
         {
             if ((u.Work += Effort(u, duty)) < ticks) return;
             u.Work = 0;
             u.Amount++;
             if (node >= 0) Take(node);
         }
-        if (u.Amount >= Players[u.Owner].Capacity) { u.Returning = true; u.ClearPath(); }
+        if (u.Amount >= CapacityOf(u)) { u.Returning = true; u.ClearPath(); }
     }
 
     private void Take(int tile)

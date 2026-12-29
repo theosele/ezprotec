@@ -128,7 +128,10 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
         Assert.NotEmpty(p.Zones[(int)ZoneKind.Grow]);
         Assert.False(p.Starving);
         Assert.True(p.Knows(Tech.Village));
-        Assert.DoesNotContain(world.Units, u => u.Order == Order.Idle); // ninguém preso entre as construções
+        // Ninguém preso entre as construções: à toa, só por um instante entre duas tarefas.
+        var stuck = world.Units.ToHashSet();
+        for (var i = 0; i < 60; i++) { Play(world, 0, 1); stuck.RemoveWhere(u => u.Order != Order.Idle); }
+        Assert.Empty(stuck);
     }
 
     [Fact]
@@ -412,7 +415,7 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
         var clock = System.Diagnostics.Stopwatch.StartNew();
         Run(world, 2000);
         Assert.True(clock.Elapsed.TotalMilliseconds / 2000 < 10, $"{clock.Elapsed.TotalMilliseconds / 2000:n2} ms por passo");
-        Assert.NotNull(world.Apply(0, new RtsCommand(CommandKind.Zone, X: 0, Y: 0, Arg: 5, X2: 3, Y2: 3)));
+        Assert.NotNull(world.Apply(0, new RtsCommand(CommandKind.Zone, X: 0, Y: 0, Arg: 99, X2: 3, Y2: 3)));
         Assert.NotNull(world.Apply(0, new RtsCommand(CommandKind.Zone, X: 0, Y: 0, Arg: 1, X2: 3, Y2: World.Size)));
     }
 
@@ -746,5 +749,237 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
             Assert.Empty(Directory.GetFiles(dir, "vila*"));
         }
         finally { Directory.Delete(dir, true); }
+    }
+
+    // ---------- Animais ----------
+
+    /// <summary>Um cercado em campo aberto perto da vila, com árvores ou não, já com as cercas prontas se <paramref name="built"/>.</summary>
+    private static (int X, int Y) MakePen(World world, bool built = true)
+    {
+        var p = world.Players[0];
+        for (var ring = 4; ring < 40; ring++)
+            for (var y = p.SpotY - ring; y <= p.SpotY + ring; y++)
+                for (var x = p.SpotX - ring; x <= p.SpotX + ring; x++)
+                {
+                    if (!Enumerable.Range(0, 64).All(i => i % 8 + x is var tx && i / 8 + y is var ty && World.Inside(tx, ty) && world.GroundAt(tx, ty) <= Ground.Fertile && world.BuildingAt(tx, ty) is null
+                        && world.NodeAt(tx, ty) is NodeKind.None or NodeKind.Tree or NodeKind.Berry && !world.IsBareFruitTree(tx, ty) && (Math.Abs(tx - x - 3) > 1 || Math.Abs(ty - y - 3) > 1 || world.CanWalk(tx, ty)))) continue;
+                    p.Stock[1] += 40;
+                    Assert.Null(world.Apply(0, new RtsCommand(CommandKind.Zone, X: x, Y: y, Arg: (int)ZoneKind.Pen, X2: x + 7, Y2: y + 7)));
+                    Assert.Equal(28, p.Planned.Count);
+                    Assert.Equal(36, p.Zones[(int)ZoneKind.Pasture].Count);
+                    for (var i = 0; built && p.Planned.Count > 0 && i < 6000; i++) world.Tick();
+                    if (built) { Assert.Empty(p.Planned); Assert.True(p.Pen >= 0); }
+                    return (x + 3, y + 3);
+                }
+        throw new InvalidOperationException("sem campo aberto");
+    }
+
+    [Theory, InlineData(AnimalKind.Chicken), InlineData(AnimalKind.Cow), InlineData(AnimalKind.Sheep), InlineData(AnimalKind.Goat)]
+    public void Animal_selvagem_e_atraido_com_comida_e_levado_pela_corda_ao_cercado(AnimalKind kind)
+    {
+        var world = Start();
+        var (x, y) = MakePen(world);
+        var p = world.Players[0];
+        p.Stock[0] = 500;
+        var animal = world.Put(kind, p.SpotX + 4, p.SpotY + 4);
+        Assert.False(world.IsPenned(animal.X, animal.Y));
+        Assert.Null(world.Apply(0, new RtsCommand(CommandKind.Zone, X: animal.X - 1, Y: animal.Y - 1, Arg: (int)ZoneKind.Capture, X2: animal.X + 1, Y2: animal.Y + 1)));
+        var led = false;
+        for (var i = 0; i < 6000 && !(animal.Owner == 0 && animal.LedBy == 0); i++) { world.Tick(); led |= animal.LedBy != 0; }
+        Run(world, 100);
+        Assert.True(led && world.IsPenned(animal.X, animal.Y));
+        Assert.Equal(AnimalTask.None, animal.Task);
+        Assert.InRange(p.Stock[0], 0, 500 - animal.Spec.Price);
+        for (var i = 0; i < 3000; i++) { world.Tick(); Assert.True(world.IsPenned(animal.X, animal.Y)); }
+        Assert.Equal(0, animal.Owner);
+        Assert.InRange(animal.X, x - 3, x + 4);
+        Assert.InRange(animal.Y, y - 3, y + 4);
+    }
+
+    [Fact]
+    public void Sem_cercado_fechado_ninguem_captura_e_o_animal_foge()
+    {
+        var world = Start();
+        var p = world.Players[0];
+        var wild = world.Put(AnimalKind.Cow, p.SpotX + 3, p.SpotY + 4);
+        Assert.NotNull(world.Apply(0, new RtsCommand(CommandKind.Animal, Ids(world), X: (int)AnimalTask.Capture, Arg: wild.Id)));
+        Assert.Null(world.Apply(0, new RtsCommand(CommandKind.Animal, X: (int)AnimalTask.Capture, Arg: wild.Id)));
+        Assert.Contains(world.Notices, n => n.Text.Contains("cercado"));
+        Assert.Null(world.Apply(0, new RtsCommand(CommandKind.Animal, X: (int)AnimalTask.None, Arg: wild.Id)));
+        var (x, y) = MakePen(world);
+        var hen = world.Put(AnimalKind.Chicken, x, y, 0);
+        Run(world, 200);
+        Assert.Equal(0, hen.Owner);
+        // Tirar um lado da cerca abre o cercado; as marcas e o pasto continuam.
+        Assert.Null(world.Apply(0, new RtsCommand(CommandKind.Zone, X: x - 3, Y: y - 3, Arg: 0, X2: x + 4, Y2: y - 3)));
+        Assert.Equal(20, p.Fences.Count);
+        // Do lado de fora pode haver mata fechada segurando: abre os outros lados também.
+        foreach (var (x1, y1, x2, y2) in ((int, int, int, int)[])[(-3, 4, 4, 4), (-3, -3, -3, 4), (4, -3, 4, 4)])
+            if (p.Pen >= 0) Assert.Null(world.Apply(0, new RtsCommand(CommandKind.Zone, X: x + x1, Y: y + y1, Arg: 0, X2: x + x2, Y2: y + y2)));
+        Assert.Equal(-1, p.Pen);
+        Run(world, 1500);
+        Assert.Equal(-1, hen.Owner);
+        Assert.Contains(world.Notices, n => n.Text.Contains("fugiu"));
+    }
+
+    [Fact]
+    public void Cerca_segura_os_animais_mas_nao_as_pessoas()
+    {
+        var world = Start();
+        var (x, y) = MakePen(world);
+        Assert.False(world.CanGraze(x - 3, y));
+        Assert.True(world.CanWalk(x - 3, y));
+        var u = world.Units[0];
+        world.Apply(0, new RtsCommand(CommandKind.Order, [u.Id], x, y));
+        for (var i = 0; i < 600 && (u.X, u.Y) != (x, y); i++) world.Tick();
+        Assert.Equal((x, y), (u.X, u.Y));
+        Assert.False(world.CanPlace(0, BuildingKind.Hut, x - 3, y));
+        Assert.NotNull(world.Apply(0, new RtsCommand(CommandKind.Zone, X: x, Y: y, Arg: (int)ZoneKind.Pen, X2: x + 1, Y2: y + 1)));
+        world.Players[0].Stock[1] = 0;
+        Assert.NotNull(world.Apply(0, new RtsCommand(CommandKind.Zone, X: x, Y: y, Arg: (int)ZoneKind.Fence, X2: x + 1, Y2: y)));
+        // O planejado e apagado devolve a madeira.
+        world.Players[0].Stock[1] = 5;
+        Assert.Null(world.Apply(0, new RtsCommand(CommandKind.Zone, X: x, Y: y, Arg: (int)ZoneKind.Fence, X2: x + 1, Y2: y)));
+        Assert.Equal(3, world.Players[0].Stock[1]);
+        Assert.Null(world.Apply(0, new RtsCommand(CommandKind.Zone, X: x, Y: y, Arg: 0, X2: x + 1, Y2: y)));
+        Assert.Equal(5, world.Players[0].Stock[1]);
+    }
+
+    [Theory, InlineData(AnimalKind.Chicken, Resource.Food), InlineData(AnimalKind.Cow, Resource.Food), InlineData(AnimalKind.Sheep, Resource.Hide), InlineData(AnimalKind.Goat, Resource.Food)]
+    public void Cada_animal_do_cercado_da_o_seu_recurso(AnimalKind kind, Resource gives)
+    {
+        var world = Start();
+        var (x, y) = MakePen(world);
+        var animal = world.Put(kind, x, y, 0);
+        var p = world.Players[0];
+        Run(world, 100);
+        Assert.Equal(kind == AnimalKind.Goat ? 1 : 0, p.Goats);
+        for (var i = 0; i < 4 * animal.Spec.Every && !world.Units.Exists(u => u.Amount > 0 && u.Carrying == gives); i++) world.Tick();
+        var arrived = false;
+        for (var i = 0; i < 400; i++) { var before = p.Stock[(int)gives]; world.Tick(); arrived |= p.Stock[(int)gives] > before; }
+        Assert.True(arrived);
+    }
+
+    [Fact]
+    public void Rebanho_cresce_ate_onde_o_pasto_alimenta()
+    {
+        var world = Start();
+        var (x, y) = MakePen(world);
+        for (var i = 0; i < 2; i++) world.Put(AnimalKind.Chicken, x + i, y, 0);
+        Run(world, 40_000);
+        var hens = world.Animals.Where(a => a.Owner == 0).ToArray();
+        output.WriteLine($"{hens.Length} galinhas, pasto {world.Players[0].Fed}%");
+        Assert.InRange(hens.Length, 10, 41);
+        Assert.True(world.Players[0].Fed < 100);
+    }
+
+    [Fact]
+    public void Caca_da_carne_e_couro_e_crianca_nao_caca()
+    {
+        var world = Start();
+        var p = world.Players[0];
+        var cow = world.Put(AnimalKind.Cow, p.SpotX + 3, p.SpotY + 4);
+        Array.Clear(p.Stock);
+        world.Units[0].Growth = 100_000;
+        Assert.NotNull(world.Apply(0, new RtsCommand(CommandKind.Animal, [world.Units[0].Id], X: (int)AnimalTask.Hunt, Arg: cow.Id)));
+        Assert.Null(world.Apply(0, new RtsCommand(CommandKind.Animal, X: (int)AnimalTask.Hunt, Arg: cow.Id)));
+        for (var i = 0; i < 6000 && world.Animals.Contains(cow); i++) { world.Tick(); Assert.NotEqual(Order.Hunt, world.Units[0].Order); }
+        Run(world, 300);
+        Assert.Equal(cow.Spec.Hide, p.Stock[(int)Resource.Hide]);
+        Assert.InRange(p.Stock[0], cow.Spec.Meat - 30, cow.Spec.Meat); // comeram um pouco
+    }
+
+    [Fact]
+    public void Bandos_variam_e_nunca_enchem_o_mapa()
+    {
+        HashSet<string> mixes = [];
+        for (uint seed = 0; seed < 8; seed++)
+        {
+            var world = Start(seed);
+            world.Tick();
+            Assert.InRange(world.Animals.Count, 8, 40);
+            mixes.Add(string.Join(",", world.Animals.GroupBy(a => a.Kind).OrderBy(g => g.Key).Select(g => g.Key + "" + g.Count())));
+            var before = world.Animals.Select(a => (a.X, a.Y)).ToArray();
+            var most = 0;
+            for (var i = 0; i < 20_000; i++)
+            {
+                world.Tick();
+                most = Math.Max(most, world.Animals.Count);
+                if (i % 50 == 0) Assert.All(world.Animals, a => Assert.True(world.CanGraze(a.X, a.Y)));
+            }
+            Assert.InRange(most, 8, 45);
+            Assert.NotEqual(before, world.Animals.Select(a => (a.X, a.Y)).Take(before.Length));
+        }
+        Assert.True(mixes.Count > 5);
+    }
+
+    [Fact]
+    public void Crianca_nasce_em_casa_e_cresce_gostando_do_que_fez()
+    {
+        var world = Start();
+        var p = world.Players[0];
+        Place(world, BuildingKind.Hut, Ids(world));
+        Run(world, 700);
+        for (var i = 0; i < 4; i++) { p.Stock[0] = 500; world.Apply(0, new RtsCommand(CommandKind.Train, Arg: world.CenterOf(0)!.Id)); Run(world, 130); }
+        for (var i = 0; i < 4000 && !world.Units.Exists(u => u.Child); i++) { p.Stock[0] = 500; world.Tick(); }
+        var child = world.Units.Single(u => u.Child);
+        Assert.Equal(0, child.Interests);
+        Assert.Null(world.Apply(0, new RtsCommand(CommandKind.Work, [child.Id], Arg: (int)NodeKind.Tree)));
+        for (var i = 0; i < Rules.ChildTicks; i++) { p.Stock[0] = 500; world.Tick(); }
+        Assert.False(child.Child);
+        Assert.True(child.InterestIn(Duty.Chop) > 0);
+        Assert.Contains(world.Notices, n => n.Text.Contains("cresceu") && n.Text.Contains("cortar"));
+    }
+
+    [Fact]
+    public void Cercado_animais_e_criancas_continuam_depois_de_salvar()
+    {
+        var world = Start();
+        var (x, y) = MakePen(world);
+        world.Put(AnimalKind.Goat, x, y, 0);
+        var sheep = world.Put(AnimalKind.Sheep, world.Players[0].SpotX + 4, world.Players[0].SpotY + 4);
+        world.Players[0].Stock[0] = 500;
+        world.Units[1].Growth = 900;
+        world.Apply(0, new RtsCommand(CommandKind.Animal, X: (int)AnimalTask.Capture, Arg: sheep.Id));
+        for (var i = 0; i < 3000 && sheep.LedBy == 0; i++) world.Tick();
+        Assert.NotEqual(0, sheep.LedBy);
+        var copy = World.Load(world.Save());
+        Assert.Equal(world.Save(), copy.Save());
+        Assert.Equal(world.Players[0].Pen, copy.Players[0].Pen);
+        Run(copy, 1200);
+        Assert.False(copy.Units[1].Child);
+        Assert.Equal(2, copy.Animals.Count(a => a.Owner == 0 && copy.IsPenned(a.X, a.Y)));
+    }
+
+    [Fact]
+    public void Cada_regiao_do_mundo_sai_da_mesma_seed_e_as_pessoas_levam_o_rosto()
+    {
+        Assert.Equal(7u, new World(7).Seed);
+        World near = new(7, 3, -2), again = new(7, 3, -2), other = new(7, -2, 3);
+        Assert.Equal(near.Seed, again.Seed);
+        Assert.Equal(4, new[] { 7u, near.Seed, other.Seed, new World(8, 3, -2).Seed }.Distinct().Count());
+        near.Join("p0", "Jogador 0");
+        Run(near, 50);
+        var copy = World.Load(near.Save());
+        Assert.Equal((7u, 3, -2, near.Seed), (copy.Realm, copy.RegionX, copy.RegionY, copy.Seed));
+        Assert.Equal(near.Units.Select(near.PersonOf), copy.Units.Select(other.PersonOf)); // iguais mesmo vistas de outra região
+    }
+
+    /// <summary>Gravada antes dos animais, estudando e com uma área de cultivo.</summary>
+    private const string VillageWithoutAnimals = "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";
+
+    [Fact]
+    public void Vila_sem_animais_abre_e_eles_aparecem()
+    {
+        var world = World.Load(Convert.FromBase64String(VillageWithoutAnimals));
+        var p = world.Players[0];
+        Assert.True(p.Knows(Tech.Sowing) && !p.Knows(Tech.Ropes) && p.Research == Tech.Rods);
+        Assert.Equal(119, p.Zones[(int)ZoneKind.Grow].Count);
+        Assert.All(world.Units, u => Assert.Equal((1, 2, 2, 3), (u.PriorityOf(Duty.Chop), u.PriorityOf(Duty.Animals), u.PriorityOf(Duty.Hunt), u.PriorityOf(Duty.Build))));
+        Assert.Contains(world.Units, u => u.SkillIn(Duty.Study) > 0);
+        Assert.Empty(world.Animals);
+        Assert.Equal(world.Save(), World.Load(world.Save()).Save());
+        Run(world, 200);
+        Assert.NotEmpty(world.Animals);
     }
 }

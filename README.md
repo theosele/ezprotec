@@ -36,15 +36,18 @@ O arquivo salvo fica fora do EzProtec, sem criptografia.
 
 ### Comandos
 
-Digite na conversa: `/ajuda`, `/pong`, `/vila`, `/recorde`, `/verificar` ou `/atualizar`. Para enviar um texto que começa com barra, use `//`.
+Digite na conversa: `/ajuda`, `/pong`, `/conquistadores`, `/recorde`, `/verificar` ou `/atualizar`. Para enviar um texto que começa com barra, use `//`.
 
 `/pong`, ou a aba **Jogos** do menu lateral, convida a pessoa para uma partida em outra janela. Mouse, setas ou W/S movem a raquete, e ganha quem fizer 7 pontos.
 O recorde é a maior troca de bola com cada contato. Os dois precisam da versão 0.2.0 ou mais nova.
 
-### Vila
+### Conquistadores
 
-A aba **Jogos**, no menu lateral, ou `/vila` em qualquer conversa, abre um jogo de estratégia: comece com uma fogueira e três aldeões, colete recursos,
+A aba **Jogos**, no menu lateral, ou `/conquistadores` em qualquer conversa, abre um jogo de estratégia: comece com uma fogueira e três aldeões, colete recursos,
 construa e estude: a árvore de tecnologias melhora o trabalho aos poucos e leva à próxima era. Cada aldeão tem gostos e fica melhor no que faz. O mapa tem rios, lagos com peixes, pomares e tipos de solo, que a aba Visualizador mostra: plantar rende mais em solo fértil, e a mina só fica em rocha. Marque áreas de cultivo, frutas, derrubada e pesca, e os aldeões livres trabalham nelas conforme as prioridades. Eles comem: sem comida, trabalham na metade da velocidade. Por enquanto é para uma pessoa; F1 mostra os controles e Esc fecha.
+Galinhas, vacas, ovelhas e bodes andam soltos em bandos que variam. Na aba Animais, faça um cercado e marque quem capturar: um aldeão atrai o animal com comida e o traz pela corda.
+As pessoas pulam a cerca, os animais não; se ela abrir, eles podem fugir. Com casa e comida sobrando nascem crianças, que crescem gostando do que mais fizeram.
+
 Há dois modos, escolhidos na aba Jogos, na barra de cima ou com F11:
 
 - **Overlay** (padrão): ocupa a tela inteira, e o fundo é um print dela tirado ao abrir, que fica só na memória; F5 tira outro. O solo fica quase invisível.

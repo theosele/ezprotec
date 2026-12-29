@@ -43,8 +43,8 @@ internal abstract class VillageControl : Control
 /// <summary>Barra de cima: recursos, moradia, era, o último aviso e o botão de fechar.</summary>
 internal sealed class ResourceBar : VillageControl
 {
-    private readonly Bitmap[] _icons = [.. Enumerable.Range(0, 5).Select(i => GameIcons.Draw((GameIcon)i))];
-    private readonly int[] _values = new int[4];
+    private readonly Bitmap[] _icons = [.. Enumerable.Range(0, 6).Select(i => GameIcons.Draw((GameIcon)i))];
+    private readonly int[] _values = new int[5];
     private (int Units, int Room, int Era, int Idle, string Note, bool Paused, bool Starving) _state;
 
     public event Action? CloseRequested;
@@ -109,7 +109,7 @@ internal sealed class ResourceBar : VillageControl
     {
         p.Stock.CopyTo(_values, 0);
         _state = (p.Units, p.Room, p.Era, idle, note, paused, p.Starving);
-        ShowIfChanged(HashCode.Combine(_values[0], _values[1], _values[2], _values[3], _state));
+        ShowIfChanged(HashCode.Combine(_values[0], _values[1], _values[2], _values[3], _values[4], _state));
     }
 
     protected override void Draw(Graphics g)
@@ -119,13 +119,13 @@ internal sealed class ResourceBar : VillageControl
         g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
         g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
         int x = S(12), icon = GameIcons.Fit(_icons[0], S(24));
-        for (var i = 0; i < 5; i++)
+        for (var i = 0; i < 6; i++)
         {
             g.DrawImage(_icons[i], new Rectangle(x, (Height - icon) / 2, icon, icon));
             x += icon + S(6);
-            var text = i < 4 ? _values[i].ToString() : $"{_state.Units}/{_state.Room}";
-            Theme.Write(g, text, font, new Rectangle(x, 0, S(64), Height), i == 4 && _state.Units >= _state.Room || i == 0 && _state.Starving ? Bad : Bright);
-            x += S(i == 4 ? 60 : 52);
+            var text = i < 5 ? _values[i].ToString() : $"{_state.Units}/{_state.Room}";
+            Theme.Write(g, text, font, new Rectangle(x, 0, S(64), Height), i == 5 && _state.Units >= _state.Room || i == 0 && _state.Starving ? Bad : Bright);
+            x += S(i == 5 ? 60 : 52);
         }
         var right = $"{Rules.Eras[_state.Era]}{(_state.Idle > 0 ? $"  ·  {_state.Idle} à toa" : "")}{(_state.Paused ? "  ·  PAUSADO" : "")}";
         if (!Windowed) Theme.Glyph(g, Theme.Icons.Close, CloseArea, S(14), Bright);
@@ -183,8 +183,9 @@ internal sealed class VillagePanel : VillageControl
     private int TextWidth => Math.Min(S(290), Width * 2 / 5);
     private int Left0 => TextWidth + S(12);
 
-    private Rectangle TabAt(int index) => new(Left0 + index * S(98), S(8), S(94), S(28));
-    private Rectangle BackArea => _inside == "" ? Rectangle.Empty : new(Left0 + _tabs.Length * S(98) + S(2), S(8), Width - Left0 - _tabs.Length * S(98) - S(8), S(28));
+    private int TabWidth => Math.Min(S(98), (Width - Left0 - S(110)) / Math.Max(1, _tabs.Length));
+    private Rectangle TabAt(int index) => new(Left0 + index * TabWidth, S(8), TabWidth - S(4), S(28));
+    private Rectangle BackArea => _inside == "" ? Rectangle.Empty : new(Left0 + _tabs.Length * TabWidth + S(2), S(8), Width - Left0 - _tabs.Length * TabWidth - S(8), S(28));
 
     private Rectangle ButtonAt(int index)
     {
@@ -207,7 +208,7 @@ internal sealed class VillagePanel : VillageControl
         {
             var r = TabAt(i);
             Theme.Fill(g, r, S(6), i == _tab ? Gold : _over == new Spot(1, i) ? Line : Raised);
-            Theme.Write(g, _tabs[i], Theme.Font(S(14), true), r, i == _tab ? Back : Bright, TextFormatFlags.HorizontalCenter);
+            Theme.Write(g, _tabs[i], Theme.Font(S(TabWidth < S(98) ? 12 : 14), true), r, i == _tab ? Back : Bright, TextFormatFlags.HorizontalCenter);
         }
         if (_inside != "")
         {
@@ -326,6 +327,8 @@ internal sealed class Minimap : VillageControl
             using var brush = new SolidBrush(Color.FromArgb(unchecked((int)(0xFF000000 | SpriteSet.Teams[team.Key][0]))));
             foreach (var u in team) g.FillRectangle(brush, r.X + u.X * r.Width / World.Size, r.Y + u.Y * r.Height / World.Size, dot, dot);
         }
+        foreach (var a in _world.Animals)
+            if (!a.Dead) g.FillRectangle(a.Owner < 0 ? Brushes.White : Brushes.SandyBrown, r.X + a.X * r.Width / World.Size, r.Y + a.Y * r.Height / World.Size, dot, dot);
         g.SetClip(r);
         using var pen = new Pen(Color.White, S(1));
         g.DrawRectangle(pen, r.X + _view.X * r.Width, r.Y + _view.Y * r.Height, _view.Width * r.Width, _view.Height * r.Height);

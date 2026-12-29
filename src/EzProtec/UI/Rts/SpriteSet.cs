@@ -80,13 +80,32 @@ internal sealed class SpriteSet
     /// <param name="stage">0 semeado, 3 maduro.</param>
     public Sprite CropOf(int stage) => _crops[stage];
 
+    private readonly Dictionary<int, Sprite> _animals = [];
+    private readonly Sprite?[] _fences = new Sprite?[32];
+    private readonly Sprite?[] _signs = new Sprite?[3];
+
+    /// <param name="step">0 parado; 1 e 2 andando.</param>
+    public Sprite AnimalOf(AnimalKind kind, bool adult, int step, bool left, bool dead)
+    {
+        var key = (((int)kind * 2 + (adult ? 1 : 0)) * 3 + step) * 4 + (left ? 1 : 0) + (dead ? 2 : 0);
+        if (_animals.TryGetValue(key, out var sprite)) return sprite;
+        var drawn = dead ? Carcass(kind) : Beast(kind, adult, step);
+        return _animals[key] = (left ? drawn.Flip() : drawn).Enlarge(Scale);
+    }
+
+    /// <param name="links">Lados com outra cerca: 1 cima, 2 baixo, 4 esquerda, 8 direita.</param>
+    public Sprite FenceOf(int links, bool done) => _fences[links + (done ? 16 : 0)] ??= (done ? Fence(links) : Faint(Fence(links), 0x70)).Enlarge(Scale);
+
+    /// <summary>Em cima do animal: 0 a capturar, 1 a caçar, 2 pronto para colher.</summary>
+    public Sprite SignOf(int sign) => _signs[sign] ??= Sign(sign).Enlarge(Scale);
+
     public enum Pose { Stand, WalkA, WalkB, WorkA, WorkB, LoadStand, LoadA, LoadB }
 
-    public Sprite Villager(int owner, Person who, Pose pose, bool left)
+    public Sprite Villager(int owner, Person who, Pose pose, bool left, bool child = false)
     {
-        var key = ((((((owner * 8 + (int)pose) * 2 + (left ? 1 : 0)) * Person.Skins + who.Skin) * Person.Hairs + who.Hair) * 3 + who.Length) * 2 + (who.Woman ? 1 : 0)) * 2 + (who.Beard ? 1 : 0);
+        var key = (((((((owner * 8 + (int)pose) * 2 + (left ? 1 : 0)) * Person.Skins + who.Skin) * Person.Hairs + who.Hair) * 3 + who.Length) * 2 + (who.Woman ? 1 : 0)) * 2 + (who.Beard ? 1 : 0)) * 2 + (child ? 1 : 0);
         if (_villagers.TryGetValue(key, out var sprite)) return sprite;
-        var drawn = Villager(Teams[owner], who, pose);
+        var drawn = Villager(Teams[owner], who, pose, child);
         sprite = (left ? drawn.Flip() : drawn).Enlarge(Scale);
         if (_villagers.Count * sprite.Pixels.Length * 4 > VillagerBytes) _villagers.Clear();
         return _villagers[key] = sprite;
@@ -514,7 +533,7 @@ internal sealed class SpriteSet
         "..attttb..",
     ];
 
-    private static Sprite Villager(uint[] team, Person who, Pose pose)
+    private static Sprite Villager(uint[] team, Person who, Pose pose, bool child)
     {
         var c = new PixelCanvas(18, 20);
         var skin = SkinTones[who.Skin];
@@ -527,13 +546,14 @@ internal sealed class SpriteSet
         var step = pose switch { Pose.WalkA or Pose.LoadA => 1, Pose.WalkB or Pose.LoadB => 2, _ => 0 };
         var bob = step == 1 ? 1 : 0;
         // Pernas: juntas, ou uma à frente da outra.
+        var low = child ? 3 : 0; // mais baixa, com a cabeça do mesmo tamanho
         c.Box(6 + (step == 2 ? -1 : 0), 15, 2, step == 1 ? 2 : 3, who.Woman ? skin[1] : 0x4A3428);
         c.Box(10 + (step == 1 ? 1 : 0), 15, 2, step == 2 ? 2 : 3, who.Woman ? skin[1] : 0x35242A);
-        c.Text(4, 10 - bob, Body, Tone);
-        if (who.Woman) { c.Box(5, 14 - bob, 8, 2, team[1]); c.Box(5, 14 - bob, 2, 2, team[0]); c.Box(11, 14 - bob, 2, 2, team[2]); } // vestido
-        c.Text(4, 4 - bob, Heads[who.Length], Tone);
-        if (who.Length == 2) c.Box(5, 10 - bob, 2, 3, hair);
-        if (who.Beard) { c.Box(7, 8 - bob, 5, 1, hair); c.Box(8, 9 - bob, 3, 1, hair); }
+        c.Text(4, 10 + low - bob, child ? Body[..3] : Body, Tone);
+        if (who.Woman && !child) { c.Box(5, 14 - bob, 8, 2, team[1]); c.Box(5, 14 - bob, 2, 2, team[0]); c.Box(11, 14 - bob, 2, 2, team[2]); } // vestido
+        c.Text(4, 4 + low - bob, Heads[who.Length], Tone);
+        if (who.Length == 2) c.Box(5, 10 + low - bob, 2, child ? 2 : 3, hair);
+        if (who.Beard && !child) { c.Box(7, 8 - bob, 5, 1, hair); c.Box(8, 9 - bob, 3, 1, hair); }
         if (load) { c.Ball(4.5, 9.5 - bob, 3.2, 3.8, 0xF1DFB4, 0xD6B983, 0xA98A5A); c.Dot(4, 6 - bob, 0x8D6A48); }
         if (pose == Pose.WorkA)
         {
@@ -546,5 +566,90 @@ internal sealed class SpriteSet
             c.Box(13, 13, 3, 1, Wood[0]); c.Box(15, 12, 2, 4, Grey[1]); c.Dot(15, 12, Grey[0]); c.Box(12, 11, 2, 2, skin[0]);
         }
         return c.Outline().Shadow(9, 18, 5, 1.8).Done(1, 9);
+    }
+
+    // ---------- Animais e cercas ----------
+
+    private static readonly uint[] Wool = [0xFFFDF4, 0xEFE8D8, 0xD2C7B4, 0xA99C8C], Cream = [0xFFFFFF, 0xEDE6DA, 0xC9BEB0], Coat = [0xC79A6B, 0xA37548, 0x7A5232];
+
+    /// <summary>Virado para a direita.</summary>
+    private static Sprite Beast(AnimalKind kind, bool adult, int step)
+    {
+        var c = new PixelCanvas(20, 16);
+        const uint eye = 0x2A1B22;
+        var up = step == 1 ? 1 : 0;
+        // Quatro patas, em pares que se alternam.
+        void Legs(int back, int front, int top, int length, uint near, uint far)
+        {
+            c.Box(back + 2, top, 1, length - (step == 1 ? 1 : 0), far); c.Box(front + 2, top, 1, length - (step == 2 ? 1 : 0), far);
+            c.Box(back, top, 2, length - (step == 2 ? 1 : 0), near); c.Box(front, top, 2, length - (step == 1 ? 1 : 0), near);
+        }
+        if (kind == AnimalKind.Chicken)
+        {
+            if (adult)
+            {
+                c.Box(8, 12, 1, step == 1 ? 1 : 2, 0xE0962E); c.Box(10, 12, 1, step == 2 ? 1 : 2, 0xE0962E);
+                c.Ball(9, 9.5 - up, 3.4, 2.6, Cream); c.Box(5, 6 - up, 2, 3, 0xEDE6DA); c.Ball(12, 6.5 - up, 1.8, 2.2, Cream);
+                c.Box(11, 3 - up, 2, 1, 0xD9463A); c.Dot(14, 7 - up, 0xF2B33D); c.Dot(12, 6 - up, eye); c.Dot(13, 8 - up, 0xD9463A);
+            }
+            else { c.Ball(9.5, 11, 2.2, 1.9, 0xFFE98A, 0xF2CB45, 0xC99A28); c.Dot(12, 11, 0xE0962E); c.Dot(10, 10, eye); }
+            return c.Outline().Shadow(9.5, 13.5, 4, 1.3).Done(2, 3);
+        }
+        if (!adult)
+        {
+            var tones = kind switch { AnimalKind.Cow => Cream, AnimalKind.Sheep => Wool, _ => Coat };
+            Legs(6, 10, 11, 3, tones[^1], tones[^1]);
+            c.Ball(9, 9.5 - up, 3.8, 2.6, tones); c.Ball(13.5, 7.5 - up, 2, 2, kind == AnimalKind.Sheep ? [0x6B5A55] : tones); c.Dot(14, 7 - up, eye);
+            if (kind == AnimalKind.Cow) c.Box(7, 8 - up, 3, 2, 0x4A3A3E);
+            return c.Outline().Shadow(10, 13.8, 5.5, 1.5).Done(2, 3);
+        }
+        switch (kind)
+        {
+            case AnimalKind.Cow:
+                Legs(4, 11, 11, 4, 0xEDE6DA, 0xA99C8C);
+                c.Ball(8.5, 8 - up, 6, 4, Cream); c.Ball(6, 6.5 - up, 2.5, 2, 0x5A474B, 0x3E3035); c.Ball(11, 9 - up, 2, 1.6, 0x5A474B, 0x3E3035);
+                c.Box(2, 6 - up, 1, 5, 0xC9BEB0); c.Box(6, 12, 3, 1, 0xF0A8A8);
+                c.Ball(16, 5.5 - up, 2.4, 2.6, Cream); c.Box(16, 7 - up, 3, 2, 0xF0B8AE); c.Box(13, 2 - up, 1, 2, 0xE8DCC0); c.Box(17, 2 - up, 1, 2, 0xE8DCC0); c.Dot(16, 5 - up, eye);
+                break;
+            case AnimalKind.Sheep:
+                Legs(5, 10, 11, 3, 0x6B5A55, 0x4C403D);
+                c.Ball(8.5, 8 - up, 5.6, 4.2, Wool); c.Ball(5, 7 - up, 2.6, 2.6, Wool); c.Ball(11, 6.5 - up, 2.8, 2.8, Wool);
+                c.Ball(15, 7 - up, 2, 2.4, 0x85736C, 0x6B5A55); c.Box(13, 4 - up, 3, 1, 0xEFE8D8); c.Dot(15, 6 - up, 0xFFFFFF);
+                break;
+            default:
+                Legs(5, 10, 10, 4, 0x7A5232, 0x5C3D26);
+                c.Ball(8.5, 8 - up, 5, 3, Coat); c.Box(3, 5 - up, 1, 2, 0xC79A6B); c.Box(7, 6 - up, 3, 1, 0xEDE6DA);
+                c.Ball(14.5, 5.5 - up, 2, 2.2, Coat); c.Box(14, 1 - up, 1, 3, 0xD9DCE0); c.Dot(13, 1 - up, 0xA9AFB8); c.Box(15, 8 - up, 1, 2, 0xEDE6DA); c.Dot(15, 5 - up, eye);
+                break;
+        }
+        return c.Outline().Shadow(10, 14.2, 7, 1.7).Done(2, 4);
+    }
+
+    private static Sprite Carcass(AnimalKind kind)
+    {
+        var c = new PixelCanvas(20, 16);
+        c.Ball(9, 11, kind == AnimalKind.Chicken ? 3 : 5.5, kind == AnimalKind.Chicken ? 1.6 : 2.4, 0xF0A090, 0xC7564C, 0x8E3230);
+        c.Box(13, 9, 3, 1, 0xF3EEE2); c.Box(15, 8, 2, 1, 0xF3EEE2); c.Box(15, 10, 2, 1, 0xF3EEE2);
+        return c.Outline().Shadow(9.5, 13, 6, 1.5).Done(2, 4);
+    }
+
+    private static Sprite Fence(int links)
+    {
+        var c = new PixelCanvas(18, 20); // uma folga de cada lado para o contorno
+        if ((links & 1) != 0) { c.Box(8, 5, 1, 5, Wood[1]); c.Box(9, 5, 1, 5, Wood[2]); }
+        if ((links & 2) != 0) { c.Box(8, 12, 1, 6, Wood[1]); c.Box(9, 12, 1, 6, Wood[2]); }
+        if ((links & 4) != 0) { c.Box(1, 9, 7, 1, Wood[0]); c.Box(1, 12, 7, 1, Wood[1]); }
+        if ((links & 8) != 0) { c.Box(10, 9, 7, 1, Wood[0]); c.Box(10, 12, 7, 1, Wood[1]); }
+        c.Box(7, 6, 3, 9, Wood[1]); c.Box(7, 6, 1, 9, Wood[0]); c.Box(9, 7, 1, 8, Wood[2]); c.Box(7, 6, 3, 1, 0xE5C08E);
+        return c.Outline().Done(1, 6);
+    }
+
+    private static Sprite Sign(int sign)
+    {
+        var c = new PixelCanvas(16, 9);
+        if (sign == 0) { c.Ball(8, 3.5, 3, 2.6, 0xF3D9A0, 0xD9A94C); c.Box(7, 3, 2, 1, 0x1B1420); c.Box(10, 5, 1, 3, 0xD9A94C); }
+        else if (sign == 1) { c.Box(7, 1, 2, 7, 0xFF6A5A); c.Box(4, 3, 8, 2, 0xFF6A5A); c.Box(7, 3, 2, 2, 0xFFFFFF); }
+        else c.Ball(8, 4, 2.2, 2.4, 0xFFF6CF, 0xFFD84A, 0xE0A81E);
+        return c.Outline().Done(0, 12);
     }
 }

@@ -1,7 +1,7 @@
 namespace EzProtec.UI.Rts;
 
-/// <summary>Os quatro primeiros na ordem de <see cref="Core.Rts.Resource"/>.</summary>
-internal enum GameIcon { Food, Wood, Stone, Metal, People, Idle, Everyone, Stop, Demolish, NewPerson, LessPerson, NextEra, Fish, Mine, Soil, Ore, Grow, Chop, Build, Erase, Areas, Priority, Study, Basket, Water, Cart, House }
+/// <summary>Os cinco primeiros na ordem de <see cref="Core.Rts.Resource"/>.</summary>
+internal enum GameIcon { Food, Wood, Stone, Metal, Hide, People, Idle, Everyone, Stop, Demolish, NewPerson, LessPerson, NextEra, Fish, Mine, Soil, Ore, Grow, Chop, Build, Erase, Areas, Priority, Study, Basket, Water, Cart, House, Cow, Rope, Bow, Fence, Pasture, Net, Shirt }
 
 /// <summary>Ícones das barras, desenhados por código como o resto.</summary>
 internal static class GameIcons
@@ -28,6 +28,7 @@ internal static class GameIcons
             case GameIcon.Wood: c.Box(1, 5, 9, 5, 0x8E5A36); c.Box(1, 5, 9, 1, 0xB98050); c.Ball(9, 7.5, 2, 2.6, 0xF0D2A4, 0xD9A94C); break;
             case GameIcon.Stone: c.Ball(6, 6.5, 4.8, 4, 0xD9DCE0, 0xA9AFB8, 0x7B828F, 0x565C6B); break;
             case GameIcon.Metal: c.Taper(6, 3, 7, 2.5, 5, (x, j) => j == 0 ? 0xFFF0B0u : x < 5 ? 0xF2C86Bu : 0xC08428u); break;
+            case GameIcon.Hide: c.Taper(6, 2, 8, 3, 4.5, (x, j) => x < 5 ? 0xE0B888u : 0xB98050u); c.Box(1, 2, 2, 2, 0xE0B888); c.Box(9, 2, 2, 2, 0xB98050); c.Box(1, 9, 2, 2, 0xB98050); c.Box(9, 9, 2, 2, 0x8E5A36); c.Ball(6, 6, 2, 2, 0xFFFDF4, 0xEFE8D8); break;
             case GameIcon.People: c.Ball(6, 3.5, 2.4, 2.5, Skin); c.Ball(6, 9.5, 4, 3.4, Blue); break;
             case GameIcon.Idle:
                 Person(c, 6, 5, Blue);
@@ -110,6 +111,31 @@ internal static class GameIcons
                 break;
             case GameIcon.House:
                 c.Box(3, 7, 10, 7, 0xEFE3C8); c.Box(7, 10, 3, 4, 0x8E5A36); c.Taper(8, 2, 6, 1, 7, (x, j) => j == 5 ? 0x8E2520u : x < 8 ? 0xFF9A8Au : 0xD9463Au);
+                break;
+            case GameIcon.Cow:
+                c.Ball(8, 8, 4.5, 5, 0xFFFFFF, 0xEDE6DA, 0xC9BEB0); c.Ball(5.5, 6, 1.8, 2.2, 0x5A474B, 0x3E3035); c.Ball(8, 11.5, 3.4, 2.4, 0xF7C4BC, 0xE59A92);
+                c.Box(2, 2, 2, 3, 0xE8DCC0); c.Box(12, 2, 2, 3, 0xE8DCC0); c.Dot(6, 7, 0xFFFFFF); c.Dot(10, 7, 0x2A1B22); c.Dot(7, 12, 0x8E3230); c.Dot(9, 12, 0x8E3230);
+                break;
+            case GameIcon.Rope:
+                c.Ball(8, 6, 5.5, 4.5, 0xF3D9A0, 0xD9A94C, 0xA67A30); c.Ball(8, 6, 3, 2.2, 0x3A2C36); c.Box(11, 9, 2, 3, 0xD9A94C); c.Box(12, 11, 2, 3, 0xA67A30);
+                break;
+            case GameIcon.Bow:
+                for (var i = 0; i < 13; i++) { c.Box(4 + (6 - Math.Abs(i - 6)) * (12 - Math.Abs(i - 6)) / 8, 1 + i, 2, 1, i < 6 ? 0xB98050u : 0x8E5A36u); c.Dot(4, 1 + i, 0xE6E2D6); }
+                c.Box(2, 7, 11, 1, 0xE5C08E); c.Box(12, 6, 2, 3, 0xD9DCE0);
+                break;
+            case GameIcon.Fence:
+                foreach (var x in (int[])[2, 7, 12]) { c.Box(x, 3, 2, 11, 0xB98050); c.Box(x + 1, 4, 1, 10, 0x8E5A36); }
+                c.Box(1, 6, 14, 1, 0xE5C08E); c.Box(1, 10, 14, 1, 0xB98050);
+                break;
+            case GameIcon.Pasture:
+                c.Box(1, 11, 14, 3, 0x7A4E33);
+                foreach (var x in (int[])[2, 5, 8, 11]) { c.Box(x, 6, 1, 5, 0x3C8A38); c.Box(x + 1, 4, 1, 7, 0x63B03E); c.Box(x + 2, 7, 1, 4, 0x9BD655); }
+                break;
+            case GameIcon.Net:
+                for (var i = 0; i < 12; i++) for (var j = 0; j < 12; j++) if ((i + j) % 4 == 0 || (i - j + 12) % 4 == 0) c.Dot(2 + i, 2 + j, i < 6 ? 0xF3D9A0u : 0xD9A94Cu);
+                break;
+            case GameIcon.Shirt:
+                c.Box(4, 3, 8, 11, 0xD9463A); c.Box(1, 3, 3, 5, 0xFF9A8A); c.Box(12, 3, 3, 5, 0x8E2520); c.Box(6, 3, 4, 2, 0xF2C49B); c.Box(4, 11, 8, 2, 0xFFFDF4); c.Box(4, 5, 1, 6, 0xFF9A8A);
                 break;
             case GameIcon.Priority:
                 for (var i = 0; i < 3; i++) c.Box(3 + i * 4, 10 - i * 4, 3, 4 + i * 4, i == 0 ? 0xD9463Au : i == 1 ? 0xF2B33Du : 0x8CE36Bu);

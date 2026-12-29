@@ -57,7 +57,7 @@ internal sealed class GamesPanel : ScrollView
         _spots.Clear();
         int left = S(20), width = Width - S(40), y = S(76);
 
-        Header("Vila", "1 jogador · estratégia");
+        Header("Conquistadores", "1 jogador · estratégia");
         Button(new Rectangle(left + width - S(96), y - S(58), S(96), S(36)), _villageOpen ? "Voltar" : "Jogar", true, () => VillageRequested?.Invoke());
         var half = (width - S(8)) / 2;
         Choice(new Rectangle(left, y, half, S(36)), "Modo Overlay", !_windowed, () => WindowedChosen?.Invoke(false));
@@ -119,7 +119,7 @@ internal sealed class GamesPanel : ScrollView
             {
                 var icon = new Rectangle(left, y - Offset, S(52), S(52));
                 Theme.Fill(g, icon, S(14), Theme.AccentSoft);
-                if (name == "Vila")
+                if (name == "Conquistadores")
                 {
                     _village ??= new SpriteSet(1).Building(0, BuildingKind.Center, 1).ToBitmap();
                     var state = g.Save();
@@ -130,7 +130,7 @@ internal sealed class GamesPanel : ScrollView
                     g.Restore(state);
                 }
                 else Theme.Glyph(g, Theme.Icons.Game, icon, S(26), Theme.Accent);
-                var text = new Rectangle(icon.Right + S(14), icon.Y, width - S(66) - (name == "Vila" ? S(104) : 0), S(26));
+                var text = new Rectangle(icon.Right + S(14), icon.Y, width - S(66) - (name == "Conquistadores" ? S(104) : 0), S(26));
                 Theme.Write(g, name, Theme.Font(S(17), true), text, Theme.Text);
                 Theme.Write(g, about, Theme.Font(S(13)), text with { Y = text.Bottom, Height = S(22) }, Theme.Muted);
             }

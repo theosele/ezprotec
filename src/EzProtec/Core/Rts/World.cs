@@ -7,7 +7,7 @@ public sealed class Player(string key, string name, int spotX, int spotY)
     public string Name { get; set; } = name;
     public int SpotX => spotX;
     public int SpotY => spotY;
-    public int[] Stock { get; } = new int[4];
+    public int[] Stock { get; } = new int[5];
     public int Era { get; internal set; }
     /// <summary>Um bit por <see cref="Tech"/>.</summary>
     public int Known { get; internal set; }
@@ -16,7 +16,7 @@ public sealed class Player(string key, string name, int spotX, int spotY)
     public Tech? Research { get; internal set; }
     public int[] Progress { get; } = new int[Techs.Count];
 
-    public int Capacity => Rules.BaseCapacity + (Knows(Tech.Baskets) ? 5 : 0) + (Knows(Tech.Carts) ? 10 : 0);
+    public int Capacity => Rules.BaseCapacity + (Knows(Tech.Baskets) ? 5 : 0) + (Knows(Tech.Carts) ? 10 : 0) + Math.Min(5, Goats);
     public int MineWorkers => Knows(Tech.DeepMines) ? 6 : 4;
     public int MealTicks => Knows(Tech.Granary) ? Rules.MealTicks * 3 / 2 : Rules.MealTicks;
 
@@ -28,7 +28,18 @@ public sealed class Player(string key, string name, int spotX, int spotY)
     /// <summary>Alguém da vila está com fome.</summary>
     public bool Starving { get; internal set; }
     /// <summary>Casas marcadas, por <see cref="ZoneKind"/>.</summary>
-    public List<int>[] Zones { get; } = [[], [], [], [], []];
+    public List<int>[] Zones { get; } = [[], [], [], [], [], []];
+    /// <summary>Casas com cerca, prontas ou não; <see cref="Planned"/> são as que faltam fazer.</summary>
+    public List<int> Fences { get; } = [];
+    public List<int> Planned { get; } = [];
+
+    // Refeitos de tempos em tempos, com os cercados.
+    /// <summary>Casa do pasto para onde levar os animais, ou -1 sem cercado fechado.</summary>
+    public int Pen { get; internal set; } = -1;
+    public int Herd { get; internal set; }
+    public int Goats { get; internal set; }
+    /// <summary>Quanto o pasto dá conta dos animais, em porcentagem.</summary>
+    public int Fed { get; internal set; } = 100;
 
     public bool CanPay(int[] cost)
     {
@@ -96,6 +107,10 @@ public sealed class Unit
     public int InterestIn(Duty duty) => Interests >> (int)duty * 2 & 3;
     internal void SetInterest(Duty duty, int level) => Interests = Interests & ~(3 << (int)duty * 2) | level << (int)duty * 2;
 
+    /// <summary>Passos até virar adulto; 0 para quem já é.</summary>
+    public int Growth { get; internal set; }
+    public bool Child => Growth > 0;
+
     /// <summary>Passos desde a última refeição.</summary>
     public int Hunger { get; internal set; }
     public bool Hungry => Hunger >= Rules.HungryTicks;
@@ -105,7 +120,7 @@ public sealed class Unit
     public bool Holding { get; internal set; }
 
     /// <summary>Dois bits por <see cref="Duty"/>. De início, construir é alta e o resto, normal.</summary>
-    internal int Priorities = 0x2AAB;
+    internal int Priorities = 0x2AAAB;
     public int PriorityOf(Duty duty) => Priorities >> (int)duty * 2 & 3;
     internal int NextLook;
 
@@ -117,6 +132,9 @@ public sealed class Unit
     public bool Walking => Step < StepLength;
     /// <summary>Parado e trabalhando neste momento.</summary>
     public bool Working { get; internal set; }
+
+    /// <summary>De onde saem a aparência e o nome. Vai com a pessoa, para ela ser a mesma em outra região.</summary>
+    internal uint Face;
 
     internal int Tile => World.At(X, Y);
     /// <summary>O caminho atual atravessa o mato, porque ele estava cercado.</summary>
@@ -145,6 +163,17 @@ public sealed partial class World
     private readonly PathFinder _paths;
     private int _nextId = 1;
 
+    /// <summary>
+    /// Seed do mundo inteiro. Este mapa é uma região dele, e a <see cref="Seed"/> dela sai das coordenadas:
+    /// quem tem a seed do mundo consegue gerar qualquer região, sem recebê-la pela rede.
+    /// </summary>
+    public uint Realm { get; }
+    public int RegionX { get; }
+    public int RegionY { get; }
+    public const int MaxRegion = 1000;
+    /// <summary>A região inicial usa a própria seed do mundo.</summary>
+    public static uint SeedOf(uint realm, int x, int y) => (x | y) == 0 ? realm : MapGenerator.Hash(realm + 90, x, y);
+
     public uint Seed { get; }
     public int Time { get; private set; }
     public List<Player> Players { get; } = [];
@@ -155,9 +184,10 @@ public sealed partial class World
     /// <summary>Muda quando o minimapa precisa ser refeito.</summary>
     public int MapVersion { get; private set; }
 
-    public World(uint seed)
+    public World(uint realm, int regionX = 0, int regionY = 0)
     {
-        Seed = seed;
+        (Realm, RegionX, RegionY) = (realm, regionX, regionY);
+        var seed = Seed = SeedOf(realm, regionX, regionY);
         var map = new MapGenerator(seed);
         (_kinds, _ground, _spots) = (map.Nodes, map.Ground, map.Spots);
         _amounts = new short[_kinds.Length];
@@ -187,9 +217,12 @@ public sealed partial class World
     public NodeKind SproutAt(int x, int y)
     {
         var tile = At(x, y);
-        return _amounts[tile] == 0 && _kinds[tile] is (NodeKind.Tree or NodeKind.Berry) && _occupied[tile] == 0 && ZoneAt(x, y) != ZoneKind.Grow && _changed.TryGetValue(tile, out var when)
+        return _amounts[tile] == 0 && _kinds[tile] is (NodeKind.Tree or NodeKind.Berry) && CanRegrow(tile) && _changed.TryGetValue(tile, out var when)
             && when > 0 && when - Time < Rules.RegrowTicks(_kinds[tile]) / 2 ? _kinds[tile] : NodeKind.None;
     }
+
+    /// <summary>Nada brota em construção, plantação, pasto ou cerca.</summary>
+    private bool CanRegrow(int tile) => _occupied[tile] == 0 && _fence[tile] == 0 && (ZoneKind)(_zone[tile] & 7) is not (ZoneKind.Grow or ZoneKind.Pasture);
 
     public Building? BuildingAt(int x, int y) => Inside(x, y) && _occupied[At(x, y)] is > 0 and var id ? _byId[id] : null;
     public Building? FindBuilding(int id) => _byId.GetValueOrDefault(id);
@@ -219,7 +252,7 @@ public sealed partial class World
                 if (!Inside(tx, ty) || _occupied[At(tx, ty)] != 0) return false;
                 var tile = At(tx, ty);
                 var ground = _ground[tile];
-                if ((_amounts[tile] > 0 || _kinds[tile] == NodeKind.Fruit || ground >= Ground.Ford
+                if ((_amounts[tile] > 0 || _fence[tile] != 0 || _kinds[tile] == NodeKind.Fruit || ground >= Ground.Ford
                         || (kind == BuildingKind.Mine && ground != Ground.Rock)) && tx >= x && ty >= y && tx < x + spec.Size && ty < y + spec.Size) return false;
             }
         return true;
@@ -288,6 +321,7 @@ public sealed partial class World
         if (free.Count == 0) return false;
         var (sx, sy) = free[Players[at.Owner].Units % Math.Min(free.Count, at.Spec.Size + 2)];
         var unit = new Unit { Id = _nextId++, Owner = at.Owner, X = sx, Y = sy, FromX = sx, FromY = sy, Hunger = _nextId * 37 % Rules.MealTicks };
+        unit.Face = MapGenerator.Hash(Seed + 40, unit.Id, 11);
         GiveInterests(unit);
         Units.Add(unit);
         Players[at.Owner].Units++;
@@ -304,12 +338,20 @@ public sealed partial class World
         var p = Players[player];
         var units = c.Units is { Length: > 0 and <= Rules.MaxUnits } ids ? Units.FindAll(u => u.Owner == player && ids.Contains(u.Id)) : [];
         var building = FindBuilding(c.Arg) is { } found && found.Owner == player ? found : null;
-        if (c.Kind is CommandKind.Order or CommandKind.Stop or CommandKind.Work or CommandKind.Release)
+        if (c.Kind is CommandKind.Order or CommandKind.Stop or CommandKind.Work or CommandKind.Release or CommandKind.Animal)
             foreach (var u in units) Obey(u);
         switch (c.Kind)
         {
-            case CommandKind.Zone when Inside(c.X, c.Y) && Inside(c.X2, c.Y2) && c.Arg is >= 0 and <= (int)ZoneKind.Fish:
+            case CommandKind.Zone when Inside(c.X, c.Y) && Inside(c.X2, c.Y2) && c.Arg is >= 0 and <= (int)ZoneKind.Hunt:
+                switch ((ZoneKind)c.Arg)
+                {
+                    case ZoneKind.Fence or ZoneKind.Pen: return DrawFence(player, c.Arg == (int)ZoneKind.Pen, c.X, c.Y, c.X2, c.Y2);
+                    case ZoneKind.Capture or ZoneKind.Hunt: return MarkAnimals(player, c.Arg == (int)ZoneKind.Capture ? AnimalTask.Capture : AnimalTask.Hunt, c.X, c.Y, c.X2, c.Y2);
+                    case ZoneKind.None: MarkAnimals(player, AnimalTask.None, c.X, c.Y, c.X2, c.Y2); break;
+                }
                 return DrawZone(player, (ZoneKind)c.Arg, c.X, c.Y, c.X2, c.Y2);
+            case CommandKind.Animal when FindAnimal(c.Arg) is { } animal && c.X is >= 0 and <= (int)AnimalTask.Hunt:
+                return OrderAnimal(player, animal, (AnimalTask)c.X, units);
             case CommandKind.Priority when c.X is >= 0 and < Rules.DutyCount && c.Arg is >= 0 and <= 3:
                 foreach (var u in units) u.Priorities = u.Priorities & ~(3 << c.X * 2) | c.Arg << c.X * 2;
                 return null;
@@ -379,6 +421,7 @@ public sealed partial class World
                 Give(u, Order.Gather, At(x, y));
                 u.Wants = Rules.Job(node);
             }
+            else if (_fence[At(x, y)] == (u.Owner << 2 | 1)) Give(u, Order.Fence, At(x, y));
             else if (building is { Done: false } && building.Owner == u.Owner) Give(u, Order.Build, building.Id);
             else if (building is { Kind: BuildingKind.Mine } && building.Owner == u.Owner && HasRoom(building, u))
             {

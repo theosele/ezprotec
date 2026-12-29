@@ -54,7 +54,7 @@ internal sealed partial class ChatPane : UserControl, IThemed
         [
             ("ajuda", "mostra esta lista", ShowHelp),
             ("recorde", "mostra os recordes do pong", ShowRecords),
-            ("vila", "abre o jogo de construir uma vila", () => VillageRequested?.Invoke()),
+            ("conquistadores", "abre o jogo de construir uma vila", () => VillageRequested?.Invoke()),
             ("atualizar", "procura uma versão nova do EzProtec", () => UpdateRequested?.Invoke()),
         ];
         if (!IsGroup) _commands =
@@ -262,7 +262,7 @@ internal sealed partial class ChatPane : UserControl, IThemed
         if (text == "") return;
         if (ChatCommand.Parse(ref text) is { } name)
         {
-            var command = Array.Find(_commands, c => c.Name == name);
+            var command = Array.Find(_commands, c => c.Name == (name == "vila" ? "conquistadores" : name));
             if (command.Run is null)
             {
                 WriteNote($"O comando /{name} não existe. Digite /ajuda para ver a lista, ou comece com // para enviar o texto assim mesmo.");

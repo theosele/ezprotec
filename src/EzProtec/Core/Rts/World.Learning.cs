@@ -1,6 +1,6 @@
 namespace EzProtec.Core.Rts;
 
-public enum Tech : byte { Axes, Baskets, Rods, Sowing, Village, MetalTools, Irrigation, Granary, Carts, Masonry, DeepMines }
+public enum Tech : byte { Axes, Baskets, Rods, Sowing, Village, MetalTools, Irrigation, Granary, Carts, Masonry, DeepMines, Ropes, Bows, Nets, Clothes }
 
 /// <param name="Work">Passos de um estudioso sem experiência.</param>
 /// <param name="Cost">Recursos pagos ao começar; só os saltos de era cobram.</param>
@@ -28,6 +28,10 @@ public static class Techs
         new("Carrinho de mão", "Cada aldeão carrega mais 10.", 5000, 1, [Tech.Village], Free),
         new("Alvenaria", "Cada casa abriga mais 4 aldeões.", 5000, 1, [Tech.Village], Free),
         new("Mina profunda", "Cada mina aceita 6 aldeões e rende 30% mais.", 6500, 1, [Tech.MetalTools], Free),
+        new("Cordas", "Capturar animais falha menos e gasta metade da comida.", 1500, 0, [], Free),
+        new("Arcos", "Caçar de longe e 50% mais rápido.", 2000, 0, [Tech.Ropes], Free),
+        new("Redes", "Pescar rende mais 50%.", 5000, 1, [Tech.Rods, Tech.Granary], [0, 0, 0, 0, 10]),
+        new("Roupas quentes", "Todos trabalham 10% mais rápido.", 6000, 1, [Tech.Ropes, Tech.MetalTools], [0, 0, 0, 0, 20]),
     ];
 
     public static TechSpec Of(Tech tech) => All[(int)tech];
@@ -102,10 +106,12 @@ public sealed partial class World
         var speed = 100 + 5 * u.SkillIn(duty) + duty switch
         {
             Duty.Chop => (p.Knows(Tech.Axes) ? 25 : 0) + (p.Knows(Tech.MetalTools) ? 25 : 0),
-            Duty.Fish => p.Knows(Tech.Rods) ? 75 : 0,
+            Duty.Fish => (p.Knows(Tech.Rods) ? 75 : 0) + (p.Knows(Tech.Nets) ? 50 : 0),
+            Duty.Hunt => p.Knows(Tech.Bows) ? 50 : 0,
             Duty.Mine => (p.Knows(Tech.MetalTools) ? 25 : 0) + (p.Knows(Tech.DeepMines) && u.Order == Order.Mine ? 30 : 0),
             _ => 0,
-        } + (p.Workshop && duty is not (Duty.Build or Duty.Study) ? 40 : 0);
+        } + (p.Workshop && duty is not (Duty.Build or Duty.Study or Duty.Animals or Duty.Hunt) ? 40 : 0) + (p.Knows(Tech.Clothes) ? 10 : 0);
+        if (u.Child) speed /= 2;
         u.Spare += u.Hungry ? speed / 2 : speed;
         var steps = u.Spare / 100;
         u.Spare %= 100;
