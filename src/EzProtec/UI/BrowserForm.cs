@@ -14,16 +14,16 @@ internal sealed class BrowserForm : GuardedForm
 {
     private readonly BrowserData _data;
     private bool _counted;
-    private readonly Button _back = Tool("<"), _forward = Tool(">"), _reload = Tool("Atualizar");
-    private readonly TextBox _address = new() { Dock = DockStyle.Fill };
+    private readonly IconButton _back = Tool(Theme.Icons.Back, "Voltar"), _forward = Tool(Theme.Icons.Forward, "Avançar"), _reload = Tool(Theme.Icons.Reload, "Atualizar");
+    private readonly TextBox _address = new() { Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle, BackColor = Theme.Field, ForeColor = Theme.Text, Font = new Font("Segoe UI", 11) };
     private readonly Panel _page = new() { Dock = DockStyle.Fill, BackColor = SystemColors.Window };
     private readonly ToolStripStatusLabel _status = new() { Spring = true, TextAlign = ContentAlignment.MiddleLeft, Text = "Abrindo..." };
     private ComObject? _controller, _view;
     private Task? _ready;
 
-    private static Button Tool(string text) => new()
+    private static IconButton Tool(string glyph, string name) => new(glyph, name)
     {
-        Text = text, Dock = DockStyle.Left, AutoSize = true, MinimumSize = new Size(32, 0), Enabled = false, TabStop = false, UseVisualStyleBackColor = true,
+        Dock = DockStyle.Left, Width = 36, Enabled = false, TabStop = false,
     };
 
     public BrowserForm(BrowserData data)
@@ -34,9 +34,9 @@ internal sealed class BrowserForm : GuardedForm
         MinimumSize = new Size(420, 300);
         StartPosition = FormStartPosition.WindowsDefaultLocation;
 
-        var bar = new Panel { Dock = DockStyle.Top, Height = 32, Padding = new Padding(4) };
+        var bar = new Panel { Dock = DockStyle.Top, Height = 44, Padding = new Padding(6, 8, 10, 6), BackColor = Theme.Surface };
         bar.Controls.AddRange([_address, _reload, _forward, _back]);
-        var status = new StatusStrip();
+        var status = new StatusStrip { BackColor = Theme.Surface, ForeColor = Theme.Muted };
         status.Items.Add(_status);
         Controls.AddRange([_page, bar, status]);
 
@@ -54,6 +54,8 @@ internal sealed class BrowserForm : GuardedForm
         _page.Resize += (_, _) => FitPage();
         ActiveControl = _address;
     }
+
+    protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Theme.Frame(this); }
 
     protected override async void OnLoad(EventArgs e)
     {

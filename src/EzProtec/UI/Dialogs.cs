@@ -11,16 +11,19 @@ internal static class Dialogs
         private readonly FlowLayoutPanel _body = new()
         {
             Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false,
-            AutoSize = true, Padding = new Padding(12, 12, 12, 6),
+            AutoSize = true, Padding = new Padding(20, 18, 20, 6),
         };
         private readonly FlowLayoutPanel _buttons = new()
         {
-            Dock = DockStyle.Bottom, FlowDirection = FlowDirection.RightToLeft, AutoSize = true, Padding = new Padding(8),
+            Dock = DockStyle.Bottom, FlowDirection = FlowDirection.RightToLeft, AutoSize = true, Padding = new Padding(16, 8, 16, 14),
         };
 
         public DialogForm(string title, IWin32Window? owner)
         {
             Text = title;
+            BackColor = Theme.Surface;
+            ForeColor = Theme.Text;
+            Font = new Font("Segoe UI", 10);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = MinimizeBox = false;
             ShowInTaskbar = owner is null;
@@ -31,6 +34,8 @@ internal static class Dialogs
             Controls.Add(_buttons);
         }
 
+        protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Theme.Frame(this); }
+
         public T Put<T>(T control) where T : Control { _body.Controls.Add(control); return control; }
 
         public void Label(string text) =>
@@ -39,7 +44,7 @@ internal static class Dialogs
         /// <summary>Confere os campos ao confirmar; com erro, mostra o motivo e mantém a janela aberta.</summary>
         public void Validate(Func<string?> check)
         {
-            var error = Put(new Label { AutoSize = true, MaximumSize = new Size(360, 0), ForeColor = Color.Firebrick, Margin = new Padding(3, 0, 3, 4) });
+            var error = Put(new Label { AutoSize = true, MaximumSize = new Size(360, 0), ForeColor = Theme.Danger, Margin = new Padding(3, 0, 3, 4) });
             FormClosing += (_, e) =>
             {
                 if (DialogResult != DialogResult.OK) return;
@@ -53,14 +58,22 @@ internal static class Dialogs
         // Acrescentados da direita para a esquerda.
         public void Button(string text, DialogResult result)
         {
-            var button = new Button
+            var button = new PillButton
             {
-                Text = text, DialogResult = result, AutoSize = true, MinimumSize = new Size(80, 26), UseVisualStyleBackColor = true,
+                Text = text, DialogResult = result, AutoSize = true, MinimumSize = new Size(92, 36), Primary = result == DialogResult.OK, Margin = new Padding(6, 3, 0, 3),
             };
             _buttons.Controls.Add(button);
             if (result == DialogResult.Cancel) CancelButton = button;
             else if (result == DialogResult.OK) AcceptButton = button;
         }
+    }
+
+    private static TextBox Field(TextBox box)
+    {
+        box.BorderStyle = BorderStyle.FixedSingle;
+        box.BackColor = Theme.Field;
+        box.ForeColor = Theme.Text;
+        return box;
     }
 
     public static void Notice(IWin32Window? owner, string text)
@@ -101,7 +114,7 @@ internal static class Dialogs
     {
         using var form = new DialogForm(title, owner);
         form.Label(label);
-        var box = form.Put(new TextBox { Text = value, Width = 280, MaxLength = 40 });
+        var box = form.Put(Field(new TextBox { Text = value, Width = 320, MaxLength = 40 }));
         form.Button("Cancelar", DialogResult.Cancel);
         form.Button("OK", DialogResult.OK);
         form.Shown += (_, _) => { box.Focus(); box.SelectAll(); };
@@ -177,12 +190,15 @@ internal static class Dialogs
     {
         using var form = new DialogForm(group is null ? "Novo grupo" : "Editar grupo", owner);
         form.Label("Nome do grupo:");
-        var name = form.Put(new TextBox { Width = 280, MaxLength = 40, Text = group?.Name ?? "", AccessibleName = "Nome do grupo" });
+        var name = form.Put(Field(new TextBox { Width = 320, MaxLength = 40, Text = group?.Name ?? "", AccessibleName = "Nome do grupo" }));
         form.Label("Participantes:");
         var people = store.Contacts.Where(c => c.Added || node.IsOnline(c.Id)).Select(c => c.Id)
             .Union(group?.Members.Select(m => m.Id) ?? []).Where(id => id != store.Identity.Id)
             .Select(id => (Id: id, Name: store.NameOf(id, group))).OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
-        var list = form.Put(new CheckedListBox { Width = 280, Height = 160, CheckOnClick = true, IntegralHeight = false });
+        var list = form.Put(new CheckedListBox
+        {
+            Width = 320, Height = 220, CheckOnClick = true, IntegralHeight = false, BorderStyle = BorderStyle.None, BackColor = Theme.Field, ForeColor = Theme.Text,
+        });
         foreach (var person in people) list.Items.Add(person.Name, group?.Has(person.Id) == true);
         form.Validate(() => ChatStore.CleanName(name.Text) == "" ? "Dê um nome ao grupo."
             : list.CheckedIndices.Count == 0 ? "Escolha pelo menos uma pessoa."
@@ -204,8 +220,8 @@ internal static class Dialogs
         form.Put(new Label
         {
             Text = string.Join("\n", groups.Chunk(4).Select(row => string.Join("  ", row))),
-            Font = new Font("Consolas", 14), AutoSize = true, BorderStyle = BorderStyle.Fixed3D,
-            BackColor = SystemColors.Window, ForeColor = SystemColors.WindowText, Padding = new Padding(10), Margin = new Padding(3, 3, 3, 8),
+            Font = new Font("Consolas", 14), AutoSize = true,
+            BackColor = Theme.Field, ForeColor = Theme.Text, Padding = new Padding(16, 12, 16, 12), Margin = new Padding(3, 3, 3, 8),
         });
         form.Label(contact.Verified ? "Situação: verificado." : "Situação: ainda não verificado.");
         form.Button("Fechar", DialogResult.Cancel);

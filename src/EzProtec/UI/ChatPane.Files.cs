@@ -1,13 +1,11 @@
 using System.Runtime.InteropServices;
-using System.Text;
 using EzProtec.Core;
 
 namespace EzProtec.UI;
 
 /// <summary>Imagens e arquivos na conversa: botão Anexar, arrastar para a janela ou colar com Ctrl+V.</summary>
-internal sealed partial class ChatForm
+internal sealed partial class ChatPane
 {
-    private readonly List<(int Start, int Length, Action Run)> _links = [];
     private string? _transfer;
 
     public static string SizeText(long bytes) => bytes switch
@@ -68,27 +66,42 @@ internal sealed partial class ChatForm
         catch (ExternalException) { return false; } // área de transferência ocupada por outro programa
     }
 
-    private void WriteFile(ChatMessage message)
+    /// <summary>A imagem para o balão, ou null para mostrar como arquivo. Se ainda não chegou, começa a baixar.</summary>
+    private Bitmap? PreviewOf(ChatMessage message)
     {
         var file = message.File!;
-        if (Pictures.CanPreview(file))
+        if (!Pictures.CanPreview(file)) return null;
+        if (_store.HasFile(file)) return Pictures.Load(_store, file, LogicalToDeviceUnits(new Size(330, 330)), Shelf.IsSticker(file));
+        AutoDownload(_store, _node, _id, message);
+        return null;
+    }
+
+    private void SendMedia(byte[] data, bool sticker)
+    {
+        ShowPanel(false);
+        FocusInput();
+        if (CanSend) _ = SendFile(() => new MemoryStream(data, false), Shelf.NameFor(sticker, data));
+    }
+
+    private byte[]? Content(ChatMessage message)
+    {
+        if (message.File is not { } file || !Pictures.CanPreview(file) || !_store.HasFile(file)) return null;
+        try
         {
-            if (!_store.HasFile(file)) AutoDownload(_store, _node, _id, message);
-            else if (Pictures.Load(_store, file, LogicalToDeviceUnits(new Size(240, 240))) is { } bitmap)
-            {
-                using (bitmap)
-                {
-                    _history.Select(_history.TextLength, 0);
-                    _history.SelectionIndent = LogicalToDeviceUnits(12);
-                    _history.SelectedRtf = Pictures.ToRtf(bitmap, DeviceDpi);
-                }
-                Write("\n", SystemColors.WindowText, FontStyle.Regular, 12);
-            }
+            var data = new MemoryStream();
+            foreach (var chunk in _store.ReadFile(file)) data.Write(chunk);
+            return data.ToArray();
         }
-        Write($"{file.Name} ({SizeText(file.Size)})  ", SystemColors.WindowText, FontStyle.Regular, 12);
-        if (Pictures.CanPreview(file)) { WriteLink("Ampliar", () => ShowPicture(message)); Write("  ", SystemColors.WindowText, FontStyle.Regular, 12); }
-        WriteLink("Salvar", () => SaveFile(message));
-        Write("\n", SystemColors.WindowText, FontStyle.Regular, 12);
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException) { return null; }
+    }
+
+    private Motion? OpenMotion(ChatMessage message) => Content(message) is { } data ? Motion.Open(data) : null;
+
+    private void KeepPicture(ChatMessage message, bool sticker)
+    {
+        var error = Content(message) is { } data ? _shelf.Add(data, sticker) : "O arquivo não está mais neste computador.";
+        if (error is null) WriteNote(sticker ? "Adicionada às suas figurinhas." : "Adicionado aos seus GIFs.");
+        else Dialogs.Notice(this, "Não foi possível adicionar.\n\n" + error);
     }
 
     /// <summary>Baixa sozinho só imagens pequenas de contatos ou grupos; o resto espera um clique.</summary>
@@ -102,7 +115,8 @@ internal sealed partial class ChatForm
     private async void ShowPicture(ChatMessage message)
     {
         if (!await Fetch(message)) return;
-        if (Pictures.Load(_store, message.File!, new Size(4000, 4000)) is { } bitmap) new PictureForm(bitmap).Show();
+        if (Shelf.IsGif(message.File!) && OpenMotion(message) is { } motion) new PictureForm(motion.Image, motion).Show();
+        else if (Pictures.Load(_store, message.File!, new Size(4000, 4000)) is { } bitmap) new PictureForm(bitmap).Show();
         else Dialogs.Notice(this, "Este arquivo não é uma imagem que o EzProtec consiga mostrar.");
     }
 
@@ -163,52 +177,11 @@ internal sealed partial class ChatForm
         RefreshStatus();
     }
 
-    // ---------- Links dentro do histórico ----------
-
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode, Pack = 4)]
-    private unsafe struct CHARFORMAT2
-    {
-        public int Size; public uint Mask, Effects; public int Height, Offset, Color; public byte Charset, Pitch;
-        public fixed char Face[32];
-        public ushort Weight; public short Spacing; public int BackColor, Lcid; public uint Cookie; public short Style, Kerning;
-        public byte Underline, Animation, RevAuthor, UnderlineColor;
-    }
-
-    [DllImport("user32.dll", EntryPoint = "SendMessageW")] private static extern nint SendMessage(nint hwnd, int message, nint wParam, ref CHARFORMAT2 format);
     [DllImport("shell32.dll")] private static extern void DragAcceptFiles(nint hwnd, bool accept);
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern uint DragQueryFileW(nint drop, uint index, [Out] char[]? path, uint size);
     [DllImport("shell32.dll")] private static extern void DragFinish(nint drop);
-    [DllImport("ole32.dll")] private static extern int RevokeDragDrop(nint hwnd);
 
-    private void WriteLink(string text, Action run)
-    {
-        var start = _history.TextLength;
-        Write(text, SystemColors.HotTrack, FontStyle.Underline, 12);
-        _history.Select(start, text.Length);
-        SetLinkFormat(true);
-        _history.Select(_history.TextLength, 0);
-        _links.Add((start, text.Length, run));
-    }
-
-    private void SetLinkFormat(bool link)
-    {
-        const int EM_SETCHARFORMAT = 0x444, SCF_SELECTION = 1;
-        const uint CFE_LINK = 0x20;
-        var format = new CHARFORMAT2 { Size = Marshal.SizeOf<CHARFORMAT2>(), Mask = CFE_LINK, Effects = link ? CFE_LINK : 0 };
-        SendMessage(_history.Handle, EM_SETCHARFORMAT, SCF_SELECTION, ref format);
-    }
-
-    private void OnLink(LinkClickedEventArgs e)
-    {
-        var link = _links.Find(l => e.LinkStart >= l.Start && e.LinkStart < l.Start + l.Length);
-        if (link.Run is { } run) BeginInvoke(run); // fora do aviso do controle, que não aceita janelas abertas no meio
-    }
-
-    private void AcceptDrops()
-    {
-        RevokeDragDrop(_history.Handle); // a caixa de texto recusaria os arquivos antes de chegarem à janela
-        DragAcceptFiles(Handle, true);
-    }
+    private void AcceptDrops() => DragAcceptFiles(Handle, true);
 
     protected override void WndProc(ref Message m)
     {
@@ -222,6 +195,6 @@ internal sealed partial class ChatForm
             paths[i] = new string(buffer, 0, buffer.Length - 1);
         }
         DragFinish(m.WParam);
-        if (paths.Length > 0) BeginInvoke(() => { Activate(); SendFiles(paths, confirm: true); });
+        if (paths.Length > 0) BeginInvoke(() => { FindForm()?.Activate(); SendFiles(paths, confirm: true); });
     }
 }

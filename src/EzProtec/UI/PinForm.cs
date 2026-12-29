@@ -6,7 +6,7 @@ namespace EzProtec.UI;
 
 /// <summary>
 /// Teclado numérico para criar, digitar ou trocar o PIN. Aceita o mouse e o teclado do computador.
-/// Só usa controles, cores e fontes do Windows, para seguir o tema de cada PC como as outras janelas.
+/// Segue as cores do resto do programa.
 /// Cada etapa pede um PIN; a última chama a ação, que devolve o motivo se ele não servir.
 /// </summary>
 internal sealed class PinForm : GuardedForm
@@ -18,7 +18,7 @@ internal sealed class PinForm : GuardedForm
     private const int Side = 24, Key = 72, Gap = 10, Inner = Key * 3 + Gap * 2;
 
     private readonly Step[] _steps;
-    private readonly Label _title = Line(16, 28, 11, FontStyle.Bold);
+    private readonly Label _title = Line(14, 32, 14, FontStyle.Bold);
     private readonly Label _text = Line(42, 62, 9, FontStyle.Regular);
     private readonly DotsBox _dots = new() { Bounds = new Rectangle(Side, 104, Inner, 50) };
     private readonly Label _error = Line(158, 34, 9, FontStyle.Regular);
@@ -30,28 +30,31 @@ internal sealed class PinForm : GuardedForm
     {
         _steps = steps;
         Text = title;
+        BackColor = Theme.Surface;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         ShowInTaskbar = owner is null; // ao abrir o programa ainda não há ícone perto do relógio
         StartPosition = owner is null ? FormStartPosition.CenterScreen : FormStartPosition.CenterParent;
-        _error.ForeColor = Color.Firebrick;
+        _error.ForeColor = Theme.Danger;
+        _title.ForeColor = Theme.Text;
+        _text.ForeColor = Theme.Muted;
         Controls.AddRange([_title, _text, _dots, _error]);
 
         const int top = 196;
         for (var i = 0; i < 12; i++)
         {
             var label = i switch { 9 => "⌫", 10 => "0", 11 => "OK", _ => (i + 1).ToString() };
-            var button = new Button
+            var button = new PillButton
             {
                 Text = label, Bounds = new Rectangle(Side + i % 3 * (Key + Gap), top + i / 3 * (52 + Gap), Key, 52), TabStop = false,
-                UseVisualStyleBackColor = true, Font = new Font(Font.FontFamily, 12),
+                Key = i != 11, Primary = i == 11, Font = new Font("Segoe UI Semibold", 13),
             };
             if (i == 9) { button.AccessibleName = "Apagar"; button.Click += (_, _) => Erase(); }
             else if (i == 11) button.Click += (_, _) => Submit();
             else button.Click += (_, _) => Type(label[0]);
             Controls.Add(button);
         }
-        _ok = Controls.OfType<Button>().Last();
+        _ok = Controls.OfType<PillButton>().Last();
 
         var bottom = top + 4 * (52 + Gap);
         if (forgot is not null)
@@ -59,7 +62,7 @@ internal sealed class PinForm : GuardedForm
             var link = new LinkLabel
             {
                 Text = forgot, Bounds = new Rectangle(Side, bottom + 2, Inner, 24), TextAlign = ContentAlignment.MiddleCenter,
-                TabStop = false,
+                TabStop = false, LinkColor = Theme.Accent, ActiveLinkColor = Theme.Accent, LinkBehavior = LinkBehavior.HoverUnderline,
             };
             link.LinkClicked += (_, _) => DialogResult = DialogResult.Retry;
             Controls.Add(link);
@@ -73,6 +76,8 @@ internal sealed class PinForm : GuardedForm
     {
         Bounds = new Rectangle(Side - 8, top, Inner + 16, height), TextAlign = ContentAlignment.MiddleCenter, Font = new Font(SystemFonts.MessageBoxFont!.FontFamily, size, style),
     };
+
+    protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Theme.Frame(this); }
 
     protected override void OnShown(EventArgs e)
     {
@@ -146,11 +151,17 @@ internal sealed class PinForm : GuardedForm
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             var scale = Width / (float)Inner;
-            g.FillRectangle(SystemBrushes.Window, ClientRectangle);
-            ControlPaint.DrawBorder3D(g, ClientRectangle, Border3DStyle.Sunken);
-            using var dot = new SolidBrush(SystemColors.WindowText);
-            float size = 10 * scale, step = 20 * scale, x = (Width - (Count - 1) * step - size) / 2;
-            for (var i = 0; i < Count; i++) g.FillEllipse(dot, x + i * step, (Height - size) / 2, size, size);
+            g.Clear(Theme.Surface);
+            using var dot = new SolidBrush(Theme.Accent);
+            using var ring = new Pen(Theme.Mix(Theme.Surface, Theme.Muted, 0.5), 1.5f * scale);
+            // Quatro círculos vazios no começo; a partir do quinto número, um a mais por dígito.
+            var shown = Math.Max(4, Count);
+            float size = 14 * scale, step = 26 * scale, x = (Width - (shown - 1) * step - size) / 2;
+            for (var i = 0; i < shown; i++)
+            {
+                if (i < Count) g.FillEllipse(dot, x + i * step, (Height - size) / 2, size, size);
+                else g.DrawEllipse(ring, x + i * step, (Height - size) / 2, size, size);
+            }
         }
     }
 }

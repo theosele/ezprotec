@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using EzProtec.Core;
@@ -5,36 +6,44 @@ using EzProtec.Security;
 
 namespace EzProtec.UI;
 
-/// <summary>Janela principal: lista de contatos. Cada conversa abre em sua própria janela.</summary>
-internal sealed partial class MainForm : GuardedForm
+/// <summary>Janela principal: conversas à esquerda e a conversa aberta à direita.</summary>
+internal sealed partial class MainForm : GuardedForm, IThemed
 {
     private readonly ChatStore _store;
     private readonly ChatNode _node;
     private readonly BrowserData _browser;
-    private readonly Dictionary<string, ChatForm> _chats = [];
+    private readonly Avatars _avatars;
+    private readonly Shelf _shelf;
+    // Além da aberta, ficam aqui as conversas com texto não enviado ou arquivo a caminho.
+    private readonly Dictionary<string, ChatPane> _chats = [];
     private readonly PongLobby _pong;
     private long _lastInviteAlert = long.MinValue / 2;
 
-    private readonly Label _me = new() { AutoSize = true, Location = new Point(10, 8) };
-    private readonly Label _address = new() { AutoSize = true, Location = new Point(10, 32), ForeColor = SystemColors.GrayText };
-    private readonly ListView _list = new()
-    {
-        Dock = DockStyle.Fill, View = View.Details, HeaderStyle = ColumnHeaderStyle.None, FullRowSelect = true,
-        MultiSelect = false, BorderStyle = BorderStyle.None, ShowGroups = true,
-    };
-    private readonly ListViewGroup _contacts = new("Contatos");
-    private readonly ListViewGroup _groups = new("Grupos");
-    private readonly ListViewGroup _nearby = new("Outras pessoas na rede");
-    private readonly ToolStripStatusLabel _status = new() { Spring = true, TextAlign = ContentAlignment.MiddleLeft };
+    private readonly IconButton _railChats = new(Theme.Icons.Chats, "Conversas") { Under = () => Theme.Rail, Checked = true };
+    private readonly IconButton _railBrowser = new(Theme.Icons.Globe, "Navegador protegido") { Under = () => Theme.Rail };
+    private readonly IconButton _railSettings = new(Theme.Icons.Settings, "Configurações") { Under = () => Theme.Rail };
+    private readonly Panel _railFace = new();
+    private readonly IconButton _new = new(Theme.Icons.New, "Novo grupo ou conexão");
+    private readonly IconButton _more = new(Theme.Icons.More, "Mais opções");
+    private readonly SearchBox _search = new();
+    private readonly Chips _filter = new("Tudo", "Não lidas", "Grupos");
+    private readonly ConversationList _list;
+    private readonly SidePanel _profile, _info;
+    private readonly ContextMenuStrip _systemMenu = Theme.Menu(), _newMenu = Theme.Menu(), _helpMenu = Theme.Menu(), _chatMenu;
+
     private readonly NotifyIcon _tray = new() { Text = "EzProtec", Visible = true };
     private readonly System.Windows.Forms.Timer _guardTimer = new() { Interval = 5000 };
     private readonly Icon _alertIcon;
     private readonly ClockSwitch _clock;
-    private readonly ToolStripMenuItem _privateItem = new("&Usar navegador em modo privado");
-    private readonly ToolStripMenuItem _clockItem = new("Corrigir &hora");
-    private Font? _bold;
+    private readonly ToolStripMenuItem _privateItem = new("Usar navegador em modo privado");
+    private readonly ToolStripMenuItem _clockItem = new("Corrigir hora");
     private readonly bool _startHidden;
-    private bool _exiting, _trayHintShown;
+    private bool _exiting, _trayHintShown, _narrow, _infoOpen, _profileOpen;
+
+    private readonly Dictionary<string, ChatMessage?> _last = [];
+    private string? _open, _menuId;
+    private string _address = "", _status = "";
+    private Rectangle _rail, _side, _main, _footer;
 
     /// <param name="startHidden">Abre sem mostrar a janela (reinício após atualizar).</param>
     public MainForm(ChatStore store, ChatNode node, BrowserData browser, bool startHidden)
@@ -43,67 +52,45 @@ internal sealed partial class MainForm : GuardedForm
         _startHidden = startHidden;
         _store = store;
         _node = node;
+        _avatars = new Avatars(store);
+        _shelf = new Shelf(store);
+        _search.ApplyTheme(); // criada antes de o tema escolhido ser lido
         _pong = new PongLobby(store, node);
         _clock = new ClockSwitch(store.Folder);
         _clockItem.Checked = _clock.IsOn;
         _clockItem.Click += OnClock;
         Text = "EzProtec";
         MinimizeBox = true; // aqui, minimizar esconde perto do relógio
-        ClientSize = new Size(270, 440);
-        MinimumSize = new Size(220, 260);
+        ClientSize = new Size(1080, 700);
+        MinimumSize = new Size(420, 480);
         StartPosition = FormStartPosition.CenterScreen;
+        DoubleBuffered = ResizeRedraw = true;
 
-        var menu = new MenuStrip();
-        var system = new ToolStripMenuItem("&Sistema");
-        system.DropDownItems.Add("Novo &grupo...", null, (_, _) => NewGroup());
-        system.DropDownItems.Add("Alterar meu &nome...", null, OnRename);
-        system.DropDownItems.Add("Alterar &PIN...", null, (_, _) => { if (Dialogs.ChangePin(this, _store)) Dialogs.Notice(this, "PIN alterado."); });
-        system.DropDownItems.Add("&Conectar por endereço IP...", null, OnConnect);
-        system.DropDownItems.Add(new ToolStripSeparator());
-        system.DropDownItems.Add(_clockItem);
-        system.DropDownItems.Add("Na&vegador protegido", null, (_, _) => new BrowserForm(_browser).Show());
-        _privateItem.Checked = browser.Private;
-        _privateItem.Click += (_, _) => TogglePrivate();
-        system.DropDownItems.Add(_privateItem);
-        system.DropDownItems.Add("Apagar &logins do navegador...", null, (_, _) => ClearBrowser());
-        var notify = new ToolStripMenuItem("&Mostrar notificações do Windows") { Checked = store.Notifications, CheckOnClick = true };
-        notify.CheckedChanged += (_, _) => _store.Notifications = notify.Checked;
-        system.DropDownItems.Add(notify);
-        system.DropDownItems.Add("&Sair", null, (_, _) => Exit());
-        var help = new ToolStripMenuItem("Aj&uda");
-        help.DropDownItems.Add("Não encontro um colega...", null, (_, _) => Dialogs.Notice(this,
-            "Os dois computadores precisam estar na mesma rede, com o EzProtec aberto e liberado no Firewall do Windows.\n\n" +
-            "Se ainda assim não aparecer, use Sistema > Conectar por endereço IP, com o endereço mostrado no topo da janela do colega."));
-        help.DropDownItems.Add("&Procurar atualização", null, (_, _) => CheckUpdate(true));
-        help.DropDownItems.Add("&Origem das atualizações...", null, (_, _) => ChangeUpdateSource());
-        help.DropDownItems.Add("&Sobre", null, (_, _) => Dialogs.Notice(this,
-            $"EzProtec {Application.ProductVersion.Split('+')[0]}\n\nMensagens cifradas de ponta a ponta, direto entre os computadores da rede interna, sem servidor.\n\n" +
-            "As janelas ficam fora de capturas de tela, mas isso não impede uma foto da tela com o celular."));
-        menu.Items.AddRange([system, help]);
-        ScreenGuard.Protect(system.DropDown);
-        ScreenGuard.Protect(help.DropDown);
+        _list = new ConversationList(_avatars);
+        _profile = new SidePanel(_avatars, Theme.Icons.Back, () => ShowProfile(false)) { Title = "Perfil", PersonId = store.Identity.Id, Hint = "Seus colegas veem esta foto.", Visible = false };
+        _info = new SidePanel(_avatars, Theme.Icons.Close, () => ShowInfo(false)) { Visible = false };
+        var face = new AvatarButton(_avatars, store.Identity.Id, "Seu perfil") { Dock = DockStyle.Fill };
+        _railFace.Controls.Add(face);
+        _chatMenu = BuildChatMenu();
+        BuildMenus();
 
-        var header = new Panel { Dock = DockStyle.Top, Height = 58, BackColor = SystemColors.Window };
-        _me.Font = new Font(Font.FontFamily, 11, FontStyle.Bold);
-        header.Controls.AddRange([_me, _address]);
-        var line = new Label { Dock = DockStyle.Top, Height = 2, BorderStyle = BorderStyle.Fixed3D };
+        face.Click += (_, _) => ShowProfile(!_profileOpen);
+        _railChats.Click += (_, _) => { ShowProfile(false); if (_narrow) CloseChat(); };
+        _railBrowser.Click += (_, _) => new BrowserForm(_browser).Show();
+        _railSettings.Click += (_, _) => _systemMenu.Show(_railSettings, new Point(_railSettings.Width + 6, _railSettings.Height), ToolStripDropDownDirection.AboveRight);
+        _new.Click += (_, _) => _newMenu.Show(_new, new Point(_new.Width, _new.Height + 4), ToolStripDropDownDirection.BelowLeft);
+        _more.Click += (_, _) => _helpMenu.Show(_more, new Point(_more.Width, _more.Height + 4), ToolStripDropDownDirection.BelowLeft);
+        _search.Box.TextChanged += (_, _) => RefreshList();
+        _filter.Changed += RefreshList;
+        _list.Opened += OpenChat;
+        _list.MenuRequested += (id, at) => { _menuId = id; _chatMenu.Show(_list, at); };
+        _avatars.Changed += () => { _profile.Invalidate(); _info.Invalidate(); _list.Invalidate(); face.Invalidate(); foreach (var chat in _chats.Values) Theme.Refresh(chat); };
+        // Os painéis vêm primeiro para ficarem por cima.
+        Controls.AddRange([_profile, _info, _search, _filter, _list, _new, _more, _railChats, _railBrowser, _railSettings, _railFace]);
 
-        _list.Columns.Add("");
-        _list.Groups.AddRange([_contacts, _groups, _nearby]);
-        _list.ItemActivate += (_, _) => { if (SelectedId is { } id) OpenChat(id); };
-        _list.Resize += (_, _) => FitColumn();
-        _list.ContextMenuStrip = BuildContextMenu();
-
-        var status = new StatusStrip { SizingGrip = true };
-        status.Items.Add(_status);
-        _status.Click += (_, _) => { if (_update is not null) InstallUpdate(false); };
-        Controls.AddRange([_list, line, header, status, menu]);
-        MainMenuStrip = menu;
-
-        var trayMenu = new ContextMenuStrip();
+        var trayMenu = Theme.Menu();
         trayMenu.Items.Add("Abrir", null, (_, _) => ShowFromTray());
         trayMenu.Items.Add("Sair", null, (_, _) => Exit());
-        ScreenGuard.Protect(trayMenu);
         _tray.Icon = Icon;
         _alertIcon = WithRedDot(Icon!);
         _tray.ContextMenuStrip = trayMenu;
@@ -117,7 +104,95 @@ internal sealed partial class MainForm : GuardedForm
             _browser.Tick();
             UpdateTick();
         };
+        ApplyTheme();
     }
+
+    private void BuildMenus()
+    {
+        _systemMenu.Items.Add("Seu perfil", null, (_, _) => ShowProfile(true));
+        _systemMenu.Items.Add("Alterar PIN...", null, (_, _) => { if (Dialogs.ChangePin(this, _store)) Dialogs.Notice(this, "PIN alterado."); });
+        var dark = new ToolStripMenuItem("Tema escuro") { Checked = Theme.Dark, CheckOnClick = true };
+        dark.CheckedChanged += (_, _) => { _avatars.SaveTheme(dark.Checked); foreach (Form form in Application.OpenForms) Theme.Refresh(form); };
+        _systemMenu.Items.Add(dark);
+        var notify = new ToolStripMenuItem("Mostrar notificações do Windows") { Checked = _store.Notifications, CheckOnClick = true };
+        notify.CheckedChanged += (_, _) => _store.Notifications = notify.Checked;
+        _systemMenu.Items.Add(notify);
+        _systemMenu.Items.Add(_clockItem);
+        _systemMenu.Items.Add(new ToolStripSeparator());
+        _systemMenu.Items.Add("Navegador protegido", null, (_, _) => new BrowserForm(_browser).Show());
+        _privateItem.Checked = _browser.Private;
+        _privateItem.Click += (_, _) => TogglePrivate();
+        _systemMenu.Items.Add(_privateItem);
+        _systemMenu.Items.Add("Apagar logins do navegador...", null, (_, _) => ClearBrowser());
+        _systemMenu.Items.Add(new ToolStripSeparator());
+        _systemMenu.Items.Add("Sair", null, (_, _) => Exit());
+
+        _newMenu.Items.Add("Novo grupo...", null, (_, _) => NewGroup());
+        _newMenu.Items.Add("Conectar por endereço IP...", null, OnConnect);
+
+        _helpMenu.Items.Add("Não encontro um colega...", null, (_, _) => Dialogs.Notice(this,
+            "Os dois computadores precisam estar na mesma rede, com o EzProtec aberto e liberado no Firewall do Windows.\n\n" +
+            "Se ainda assim não aparecer, use + > Conectar por endereço IP, com o endereço mostrado no topo da janela do colega."));
+        _helpMenu.Items.Add("Procurar atualização", null, (_, _) => CheckUpdate(true));
+        _helpMenu.Items.Add("Origem das atualizações...", null, (_, _) => ChangeUpdateSource());
+        _helpMenu.Items.Add("Sobre", null, (_, _) => Dialogs.Notice(this,
+            $"EzProtec {Application.ProductVersion.Split('+')[0]}\n\nMensagens cifradas de ponta a ponta, direto entre os computadores da rede interna, sem servidor.\n\n" +
+            "As janelas ficam fora de capturas de tela, mas isso não impede uma foto da tela com o celular."));
+        _helpMenu.Items.Add(new ToolStripSeparator());
+        _helpMenu.Items.Add("Sair", null, (_, _) => Exit());
+    }
+
+    private ContextMenuStrip BuildChatMenu()
+    {
+        var menu = Theme.Menu();
+        void Item(string text, Action<Contact> action, Func<Contact, bool>? visible = null) => menu.Items.Add(
+            new ToolStripMenuItem(text, null, (_, _) => { if (Selected is { } c) action(c); }) { Tag = (Func<bool>)(() => Selected is { } c && visible?.Invoke(c) != false) });
+        void GroupItem(string text, Action<Group> action, Func<Group, bool>? visible = null) => menu.Items.Add(
+            new ToolStripMenuItem(text, null, (_, _) => { if (SelectedGroup is { } g) action(g); }) { Tag = (Func<bool>)(() => SelectedGroup is { } g && visible?.Invoke(g) != false) });
+
+        Item("Dados do contato", c => { OpenChat(c.Id); ShowInfo(true); });
+        GroupItem("Dados do grupo", g => { OpenChat(g.Id); ShowInfo(true); });
+        Item("Mudar foto...", c => _avatars.ShowMenu(this, PointToClient(Cursor.Position), c.Id));
+        GroupItem("Mudar foto...", g => _avatars.ShowMenu(this, PointToClient(Cursor.Position), g.Id));
+        Item("Adicionar aos contatos", c => { _store.AddContact(c.Id); RefreshContact(c.Id); }, c => !c.Added);
+        Item("Código de segurança...", c => { if (Dialogs.Verify(this, _store, c)) RefreshContact(c.Id); });
+        GroupItem("Editar grupo...", g => EditGroup(this, g.Id), IsMine);
+        menu.Items.Add("Apagar conversa...", null, (_, _) => { if (_menuId is { } id) ClearChat(id); });
+        Item("Remover dos contatos", RemoveContact, c => c.Added);
+        GroupItem("Encerrar grupo...", LeaveGroup, IsMine);
+        GroupItem("Sair do grupo...", LeaveGroup, g => _store.IsActive(g) && !IsMine(g));
+        GroupItem("Remover da lista...", LeaveGroup, g => !_store.IsActive(g));
+        menu.Opening += (_, e) =>
+        {
+            if (_menuId is null) { e.Cancel = true; return; }
+            foreach (ToolStripItem item in menu.Items) item.Visible = item.Tag is not Func<bool> visible || visible();
+        };
+        return menu;
+    }
+
+    private void ClearChat(string id)
+    {
+        if (!Dialogs.Confirm(this,
+            $"Apagar toda a conversa {(_store.FindGroup(id) is { } g ? $"do grupo {g.Name}" : $"com {_store.NameOf(id)}")} deste computador? Não é possível desfazer.\n\n" +
+            "As cópias das outras pessoas não são apagadas.", "Apagar")) return;
+        _store.ClearHistory(id);
+        _last.Remove(id);
+        if (_chats.TryGetValue(id, out var chat)) chat.LoadHistory();
+        RefreshList();
+    }
+
+    private void RemoveContact(Contact contact) { _store.RemoveContact(contact.Id); RefreshContact(contact.Id); }
+
+    // ---------- Janela ----------
+
+    public void ApplyTheme()
+    {
+        BackColor = Theme.Surface;
+        _railFace.BackColor = Theme.Rail;
+        Theme.Frame(this);
+    }
+
+    protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Theme.Frame(this); }
 
     protected override void OnShown(EventArgs e)
     {
@@ -138,22 +213,30 @@ internal sealed partial class MainForm : GuardedForm
         });
     }
 
+    protected override void OnActivated(EventArgs e)
+    {
+        base.OnActivated(e);
+        if (_open is { } id) MarkRead(id);
+    }
+
     protected override void OnLoad(EventArgs e)
     {
         base.OnLoad(e);
         if (_startHidden) Opacity = 0; // evita piscar antes de esconder
-        _bold = new Font(_list.Font, FontStyle.Bold);
-        _list.SmallImageList = StatusImages();
         _node.ContactChanged += id => Post(() => { _pong.OnContactChanged(id); RefreshContact(id); });
         _node.GroupChanged += id => Post(() => RefreshContact(id));
         _node.FileProgress += (hash, percent) => Post(() => { foreach (var chat in _chats.Values.ToArray()) chat.OnFileProgress(hash, percent); });
         _node.PongReceived += (id, packet) => Post(() => _pong.OnPacket(id, packet));
+        _node.PhotoReceived += (id, data) => Post(() => _avatars.Receive(id, data));
+        _avatars.MineChanged += () => _ = _node.SetPhotoAsync(_avatars.ForSending());
+        _ = _node.SetPhotoAsync(_avatars.ForSending());
         _pong.InviteChanged += OnInvite;
         _pong.Note += (id, text) => { if (_chats.TryGetValue(id, out var chat)) chat.WriteNote(text); };
         _node.MessageAdded += (id, m) => Post(() => OnMessage(id, m));
-        _node.MessageDelivered += (id, _) => Post(() => { if (_chats.TryGetValue(id, out var chat)) chat.RefreshStatus(); });
+        _node.MessageDelivered += (id, _) => Post(() => { _list.Invalidate(); RefreshList(); if (_chats.TryGetValue(id, out var chat)) chat.RefreshStatus(); });
         _node.Start();
         RefreshList();
+        ActiveControl = _list;
         _guardTimer.Start();
     }
 
@@ -164,119 +247,323 @@ internal sealed partial class MainForm : GuardedForm
         catch (InvalidOperationException) { }
     }
 
-    private string? SelectedId => _list.SelectedItems.Count > 0 ? (string)_list.SelectedItems[0].Tag! : null;
-    private Contact? Selected => SelectedId is { } id ? _store.Find(id) : null;
+    private int S(int value) => LogicalToDeviceUnits(value);
 
-    private ContextMenuStrip BuildContextMenu()
+    protected override void OnLayout(LayoutEventArgs e)
     {
-        var menu = new ContextMenuStrip();
-        void Item(string text, Action<Contact> action, Func<Contact, bool>? visible = null) => menu.Items.Add(
-            new ToolStripMenuItem(text, null, (_, _) => { if (Selected is { } c) action(c); }) { Tag = (Func<bool>)(() => Selected is { } c && visible?.Invoke(c) != false) });
-        void GroupItem(string text, Action<Group> action, Func<Group, bool>? visible = null) => menu.Items.Add(
-            new ToolStripMenuItem(text, null, (_, _) => { if (SelectedGroup is { } g) action(g); }) { Tag = (Func<bool>)(() => SelectedGroup is { } g && visible?.Invoke(g) != false) });
+        base.OnLayout(e);
+        if (_list is null || ClientSize.Width < 100 || ClientSize.Height < 200) return;
+        int width = ClientSize.Width, height = ClientSize.Height;
+        _rail = new Rectangle(0, 0, S(60), height);
+        _narrow = width < S(720);
+        var side = _narrow ? width - _rail.Width : Math.Clamp((width - _rail.Width) * 38 / 100, S(320), S(430));
+        _side = new Rectangle(_rail.Right, 0, side, height);
+        _main = _narrow ? _side : new Rectangle(_side.Right + 1, 0, width - _side.Right - 1, height);
 
-        menu.Items.Add("Abrir conversa", null, (_, _) => { if (SelectedId is { } id) OpenChat(id); });
-        Item("Adicionar aos contatos", c => { _store.AddContact(c.Id); RefreshContact(c.Id); }, c => !c.Added);
-        Item("Código de segurança...", c => { if (Dialogs.Verify(this, _store, c)) RefreshContact(c.Id); });
-        GroupItem("Editar grupo...", g => ShowGroup(this, g.Id), IsMine);
-        GroupItem("Participantes...", g => ShowGroup(this, g.Id), g => _store.IsActive(g) && !IsMine(g));
-        menu.Items.Add("Apagar conversa...", null, (_, _) =>
+        _railChats.SetBounds(S(9), S(12), S(42), S(42));
+        _railBrowser.SetBounds(S(9), S(60), S(42), S(42));
+        _railFace.SetBounds(S(11), height - S(52), S(38), S(38));
+        _railSettings.SetBounds(S(9), height - S(102), S(42), S(42));
+
+        _more.SetBounds(_side.Right - S(50), S(12), S(40), S(40));
+        _new.SetBounds(_side.Right - S(94), S(12), S(40), S(40));
+        _search.SetBounds(_side.X + S(16), S(68), _side.Width - S(32), S(40));
+        _filter.SetBounds(_side.X + S(16), S(118), _side.Width - S(32), S(32));
+        _footer = new Rectangle(_side.X, height - S(34), _side.Width, S(34));
+        _list.SetBounds(_side.X, S(156), _side.Width, _footer.Y - S(156));
+        _profile.Bounds = _side;
+
+        // Na janela estreita, a conversa cobre a lista.
+        var showSide = !_profileOpen && (!_narrow || _open is null);
+        foreach (var control in (Control[])[_more, _new, _search, _filter, _list]) control.Visible = showSide;
+        var info = _infoOpen ? _main.Width >= S(760) ? S(370) : _main.Width : 0;
+        _info.Bounds = new Rectangle(_main.Right - info, 0, info, height);
+        foreach (var (id, chat) in _chats)
         {
-            if (SelectedId is not { } id || !Dialogs.Confirm(this,
-                $"Apagar toda a conversa {(SelectedGroup is { } g ? $"do grupo {g.Name}" : $"com {_store.NameOf(id)}")} deste computador? Não é possível desfazer.\n\n" +
-                "As cópias das outras pessoas não são apagadas.", "Apagar")) return;
-            _store.ClearHistory(id);
-            if (_chats.TryGetValue(id, out var chat)) chat.LoadHistory();
-            RefreshList();
-        });
-        Item("Remover dos contatos", c => { _store.RemoveContact(c.Id); RefreshContact(c.Id); }, c => c.Added);
-        GroupItem("Encerrar grupo...", g => LeaveGroup(g, "Encerrar o grupo para todos e apagar a conversa deste computador?", "Encerrar"), IsMine);
-        GroupItem("Sair do grupo...", g => LeaveGroup(g, "Sair do grupo e apagar a conversa deste computador?", "Sair"), g => _store.IsActive(g) && !IsMine(g));
-        GroupItem("Remover da lista...", g => LeaveGroup(g, "Remover o grupo da lista e apagar a conversa deste computador?", "Remover"), g => !_store.IsActive(g));
-        menu.Opening += (_, e) =>
-        {
-            if (SelectedId is null) { e.Cancel = true; return; }
-            foreach (ToolStripItem item in menu.Items) item.Visible = item.Tag is not Func<bool> visible || visible();
-        };
-        ScreenGuard.Protect(menu);
-        return menu;
+            chat.Visible = id == _open && info < _main.Width;
+            if (id != _open) continue;
+            chat.Bounds = new Rectangle(_main.X, 0, info < _main.Width ? _main.Width - info - (info > 0 ? 1 : 0) : _main.Width, height);
+            chat.SetNarrow(_narrow);
+        }
     }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        var g = e.Graphics;
+        using var rail = new SolidBrush(Theme.Rail);
+        using var line = new Pen(Theme.Line);
+        g.FillRectangle(rail, _rail);
+        g.DrawLine(line, _rail.Right - 1, 0, _rail.Right - 1, _rail.Bottom);
+        if (_narrow && _open is not null) return;
+
+        Theme.Write(g, "EzProtec", Theme.Font(S(22), true), new Rectangle(_side.X + S(18), S(8), _new.Left - _side.X - S(20), S(32)), Theme.Accent);
+        Theme.Write(g, $"{_store.MyName} · {_address}", Theme.Font(S(12)), new Rectangle(_side.X + S(19), S(38), _new.Left - _side.X - S(22), S(18)), Theme.Muted);
+        g.DrawLine(line, _footer.X, _footer.Y, _footer.Right, _footer.Y);
+        var link = _update is not null;
+        if (link) { using var soft = new SolidBrush(Theme.AccentSoft); g.FillRectangle(soft, _footer.X, _footer.Y + 1, _footer.Width, _footer.Height); }
+        var font = Theme.Font(S(12));
+        var width = Math.Min(_footer.Width - S(50), Theme.Width(g, _status, font));
+        var x = _footer.X + (_footer.Width - width - S(20)) / 2;
+        Theme.Glyph(g, link ? Theme.Icons.Update : Theme.Icons.Lock, new RectangleF(x, _footer.Y, S(16), _footer.Height), S(12), link ? Theme.OnAccentSoft : Theme.Muted);
+        Theme.Write(g, _status, font, new Rectangle(x + S(20), _footer.Y, width, _footer.Height), link ? Theme.OnAccentSoft : Theme.Muted);
+        if (_narrow) return;
+
+        g.DrawLine(line, _side.Right, 0, _side.Right, _side.Bottom);
+        if (_open is not null) return;
+        using var empty = new SolidBrush(Theme.Rail);
+        g.FillRectangle(empty, _main);
+        var center = _main.Y + _main.Height / 2 - S(110);
+        var circle = new Rectangle(_main.X + (_main.Width - S(120)) / 2, center, S(120), S(120));
+        Theme.Fill(g, circle, circle.Width, Theme.AccentSoft);
+        Theme.Glyph(g, Theme.Icons.Chats, circle, S(52), Theme.Accent);
+        Theme.Write(g, "EzProtec", Theme.Font(S(30)), new Rectangle(_main.X, circle.Bottom + S(20), _main.Width, S(44)), Theme.Text, TextFormatFlags.HorizontalCenter);
+        TextRenderer.DrawText(g, "Escolha uma conversa ao lado para começar.\nAs mensagens vão direto de um computador para o outro.", Theme.Font(S(14)),
+            new Rectangle(_main.X + S(20), circle.Bottom + S(70), _main.Width - S(40), S(50)), Theme.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.WordBreak);
+        Theme.Write(g, "Protegidas com criptografia de ponta a ponta", Theme.Font(S(13)), new Rectangle(_main.X, height(), _main.Width, S(30)), Theme.Muted, TextFormatFlags.HorizontalCenter);
+        int height() => ClientSize.Height - S(50);
+    }
+
+    private bool OnUpdateLink(Point p) => _update is not null && _footer.Contains(p) && (!_narrow || _open is null);
+
+    protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); Cursor = OnUpdateLink(e.Location) ? Cursors.Hand : Cursors.Default; }
+    protected override void OnMouseClick(MouseEventArgs e) { base.OnMouseClick(e); if (OnUpdateLink(e.Location)) InstallUpdate(false); }
+
+    protected override bool ProcessCmdKey(ref Message m, Keys key)
+    {
+        if (key == Keys.Escape && _infoOpen) { ShowInfo(false); return true; }
+        if (key == Keys.Escape && _profileOpen) { ShowProfile(false); return true; }
+        return base.ProcessCmdKey(ref m, key);
+    }
+
+    // ---------- Painéis ----------
+
+    private void ShowProfile(bool visible)
+    {
+        if (visible)
+        {
+            if (_narrow) CloseChat();
+            FillProfile();
+        }
+        _profile.Visible = _profileOpen = visible;
+        PerformLayout();
+        _railChats.Checked = !visible;
+        _railChats.Invalidate();
+        if (visible) { _profile.BringToFront(); _profile.Focus(); }
+    }
+
+    private void FillProfile()
+    {
+        _profile.Heading = _store.MyName;
+        _profile.Detail = _address;
+        _profile.Show(
+        [
+            new("Seu nome", _store.MyName, Theme.Icons.Edit, () => OnRename(this, EventArgs.Empty)),
+            new("Seu PIN", "Pedido sempre que o EzProtec é aberto", Theme.Icons.Lock, () => { if (Dialogs.ChangePin(this, _store)) Dialogs.Notice(this, "PIN alterado."); }),
+            new("Só quem tem uma versão com fotos vê a sua.") { Heading = true },
+        ]);
+    }
+
+    private void ShowInfo(bool visible)
+    {
+        visible &= _open is not null;
+        if (visible) FillInfo();
+        _info.Visible = _infoOpen = visible;
+        PerformLayout();
+        Invalidate();
+        if (visible) { _info.BringToFront(); _info.Focus(); }
+        else if (_open is { } id && _chats.TryGetValue(id, out var chat)) chat.FocusInput();
+    }
+
+    private void FillInfo()
+    {
+        if (_open is not { } id) return;
+        _info.PersonId = id;
+        var rows = new List<PanelRow>();
+        if (_store.FindGroup(id) is { } group)
+        {
+            var active = _store.IsActive(group);
+            _info.Title = "Dados do grupo";
+            _info.Heading = group.Name;
+            _info.Detail = active ? $"Grupo · {group.Members.Length} pessoas" : "Você não participa mais deste grupo.";
+            if (IsMine(group)) rows.Add(new("Editar grupo", "Nome e participantes", Theme.Icons.Edit, () => EditGroup(this, id)));
+            if (active)
+            {
+                rows.Add(new($"{group.Members.Length} participantes") { Heading = true });
+                foreach (var m in group.Members.OrderBy(m => m.Id != _store.Identity.Id).ThenBy(m => _store.NameOf(m.Id, group), StringComparer.CurrentCultureIgnoreCase))
+                {
+                    var me = m.Id == _store.Identity.Id;
+                    string[] notes = [.. m.Id == group.Owner ? (string[])["criou o grupo"] : [], me ? "você" : _node.IsOnline(m.Id) ? "on-line" : "off-line"];
+                    rows.Add(new(_store.NameOf(m.Id, group), string.Join(" · ", notes), Run: me || _store.Find(m.Id) is null ? null : () => OpenChat(m.Id)) { Face = m.Id });
+                }
+            }
+            rows.Add(new("") { Heading = true });
+            rows.Add(new("Apagar conversa", Icon: Theme.Icons.Trash, Run: () => ClearChat(id)) { Danger = true });
+            rows.Add(new(IsMine(group) ? "Encerrar grupo" : active ? "Sair do grupo" : "Remover da lista", Icon: Theme.Icons.Leave, Run: () => LeaveGroup(group)) { Danger = true });
+        }
+        else if (_store.Find(id) is { } contact)
+        {
+            _info.Title = "Dados do contato";
+            _info.Heading = contact.Name;
+            _info.Detail = _node.IsOnline(id) ? "on-line" : "off-line";
+            rows.Add(new("Código de segurança", contact.Verified ? "Identidade verificada" : "Ainda não verificado. Clique para conferir", Theme.Icons.Shield,
+                () => { if (Dialogs.Verify(this, _store, contact)) RefreshContact(id); }));
+            rows.Add(new("Jogar pong", contact.PongBest == 0 ? "Convide para uma partida" : $"Recorde: {PongForm.Hits(contact.PongBest)}, você {contact.PongWins} x {contact.PongLosses}",
+                Theme.Icons.Game, () => { if (_chats.TryGetValue(id, out var chat)) { ShowInfo(false); chat.RequestPong(); } }));
+            if (!contact.Added) rows.Add(new("Adicionar aos contatos", Icon: Theme.Icons.AddPerson, Run: () => { _store.AddContact(id); RefreshContact(id); }));
+            rows.Add(new("") { Heading = true });
+            rows.Add(new("Apagar conversa", Icon: Theme.Icons.Trash, Run: () => ClearChat(id)) { Danger = true });
+            if (contact.Added) rows.Add(new("Remover dos contatos", Icon: Theme.Icons.Leave, Run: () => RemoveContact(contact)) { Danger = true });
+        }
+        _info.Show(rows);
+    }
+
+    // ---------- Lista ----------
+
+    private Contact? Selected => _menuId is { } id ? _store.Find(id) : null;
 
     private void RefreshContact(string id)
     {
         RefreshList();
         if (_chats.TryGetValue(id, out var chat)) chat.RefreshStatus();
+        if (_infoOpen) FillInfo(); // em um grupo, pode ser um participante que entrou ou saiu
     }
+
+    private ChatMessage? LastOf(string id)
+    {
+        if (!_last.TryGetValue(id, out var last)) _last[id] = last = _store.Messages(id).LastOrDefault();
+        return last;
+    }
+
+    private bool Matches(string name) => _search.Box.Text.Trim() is var text && (text == ""
+        || CultureInfo.CurrentCulture.CompareInfo.IndexOf(name, text, CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace) >= 0);
 
     private void RefreshList()
     {
         UpdateHeader();
-        var selected = SelectedId;
         // Quem não é contato só aparece enquanto está on-line ou se deixou mensagem não lida.
-        var shown = _store.Contacts.Select(c => (Contact: c, Online: _node.IsOnline(c.Id)))
-            .Where(x => x.Contact.Added || x.Online || x.Contact.Unread > 0)
-            .OrderByDescending(x => x.Online).ThenBy(x => x.Contact.Name, StringComparer.CurrentCultureIgnoreCase);
-        _list.BeginUpdate();
-        _list.Items.Clear();
-        foreach (var (c, online) in shown)
+        var people = _store.Contacts.Select(c => (Contact: c, Online: _node.IsOnline(c.Id)))
+            .Where(x => x.Contact.Added || x.Online || x.Contact.Unread > 0).ToList();
+        var groups = _store.Groups.Where(g => !g.Left).ToList();
+
+        var chats = people.Where(x => x.Contact.Added && _filter.Current != 2).Select(x => ContactRow(x.Contact, x.Online))
+            .Concat(groups.Select(GroupRow))
+            .Where(r => Matches(r.Name) && (_filter.Current != 1 || r.Unread > 0))
+            .OrderByDescending(r => LastOf(r.Id!)?.Ts ?? 0).ThenByDescending(r => r.Online).ThenBy(r => r.Name, StringComparer.CurrentCultureIgnoreCase);
+        var nearby = people.Where(x => !x.Contact.Added && _filter.Current != 2).Select(x => ContactRow(x.Contact, x.Online))
+            .Where(r => Matches(r.Name) && (_filter.Current != 1 || r.Unread > 0)).OrderBy(r => r.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+        List<Row> rows = [.. chats];
+        if (nearby.Count > 0) rows.AddRange([new Row(null, "Outras pessoas na rede"), .. nearby]);
+
+        _list.OpenId = _open;
+        _list.Empty = _search.Box.Text.Trim() != "" ? "Nenhuma conversa encontrada." : _filter.Current == 1 ? "Nenhuma mensagem não lida."
+            : _filter.Current == 2 ? "Você ainda não participa de grupos. Use + para criar um."
+            : "Ninguém por aqui ainda.\n\nQuem estiver com o EzProtec aberto na mesma rede aparece aqui.";
+        _list.SetRows(rows);
+        _tray.Icon = _store.Contacts.Any(c => c.Unread > 0 || _pong.HasInvite(c.Id)) || groups.Any(g => g.Unread > 0) ? _alertIcon : Icon;
+    }
+
+    private Row ContactRow(Contact c, bool online) => WithLast(new Row(c.Id, c.Name)
+    {
+        Online = online, Unread = c.Unread, Verified = c.Verified, Preview = online ? "on-line" : "off-line",
+    }, null) is var row && _pong.HasInvite(c.Id) ? row with { Preview = "Quer jogar pong", Icon = Theme.Icons.Game, Delivered = null, Highlight = true } : row;
+
+    private Row GroupRow(Group g)
+    {
+        var active = _store.IsActive(g);
+        return WithLast(new Row(g.Id, g.Name)
         {
-            var item = new ListViewItem((c.Unread > 0 ? $"{c.Name} ({c.Unread})" : c.Name) + (_pong.HasInvite(c.Id) ? " - quer jogar" : ""), online ? 0 : 1)
-            {
-                Tag = c.Id, Group = c.Added ? _contacts : _nearby, Selected = c.Id == selected,
-                ForeColor = online || c.Unread > 0 ? SystemColors.WindowText : SystemColors.GrayText,
-            };
-            if (c.Unread > 0 || _pong.HasInvite(c.Id)) item.Font = _bold;
-            _list.Items.Add(item);
-        }
-        foreach (var g in _store.Groups.Where(g => !g.Left).OrderBy(g => g.Name, StringComparer.CurrentCultureIgnoreCase))
+            Online = active && g.Members.Any(m => _node.IsOnline(m.Id)), Unread = g.Unread, Preview = active ? $"{g.Members.Length} pessoas" : "Você não participa mais",
+        }, g);
+    }
+
+    private Row WithLast(Row row, Group? group)
+    {
+        if (LastOf(row.Id!) is not { } last) return row;
+        var time = DateTimeOffset.FromUnixTimeMilliseconds(last.Ts).LocalDateTime;
+        var who = group is null || last.Mine ? "" : _store.NameOf(last.From ?? "", group).Split(' ')[0] + ": ";
+        var text = last.File is { } file ? Shelf.IsSticker(file) ? "Figurinha" : Shelf.IsGif(file) ? "GIF" : file.IsImage ? "Foto" : file.Name : last.Text.Length > 200 ? last.Text[..200] : last.Text;
+        return row with
         {
-            var active = _store.IsActive(g);
-            var online = active && g.Members.Any(m => _node.IsOnline(m.Id));
-            var item = new ListViewItem(g.Unread > 0 ? $"{g.Name} ({g.Unread})" : g.Name, online ? 0 : 1)
-            {
-                Tag = g.Id, Group = _groups, Selected = g.Id == selected,
-                ForeColor = active || g.Unread > 0 ? SystemColors.WindowText : SystemColors.GrayText,
-            };
-            if (g.Unread > 0) item.Font = _bold;
-            _list.Items.Add(item);
-        }
-        _list.EndUpdate();
-        FitColumn();
-        _tray.Icon = _store.Contacts.Any(c => c.Unread > 0 || _pong.HasInvite(c.Id)) || _store.Groups.Any(g => !g.Left && g.Unread > 0) ? _alertIcon : Icon;
+            Preview = who + text.ReplaceLineEndings(" "), Delivered = last.Mine ? last.Delivered : null,
+            Icon = last.File is null || who != "" ? null : Shelf.IsSticker(last.File) ? Theme.Icons.Sticker : last.File.IsImage ? Theme.Icons.Camera : Theme.Icons.File,
+            Time = time.Date == DateTime.Today ? time.ToString("HH:mm") : time.Date == DateTime.Today.AddDays(-1) ? "Ontem" : time.ToString("dd/MM/yyyy"),
+        };
     }
 
     private void UpdateHeader()
     {
-        _me.Text = _store.MyName;
         var port = _node.TcpPort is 0 or ChatNode.DefaultTcpPort ? "" : $":{_node.TcpPort}";
         var addresses = ChatNode.LocalAddresses().Select(a => a + port).ToArray();
-        _address.Text = addresses.Length == 0 ? "sem rede" : string.Join(", ", addresses.Take(2));
-        _status.IsLink = _update is not null;
-        _status.Text = _update is { } update ? $"Atualizar agora para a {update.Version.ToString(3)}"
+        var address = addresses.Length == 0 ? "sem rede" : string.Join(", ", addresses.Take(2));
+        var status = _update is { } update ? $"Atualizar agora para a {update.Version.ToString(3)}"
             : _node.DiscoveryError is not null ? "Busca automática indisponível; conecte por IP"
             : Guard == GuardLevel.Black ? "Protegido (sai preto na captura)" : "Protegido contra captura de tela";
+        if (address == _address && status == _status) return;
+        (_address, _status) = (address, status);
+        Invalidate();
     }
 
-    private void FitColumn() => _list.Columns[0].Width = Math.Max(50, _list.ClientSize.Width - 2);
+    // ---------- Conversa aberta ----------
 
     private void OpenChat(string id)
     {
-        if (!_chats.TryGetValue(id, out var chat))
+        if (_open != id)
         {
-            _chats[id] = chat = new ChatForm(_store, _node, id);
-            chat.ContactEdited += () => RefreshContact(id);
-            chat.FormClosed += (_, _) => _chats.Remove(id);
-            chat.Activated += (_, _) => MarkRead(id);
-            chat.GroupClicked += () => ShowGroup(chat, id);
-            chat.UpdateRequested += () => CheckUpdate(true);
-            chat.PongRequested += () => _pong.Request(id);
-            chat.InviteAnswered += accept => _pong.Answer(id, accept);
-            chat.Show();
-            chat.ShowInvite(_pong.HasInvite(id));
+            var info = _infoOpen;
+            PutAside();
+            _open = id;
+            if (!_chats.TryGetValue(id, out var chat))
+            {
+                _chats[id] = chat = new ChatPane(_store, _node, _avatars, _shelf, id) { Visible = false };
+                chat.ContactEdited += () => RefreshContact(id);
+                chat.InfoRequested += () => ShowInfo(!_infoOpen);
+                chat.BackRequested += CloseChat;
+                chat.MenuRequested += (owner, at) => { _menuId = id; _chatMenu.Show(owner, new Point(owner.Width, at.Y), ToolStripDropDownDirection.BelowLeft); };
+                chat.UpdateRequested += () => CheckUpdate(true);
+                chat.PongRequested += () => _pong.Request(id);
+                chat.InviteAnswered += accept => _pong.Answer(id, accept);
+                Controls.Add(chat);
+                PerformLayout();
+                chat.LoadHistory();
+                chat.ShowInvite(_pong.HasInvite(id));
+            }
+            if (info) FillInfo();
         }
-        if (chat.WindowState == FormWindowState.Minimized) chat.WindowState = FormWindowState.Normal;
-        chat.Activate();
+        if (_narrow) ShowProfile(false);
+        PerformLayout();
+        Invalidate();
+        _chats[id].FocusInput();
         MarkRead(id);
+        RefreshList();
+    }
+
+    private void CloseChat()
+    {
+        if (_open is null) return;
+        PutAside();
+        _info.Visible = _infoOpen = false;
+        PerformLayout();
+        Invalidate();
+        RefreshList();
+        if (_list.Visible) _list.Focus();
+    }
+
+    /// <summary>Tira a conversa da frente; só continua na memória se houver algo por terminar nela.</summary>
+    private void PutAside()
+    {
+        if (_open is not { } id) return;
+        _open = null;
+        if (!_chats.TryGetValue(id, out var chat)) return;
+        chat.Visible = false;
+        if (!chat.Busy) Discard(id);
+    }
+
+    private void Discard(string id)
+    {
+        if (!_chats.Remove(id, out var chat)) return;
+        Controls.Remove(chat);
+        BeginInvoke(chat.Dispose); // o pedido pode ter vindo de um botão da própria conversa
     }
 
     private void MarkRead(string id)
@@ -286,13 +573,16 @@ internal sealed partial class MainForm : GuardedForm
         RefreshList();
     }
 
+    /// <summary>A conversa está na frente do usuário agora.</summary>
+    private bool Watching(string id) => _open == id && ActiveForm == this;
+
     private void OnMessage(string id, ChatMessage message)
     {
-        _chats.TryGetValue(id, out var chat);
-        chat?.Append(message);
-        ChatForm.AutoDownload(_store, _node, id, message);
+        _last[id] = message;
+        if (_chats.TryGetValue(id, out var chat)) chat.Append(message);
+        ChatPane.AutoDownload(_store, _node, id, message);
         if (message.Mine) { RefreshList(); return; }
-        if (chat is not null && ActiveForm == chat) { MarkRead(id); return; }
+        if (Watching(id)) { MarkRead(id); return; }
 
         RefreshList();
         // Sem nome nem texto: a notificação é do Windows e apareceria numa captura.
@@ -302,13 +592,14 @@ internal sealed partial class MainForm : GuardedForm
     private void OnInvite(string id, bool pending)
     {
         RefreshList();
-        _chats.TryGetValue(id, out var chat);
-        chat?.ShowInvite(pending);
+        if (_chats.TryGetValue(id, out var chat)) chat.ShowInvite(pending);
         // No máximo um alerta a cada 10 s, para ninguém incomodar repetindo convites.
-        if (!pending || (chat is not null && ActiveForm == chat) || Environment.TickCount64 - _lastInviteAlert < 10_000) return;
+        if (!pending || Watching(id) || Environment.TickCount64 - _lastInviteAlert < 10_000) return;
         _lastInviteAlert = Environment.TickCount64;
         Notify("Você recebeu um convite para jogar.");
     }
+
+    // ---------- Ações dos menus ----------
 
     private async void OnClock(object? sender, EventArgs e)
     {
@@ -325,7 +616,9 @@ internal sealed partial class MainForm : GuardedForm
         if (Dialogs.Prompt(this, "Alterar nome", "Seu nome, como os colegas vão ver:", _store.MyName) is not { } name
             || ChatStore.CleanName(name) == "") return;
         await _node.RenameAsync(name);
-        UpdateHeader();
+        if (IsDisposed) return;
+        FillProfile();
+        Invalidate();
     }
 
     private async void OnConnect(object? sender, EventArgs e)
@@ -368,7 +661,7 @@ internal sealed partial class MainForm : GuardedForm
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         base.OnFormClosing(e);
-        if (_exiting || e.CloseReason != CloseReason.UserClosing) 
+        if (_exiting || e.CloseReason != CloseReason.UserClosing)
         {
             _tray.Visible = false;
             // Fecha o navegador antes, para os dados dele serem cifrados na saída.
@@ -379,13 +672,18 @@ internal sealed partial class MainForm : GuardedForm
         Hide();
         if (_trayHintShown) return;
         _trayHintShown = true;
-        Notify("O EzProtec continua aberto aqui. Para encerrar, use Sistema > Sair.");
+        Notify("O EzProtec continua aberto aqui. Para encerrar, use Configurações > Sair.");
     }
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { _clock.Dispose(); _tray.Dispose(); _guardTimer.Dispose(); _bold?.Dispose(); }
+        if (disposing)
+        {
+            _clock.Dispose(); _tray.Dispose(); _guardTimer.Dispose();
+            foreach (var menu in (ContextMenuStrip[])[_systemMenu, _newMenu, _helpMenu, _chatMenu]) menu.Dispose();
+        }
         base.Dispose(disposing);
+        if (disposing) _avatars.DisposeAll();
     }
 
     private void Notify(string text)
@@ -405,24 +703,5 @@ internal sealed partial class MainForm : GuardedForm
             g.FillEllipse(Brushes.Red, 16, 16, 15, 15);
         }
         return Icon.FromHandle(bitmap.GetHicon()); // criado uma vez, dura até o programa encerrar
-    }
-
-    private ImageList StatusImages()
-    {
-        var size = LogicalToDeviceUnits(16);
-        var images = new ImageList { ImageSize = new Size(size, size), ColorDepth = ColorDepth.Depth32Bit };
-        foreach (var color in (Color[])[Color.FromArgb(76, 175, 60), Color.FromArgb(170, 170, 170)])
-        {
-            var bitmap = new Bitmap(size, size);
-            using var g = Graphics.FromImage(bitmap);
-            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            using var brush = new SolidBrush(color);
-            using var pen = new Pen(ControlPaint.Dark(color, 0.1f));
-            var box = new RectangleF(size * 0.2f, size * 0.2f, size * 0.6f, size * 0.6f);
-            g.FillEllipse(brush, box);
-            g.DrawEllipse(pen, box);
-            images.Images.Add(bitmap);
-        }
-        return images;
     }
 }
