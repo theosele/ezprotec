@@ -47,7 +47,7 @@ internal sealed class PathFinder(World world)
                     if (!world.CanWalk(nx, ny, start)) continue;
                     // Na diagonal, não atravessa a quina de um obstáculo.
                     if (dx != 0 && dy != 0 && (!world.CanWalk(nx, y, start) || !world.CanWalk(x, ny, start))) continue;
-                    int next = ny * Size + nx, total = cost + (dx != 0 && dy != 0 ? 14 : 10);
+                    int next = ny * Size + nx, total = cost + (dx != 0 && dy != 0 ? 14 : 10) * (world.IsWading(next) ? Rules.WadeSlowdown : 1);
                     if (_stamp[next] == _search && _cost[next] <= total) continue;
                     _stamp[next] = _search;
                     _cost[next] = total;

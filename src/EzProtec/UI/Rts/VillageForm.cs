@@ -800,7 +800,7 @@ internal sealed class VillageForm : GuardedForm
         var before = _paused;
         _paused = true;
         Dialogs.Notice(this, "Botão esquerdo: escolher, ou arrastar para escolher vários\nBotão direito: mandar coletar, construir ou andar\n" +
-            "Dois cliques em um aldeão: escolher todos na tela\nSetas, WASD, borda da tela ou botão do meio: mover a câmera\nRoda do mouse: aproximar\nAba Áreas: arraste para marcar; quem está livre trabalha nelas sozinho\nAba Animais: faça um cercado e marque quem capturar; as pessoas pulam a cerca, os animais não\nBotão direito em um barco: embarcar; em terra, desembarcar\n\n" +
+            "Dois cliques em um aldeão: escolher todos na tela\nQuem está escolhido mostra o trajeto, o destino e o que vai coletar\nSetas, WASD, borda da tela ou botão do meio: mover a câmera\nRoda do mouse: aproximar\nAba Áreas: arraste para marcar; quem está livre trabalha nelas sozinho\nAba Animais: faça um cercado e marque quem capturar; as pessoas pulam a cerca, os animais não\nBotão direito em um barco: embarcar; em terra, desembarcar\n\n" +
             "1 a 9: botões do painel\nQ e E: trocar de aba\nShift ao construir: colocar várias\nTab: próximo aldeão à toa\nH: voltar para o centro da vila\nX: parar e esperar ordens\nDelete: demolir\nP: pausar\n" +
             "F5: trocar o fundo pela tela de agora\nF6: passar para a outra tela\nF11: trocar entre Overlay e Janela\nCtrl+roda do mouse: transparência\nCtrl+N: mundo novo\nEsc: cancelar ou voltar; sem nada escolhido, fechar\n\nA vila é salva sozinha a cada minuto e ao fechar.");
         _paused = before;

@@ -91,12 +91,13 @@ public sealed partial class World
         }
     }
 
-    private static void StepTo(Unit u, int tile)
+    private void StepTo(Unit u, int tile)
     {
         (u.FromX, u.FromY) = (u.X, u.Y);
         (u.X, u.Y) = (tile % Size, tile / Size);
         u.Step = 0;
         u.StepLength = u.X != u.FromX && u.Y != u.FromY ? Rules.DiagonalStep : Rules.StraightStep;
+        if (IsWading(u)) u.StepLength *= Rules.WadeSlowdown;
     }
 
     private void Sail(Unit u)

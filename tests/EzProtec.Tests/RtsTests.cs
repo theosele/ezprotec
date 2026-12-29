@@ -196,8 +196,8 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
                 foreach (var (dx, dy) in ((int, int)[])[(1, 0), (-1, 0), (0, 1), (0, -1)])
                 {
                     var (x, y) = (t.X + dx, t.Y + dy);
-                    // Mato e pedra se abrem trabalhando; água, não.
-                    if (!World.Inside(x, y) || seen[x, y] || world.GroundAt(x, y) >= Ground.Shallow) continue;
+                    // Mato e pedra se abrem trabalhando; água funda, não.
+                    if (!World.Inside(x, y) || seen[x, y] || world.GroundAt(x, y) >= Ground.Deep) continue;
                     seen[x, y] = true;
                     open.Enqueue((x, y));
                 }
@@ -1107,7 +1107,7 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
         p.Stock[1] = 100;
         Assert.Null(world.Apply(0, command));
         Assert.Equal(100 - length * Rules.BridgeWood, p.Stock[1]);
-        Assert.False(world.CanWalk(x + 1, y));
+        Assert.False(world.CanGraze(x + 1, y));
         for (var i = 0; i < 4000 && p.Planned.Count > 0; i++) world.Tick();
         Assert.Empty(p.Planned);
         for (var i = 1; i <= length; i++) Assert.True(world.CanWalk(x + i, y) && !world.CanGraze(x + i, y) && world.BridgeAt(x + i, y) == 2);
@@ -1140,5 +1140,90 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
         Assert.Empty(world.Boats);
         Assert.Equal(world.Save(), World.Load(world.Save()).Save());
         Run(world, 500);
+    }
+
+    // ---------- Trajeto ----------
+
+    [Fact]
+    public void Trajeto_termina_no_destino_e_a_coleta_mostra_os_proximos_do_mesmo_tipo()
+    {
+        var world = Start();
+        var p = world.Players[0];
+        var u = world.Units[0];
+        List<int> route = [];
+        HashSet<int> harvest = [];
+        world.RouteOf(u, route);
+        Assert.Empty(route);
+
+        world.Apply(0, new RtsCommand(CommandKind.Order, [u.Id], p.SpotX, p.SpotY + 5));
+        var goal = u.Target;
+        world.RouteOf(u, route);
+        Assert.Equal([goal], route); // antes de achar o caminho, já se sabe aonde vai
+        for (var i = 0; i < 200 && u.Order == Order.Move; i++)
+        {
+            world.Tick();
+            world.RouteOf(u, route);
+            if (u.Order == Order.Move && u.Tile != goal) Assert.Equal(goal, route[^1]);
+            var at = u.Tile;
+            foreach (var tile in route) { Assert.InRange(Math.Max(Math.Abs(tile % World.Size - at % World.Size), Math.Abs(tile / World.Size - at / World.Size)), 0, 1); at = tile; }
+        }
+        Assert.Equal(goal, u.Tile);
+        world.HarvestOf(u, harvest);
+        Assert.Empty(harvest);
+
+        var node = Enumerable.Range(0, World.Size * World.Size).Where(t => world.NodeAt(t % World.Size, t / World.Size) == NodeKind.Berry && world.Units.All(o => o.Tile != t))
+            .MinBy(t => PathFinder.Distance(t % World.Size - u.X, t / World.Size - u.Y));
+        world.Apply(0, new RtsCommand(CommandKind.Order, [u.Id], node % World.Size, node / World.Size));
+        var before = world.Save();
+        world.HarvestOf(u, harvest);
+        world.RouteOf(u, route);
+        Assert.Equal(before, world.Save()); // olhar não muda nada
+        Assert.Equal(node, route[^1]);
+        Assert.Contains(node, harvest);
+        Assert.InRange(harvest.Count, 2, 8);
+        Assert.All(harvest, t => Assert.Equal(NodeKind.Berry, Rules.Job(world.NodeAt(t % World.Size, t / World.Size))));
+        for (var i = 0; i < 1500 && !u.Returning; i++) world.Tick();
+        Assert.True(u.Returning);
+        harvest.Clear();
+        world.HarvestOf(u, harvest);
+        Assert.NotEmpty(harvest); // levando para a vila, ainda vai voltar a eles
+    }
+
+    [Fact]
+    public void Na_agua_rasa_se_anda_a_um_terco_da_velocidade_e_na_funda_nao()
+    {
+        var world = Start();
+        var p = world.Players[0];
+        var u = world.Units[0];
+        // Duas casas de água rasa em linha, perto da vila.
+        var (x, y) = (from cy in Enumerable.Range(p.SpotY - 30, 60) from cx in Enumerable.Range(p.SpotX - 30, 60)
+                      where World.Inside(cx, cy) && World.Inside(cx + 1, cy) && world.GroundAt(cx, cy) == Ground.Shallow && world.GroundAt(cx + 1, cy) == Ground.Shallow && world.NodeAt(cx, cy) == NodeKind.None && world.NodeAt(cx + 1, cy) == NodeKind.None
+                      orderby Math.Abs(cx - p.SpotX) + Math.Abs(cy - p.SpotY) select (cx, cy)).First();
+        world.Apply(0, new RtsCommand(CommandKind.Order, [u.Id], x, y));
+        for (var i = 0; i < 1500 && u.Order == Order.Move; i++) world.Tick();
+        Assert.Equal((x, y), (u.X, u.Y));
+        Assert.True(world.IsWading(u) && !world.CanGraze(x, y));
+        world.Apply(0, new RtsCommand(CommandKind.Order, [u.Id], x + 1, y));
+        for (var i = 0; i < 40 && u.X == x; i++) world.Tick();
+        Assert.Equal((x + 1, 3 * Rules.StraightStep), (u.X, u.StepLength));
+        Assert.Equal(world.Save(), World.Load(world.Save()).Save());
+        for (var tile = 0; tile < World.Size * World.Size; tile++)
+            if (world.GroundAt(tile % World.Size, tile / World.Size) == Ground.Deep) Assert.False(world.CanWalk(tile % World.Size, tile / World.Size));
+    }
+
+    [Fact]
+    public void Vaus_sao_poucos_e_nunca_uma_faixa_inteira()
+    {
+        for (uint seed = 1; seed <= 12; seed++)
+        {
+            var world = new World(seed);
+            int fords = 0, water = 0;
+            for (var tile = 0; tile < World.Size * World.Size; tile++)
+            {
+                var ground = world.GroundAt(tile % World.Size, tile / World.Size);
+                if (ground == Ground.Ford) fords++; else if (ground > Ground.Ford) water++;
+            }
+            Assert.InRange(fords, 0, water / 40);
+        }
     }
 }

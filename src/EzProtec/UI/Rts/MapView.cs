@@ -12,6 +12,8 @@ internal sealed class MapView : Control
 
     private readonly Frame _frame = new();
     private readonly List<Piece> _pieces = [];
+    private readonly List<int> _route = [];
+    private readonly HashSet<int> _harvest = [], _goals = [];
     private SpriteSet _sprites = new(1);
     private Image? _background;
     private float _cameraX, _cameraY; // em pixels de arte
@@ -152,8 +154,10 @@ internal sealed class MapView : Control
             _frame.KeepGround();
         }
         else _frame.Begin();
+        FindAims();
         Collect(betweenTicks);
         foreach (var p in _pieces) _frame.Draw(p.Sprite, p.X, p.Y);
+        DrawRoutes(betweenTicks);
         DrawMarks();
         if (!Solid) _frame.Fade(Fade);
         using var g = CreateGraphics();
@@ -167,6 +171,49 @@ internal sealed class MapView : Control
     {
         if (_frame.Width == Width && _frame.Height == Height) _frame.Show(e.Graphics);
         else Render(0); // primeira vez: já aparece pronta, sem piscar
+    }
+
+    /// <summary>Onde vão os círculos: o destino de cada selecionado e o que ele vai coletar em volta.</summary>
+    private void FindAims()
+    {
+        _harvest.Clear();
+        _goals.Clear();
+        if (Selected.Count == 0) return;
+        foreach (var u in World.Units)
+        {
+            if (!Selected.Contains(u.Id)) continue;
+            World.HarvestOf(u, _harvest);
+            World.RouteOf(u, _route);
+            if (_route.Count > 0) _goals.Add(_route[^1]);
+        }
+    }
+
+    /// <summary>Trajeto pontilhado de quem está selecionado, por cima de tudo para não sumir na mata.</summary>
+    private void DrawRoutes(float between)
+    {
+        if (Selected.Count == 0) return;
+        int tw = SpriteSet.TileWidth * Zoom, th = SpriteSet.TileHeight * Zoom, gap = 8 * Zoom, dot = Math.Max(3, 2 * Zoom), rim = Math.Max(1, Zoom / 2);
+        var (ox, oy) = Origin;
+        foreach (var u in World.Units)
+        {
+            if (!Selected.Contains(u.Id)) continue;
+            World.RouteOf(u, _route);
+            if (_route.Count == 0) continue;
+            var (px, py) = PlaceOf(u, between);
+            float x = px + tw / 2f, y = py + th * 0.7f, left = gap;
+            foreach (var tile in _route)
+            {
+                float nx = (tile % World.Size + 0.5f) * tw, ny = (tile / World.Size + 0.6f) * th, length = MathF.Sqrt((nx - x) * (nx - x) + (ny - y) * (ny - y));
+                for (; left < length; left += gap)
+                {
+                    int dx = (int)(x + (nx - x) * left / length) - ox, dy = (int)(y + (ny - y) * left / length) - oy;
+                    _frame.Fill(dx - dot / 2 - rim, dy - dot / 2 - rim, dot + 2 * rim, dot + 2 * rim, 0xFF1B1420); // contorno: aparece também sobre fundo claro
+                    _frame.Fill(dx - dot / 2, dy - dot / 2, dot, dot, 0xFF8CFF6B);
+                }
+                left -= length;
+                (x, y) = (nx, ny);
+            }
+        }
     }
 
     /// <summary>Solo, água, visualizador e capim.</summary>
@@ -275,6 +322,16 @@ internal sealed class MapView : Control
         foreach (var b in World.Boats)
             if (b.Captain == 0 && b.X >= left && b.X <= right && b.Y >= top && b.Y <= bottom) Add((b.Y + 1) * th, _sprites.BoatOf(b.Id % 2 == 0), b.X * tw, b.Y * th + 2 * Zoom);
 
+        _harvest.UnionWith(_goals);
+        foreach (var tile in _harvest)
+        {
+            int x = tile % World.Size, y = tile / World.Size;
+            if (x < left || x > right || y < top || y > bottom) continue;
+            // Acompanha o recurso, que é desenhado um pouco fora da casa.
+            var (dx, dy) = World.NodeAt(x, y) != NodeKind.None ? NudgeOf(LookOf(x, y)) : (0, 0);
+            Add((y + 1) * th + dy * Zoom - 1, _goals.Contains(tile) ? _sprites.AimRing : _sprites.SoftRing, x * tw + dx * Zoom, y * th + dy * Zoom);
+        }
+
         Lively = false;
         foreach (var a in World.Animals)
         {
@@ -292,6 +349,7 @@ internal sealed class MapView : Control
             var (x, y) = PlaceOf(u, between);
             if (Selected.Contains(u.Id)) Add(y + th - 1, _sprites.Ring, x, y);
             Add(y + th, _sprites.Villager(u.Owner, World.PersonOf(u), PoseOf(u), FacesLeft(u), u.Child), x, y, 1);
+            if (World.IsWading(u)) Add(y + th, _sprites.Ripple, x, y, 2);
             if (u.Boat != 0) Add(y + th, _sprites.BoatOf(FacesLeft(u)), x, y + 5 * Zoom, 2); // por cima das pernas
             if (u.Hungry && u.Owner == Me) Add(y + th, _sprites.Hungry, x, y, 1);
         }

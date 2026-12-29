@@ -2,7 +2,7 @@ namespace EzProtec.Core.Rts;
 
 public enum Resource : byte { Food, Wood, Stone, Metal, Hide }
 public enum NodeKind : byte { None, Tree, Berry, Stone, Metal, Fruit, Fish }
-/// <summary>Os três últimos são água; no vau dá para andar, mas não construir.</summary>
+/// <summary>Os três últimos são água; no vau se anda como em terra, na água rasa, devagar, e na funda, não.</summary>
 public enum Ground : byte { Common, Fertile, Sand, Rock, Ford, Shallow, Deep }
 public enum Order : byte { Idle, Move, Gather, Tend, Build, Mine, Study, Fence, Capture, Hunt, Care, Board }
 public enum BuildingKind : byte { Center, Hut, Storage, House, Workshop, Mine, School, Dock }
@@ -29,6 +29,8 @@ public static class Rules
 {
     public const int TicksPerSecond = 10;
     public const int BaseCapacity = 10, MaxCapacity = 40, StraightStep = 4, DiagonalStep = 6;
+    /// <summary>Na água rasa se anda a um terço da velocidade.</summary>
+    public const int WadeSlowdown = 3;
     public const int TrainTicks = 100, MaxQueue = 5, MaxUnits = 60, StartUnits = 3;
     public const int AdvanceUnits = 8;
 
@@ -77,7 +79,7 @@ public static class Rules
 
     public const int MineTicks = 18, Students = 3;
 
-    public static readonly string[] GroundNames = ["Solo comum", "Solo fértil", "Areia", "Rocha", "Vau: dá para atravessar", "Água rasa", "Água funda"];
+    public static readonly string[] GroundNames = ["Solo comum", "Solo fértil", "Areia", "Rocha", "Vau: seco, sem atrasar", "Água rasa: dá para atravessar, devagar", "Água funda: só de barco ou ponte"];
 
     /// <summary>Quanto a terra rende para plantar, em porcentagem.</summary>
     public static int Fertility(Ground ground) => ground switch { Ground.Fertile => 150, Ground.Common => 100, Ground.Sand => 50, _ => 0 };

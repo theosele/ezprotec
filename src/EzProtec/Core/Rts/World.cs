@@ -231,13 +231,17 @@ public sealed partial class World
     public Building? FindBuilding(int id) => _byId.GetValueOrDefault(id);
     public Building? CenterOf(int player) => Buildings.Find(b => b.Owner == player && b.Kind == BuildingKind.Center);
 
+    /// <summary>Água rasa sem ponte: quem está a pé anda devagar.</summary>
+    internal bool IsWading(int tile) => !_afloat && _ground[tile] == Ground.Shallow && (_fence[tile] & 3) != 2;
+    public bool IsWading(Unit u) => u.Boat == 0 && IsWading(u.Tile);
+
     /// <param name="leaving">Casa de partida: quem ficou dentro de uma obra pode sair dela.</param>
     internal bool CanWalk(int x, int y, int leaving = -1)
     {
         if (!Inside(x, y)) return false;
         var tile = At(x, y);
         if (_afloat) return _ground[tile] >= Ground.Shallow; // passa por baixo das pontes
-        if (_ground[tile] >= Ground.Shallow) return (_fence[tile] & 3) == 2;
+        if (_ground[tile] >= Ground.Shallow) return _ground[tile] == Ground.Shallow || (_fence[tile] & 3) == 2;
         if ((_amounts[tile] > 0 && !(_throughWoods && _kinds[tile] is (NodeKind.Tree or NodeKind.Berry))) || _kinds[tile] == NodeKind.Fruit) return false;
         var id = _occupied[tile];
         return id == 0 || (leaving >= 0 && _occupied[leaving] == id);
@@ -323,7 +327,7 @@ public sealed partial class World
         List<(int X, int Y)> free = [];
         for (var y = at.Y + at.Spec.Size; y >= at.Y - 1; y--)
             for (var x = at.X - 1; x <= at.X + at.Spec.Size; x++)
-                if (!at.Contains(x, y) && CanWalk(x, y)) free.Add((x, y));
+                if (!at.Contains(x, y) && CanWalk(x, y) && _ground[At(x, y)] < Ground.Shallow) free.Add((x, y));
         if (free.Count == 0) return false;
         var (sx, sy) = free[Players[at.Owner].Units % Math.Min(free.Count, at.Spec.Size + 2)];
         var unit = new Unit { Id = _nextId++, Owner = at.Owner, X = sx, Y = sy, FromX = sx, FromY = sy, Hunger = _nextId * 37 % Rules.MealTicks };
@@ -481,13 +485,14 @@ public sealed partial class World
         u.ClearPath();
     }
 
-    /// <summary>A enésima casa livre em volta do ponto, para um grupo não parar todo no mesmo lugar.</summary>
+    /// <summary>A enésima casa livre em volta do ponto, para um grupo não parar todo no mesmo lugar. Só fica dentro da água quem foi mandado para ela.</summary>
     private int FreeNear(int x, int y, int index)
     {
+        var wet = Inside(x, y) && _ground[At(x, y)] >= Ground.Shallow;
         for (var ring = 0; ring < 12; ring++)
             for (var dy = -ring; dy <= ring; dy++)
                 for (var dx = -ring; dx <= ring; dx++)
-                    if (Math.Max(Math.Abs(dx), Math.Abs(dy)) == ring && CanWalk(x + dx, y + dy) && index-- == 0) return At(x + dx, y + dy);
+                    if (Math.Max(Math.Abs(dx), Math.Abs(dy)) == ring && CanWalk(x + dx, y + dy) && (wet || _ground[At(x + dx, y + dy)] < Ground.Shallow) && index-- == 0) return At(x + dx, y + dy);
         return At(Math.Clamp(x, 0, Size - 1), Math.Clamp(y, 0, Size - 1));
     }
 

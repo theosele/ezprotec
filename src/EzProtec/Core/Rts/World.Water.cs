@@ -152,7 +152,9 @@ public sealed partial class World
         int best = -1, nearest = int.MaxValue, lake = LakeOf(from);
         foreach (var tile in Players[u.Owner].Zones[(int)ZoneKind.Fish])
         {
+            // O barco fica com o fundo; o que se alcança a pé é o último a ser buscado.
             var d = PathFinder.Distance(tile % Size - from % Size, tile / Size - from / Size);
+            if (d < nearest && NodeAt(tile) == NodeKind.Fish && Approachable(tile)) d += 4000;
             if (d < nearest && NodeAt(tile) == NodeKind.Fish && LakeOf(tile) == lake && !_claimed.Contains(tile) && !_unreachable.Contains(tile)) (best, nearest) = (tile, d);
         }
         return best;
@@ -203,7 +205,7 @@ public sealed partial class World
             var d = 4 * PathFinder.Distance(tile % Size - target % Size, tile / Size - target / Size) + PathFinder.Distance(tile % Size - u.X, tile / Size - u.Y);
             if (d >= nearest || BoatAt(tile % Size, tile / Size) is { } other && other.Id != u.Boat) continue;
             for (var i = 0; i < 9; i++)
-                if (i != 4 && CanWalk(tile % Size + i % 3 - 1, tile / Size + i / 3 - 1)) { (best, step, nearest) = (tile, At(tile % Size + i % 3 - 1, tile / Size + i / 3 - 1), d); break; }
+                if (i != 4 && CanWalk(tile % Size + i % 3 - 1, tile / Size + i / 3 - 1) && !IsWading(At(tile % Size + i % 3 - 1, tile / Size + i / 3 - 1))) { (best, step, nearest) = (tile, At(tile % Size + i % 3 - 1, tile / Size + i / 3 - 1), d); break; }
         }
         if (best < 0) { Give(u, Order.Idle, -1); u.Holding = true; return; }
         if (best != u.Tile)

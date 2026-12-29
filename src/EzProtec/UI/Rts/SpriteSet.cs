@@ -20,7 +20,7 @@ internal sealed class SpriteSet
     public readonly int Scale;
     public readonly Sprite[] Trees, Sprouts, Berries, Stones, Metals, Fire, Tufts, Fruits, Fish;
     private readonly Sprite[] _soils, _water, _bases = [], _fringes = [];
-    public readonly Sprite Bush, Ring;
+    public readonly Sprite Bush, Ring, AimRing, SoftRing, Ripple;
     /// <summary>[jogador][tipo]; a fogueira é o tipo 0 e o centro da aldeia, o último.</summary>
     private readonly Sprite?[,] _buildings;
     /// <summary>Criados quando aparecem; esvaziado se passar do limite, para o zoom de perto não encher a memória.</summary>
@@ -53,6 +53,9 @@ internal sealed class SpriteSet
             _fringes = Big([.. from ground in Enumerable.Range(0, 3) from side in Enumerable.Range(0, 4) from i in Enumerable.Range(0, 4) select Fringe((Ground)ground, side, i)]);
         }
         Ring = SelectionRing().Enlarge(scale);
+        Ripple = Faint(Wake(), 0xC8).Enlarge(scale);
+        AimRing = Target(0x8CFF6B).Enlarge(scale);
+        SoftRing = Faint(Target(0xC8F59A), 0xD0).Enlarge(scale);
         _sites = Big(Site(2), Site(3));
         _crops = Big([.. from stage in Enumerable.Range(0, 4) select Crop(stage)]);
         Hungry = HungerMark().Enlarge(scale);
@@ -286,6 +289,22 @@ internal sealed class SpriteSet
     {
         var c = new PixelCanvas(16, 9);
         for (var i = 0; i < 64; i++) c.Dot((int)(8 + Math.Cos(i * Math.PI / 32) * 6.9), (int)(4.5 + Math.Sin(i * Math.PI / 32) * 3.4), 0x8CFF6B);
+        return c.Done(0, -4);
+    }
+
+    /// <summary>Marca um destino. Mais larga que a de seleção e com contorno, para aparecer em volta de uma árvore ou pedra.</summary>
+    private static Sprite Target(uint color)
+    {
+        var c = new PixelCanvas(24, 14);
+        for (var i = 0; i < 96; i++) foreach (var wide in (double[])[0, 0.9]) c.Dot((int)(12 + Math.Cos(i * Math.PI / 48) * (9.6 - wide)), (int)(7 + Math.Sin(i * Math.PI / 48) * (4.8 - wide)), color);
+        return c.Outline().Done(4, -1);
+    }
+
+    /// <summary>Água em volta das pernas de quem atravessa a pé.</summary>
+    private static Sprite Wake()
+    {
+        var c = new PixelCanvas(16, 7);
+        c.Ball(8, 3.5, 6, 2.6, 0x6FB0D0, 0x5C9FC4); c.Box(3, 1, 4, 1, 0xDDF0F8); c.Box(10, 2, 3, 1, 0xDDF0F8); c.Box(5, 5, 6, 1, 0xBFE0EE);
         return c.Done(0, -4);
     }
 

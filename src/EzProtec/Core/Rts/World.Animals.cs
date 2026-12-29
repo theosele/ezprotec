@@ -86,8 +86,8 @@ public sealed partial class World
     /// <returns>0 sem cerca; 1 planejada; 2 pronta.</returns>
     public int FenceAt(int x, int y) => Inside(x, y) ? _fence[At(x, y)] & 3 : 0;
 
-    /// <summary>As pessoas pulam a cerca; os animais, não.</summary>
-    internal bool CanGraze(int x, int y) => CanWalk(x, y) && (_fence[At(x, y)] & 3) != 2;
+    /// <summary>As pessoas pulam a cerca e entram na água; os animais, não.</summary>
+    internal bool CanGraze(int x, int y) => CanWalk(x, y) && _ground[At(x, y)] < Ground.Shallow && (_fence[At(x, y)] & 3) != 2;
 
     private void SetFence(int tile, int owner, int state)
     {

@@ -36,6 +36,7 @@ internal sealed class MapGenerator
         Plants();
         foreach (var spot in Spots) StartNodes(spot.X, spot.Y);
         Fish();
+        DropFords();
     }
 
     private static bool IsWater(Ground g) => g is Rts.Ground.Shallow or Rts.Ground.Deep;
@@ -71,7 +72,7 @@ internal sealed class MapGenerator
 
     private int Bend(uint salt, int along, int reach) => (Noise(_seed + salt, along, 0, 19) - 128) * reach / 128;
 
-    /// <summary>Um trecho do rio, com um vau a cada tanto para se atravessar a pé.</summary>
+    /// <summary>Um trecho do rio, com um trecho interrompido a cada tanto; <see cref="DropFords"/> desfaz a maioria.</summary>
     private void River(int x, int y, bool down, int along)
     {
         var ground = (along + (int)(_seed % 24)) % 27 < 3 ? Rts.Ground.Ford : Rts.Ground.Shallow;
@@ -232,6 +233,17 @@ internal sealed class MapGenerator
             if (_dice.Next(2) == 0) x += _dice.Next(3) - 1; else y += _dice.Next(3) - 1;
             if (Math.Abs(x - startX) > 2 || Math.Abs(y - startY) > 2) (x, y) = (startX, startY);
         }
+    }
+
+    /// <summary>
+    /// Os vaus em linha viram água rasa; sobram só uns bancos de pedra aqui e ali. Fica por último para não mudar
+    /// mais nada nos mapas já salvos.
+    /// </summary>
+    private void DropFords()
+    {
+        for (var y = 0; y < Size; y++)
+            for (var x = 0; x < Size; x++)
+                if (At(x, y) == Rts.Ground.Ford && (Noise(_seed + 24, x, y, 6) < 160 || Hash(_seed + 25, x, y) % 4 == 0)) Ground[y * Size + x] = Rts.Ground.Shallow;
     }
 
     // ---------- Sorteio ----------

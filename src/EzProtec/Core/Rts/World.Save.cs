@@ -161,7 +161,7 @@ public sealed partial class World
                     Id = Range(r.ReadInt32(), 1, world._nextId - 1), Owner = Range(r.ReadByte(), 0, world.Players.Count - 1),
                     X = Range(r.ReadByte(), 0, Size - 1), Y = Range(r.ReadByte(), 0, Size - 1),
                     FromX = Range(r.ReadByte(), 0, Size - 1), FromY = Range(r.ReadByte(), 0, Size - 1),
-                    Step = r.ReadByte(), StepLength = Range(r.ReadByte(), 0, Rules.DiagonalStep),
+                    Step = r.ReadByte(), StepLength = Range(r.ReadByte(), 0, Rules.DiagonalStep * Rules.WadeSlowdown),
                     Order = (Order)Range(r.ReadByte(), 0, (int)Order.Board), Target = r.ReadInt32(),
                     Wants = (NodeKind)Range(r.ReadByte(), 0, (int)NodeKind.Fish),
                     Carrying = (Resource)Range(r.ReadByte(), 0, (int)Resource.Hide), Amount = Range(r.ReadByte(), 0, Rules.MaxCapacity),
