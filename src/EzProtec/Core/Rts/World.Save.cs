@@ -5,7 +5,9 @@ namespace EzProtec.Core.Rts;
 
 public sealed partial class World
 {
-    public const byte FormatVersion = 3;
+    public const byte FormatVersion = 4;
+    /// <summary>Mesmo mapa, mas com a construção Roça e sem áreas, fome e prioridades.</summary>
+    private const byte WithFarms = 3;
 
     /// <summary>
     /// O estado completo, pequeno: o mapa sai da seed e aqui vai só o que mudou.
@@ -29,6 +31,10 @@ public sealed partial class World
         }
         w.Write(_changed.Count);
         foreach (var (tile, when) in _changed) { w.Write((ushort)tile); w.Write(_amounts[tile]); w.Write(when); }
+        w.Write(Players.Sum(p => p.Zones.Sum(z => z.Count)));
+        foreach (var p in Players)
+            foreach (var zone in p.Zones)
+                foreach (var tile in zone) { w.Write((ushort)tile); w.Write(_zone[tile]); w.Write(_crops.GetValueOrDefault(tile)); }
         w.Write(Buildings.Count);
         foreach (var b in Buildings)
         {
@@ -41,6 +47,7 @@ public sealed partial class World
             w.Write(u.Id); w.Write((byte)u.Owner); w.Write((byte)u.X); w.Write((byte)u.Y); w.Write((byte)u.FromX); w.Write((byte)u.FromY);
             w.Write((byte)u.Step); w.Write((byte)u.StepLength); w.Write((byte)u.Order); w.Write(u.Target); w.Write((byte)u.Wants);
             w.Write((byte)u.Carrying); w.Write((byte)u.Amount); w.Write(u.Returning); w.Write((byte)u.Work);
+            w.Write((short)u.Hunger); w.Write((short)u.Priorities); w.Write(u.Auto); w.Write(u.Holding);
         }
         w.Flush();
         return stream.ToArray();
@@ -54,7 +61,8 @@ public sealed partial class World
         try
         {
             using var r = new BinaryReader(new MemoryStream(data), Encoding.UTF8);
-            Check(r.ReadByte() == FormatVersion);
+            var version = r.ReadByte();
+            Check(version is FormatVersion or WithFarms);
             var world = new World(r.ReadUInt32()) { Time = Range(r.ReadInt32(), 0, int.MaxValue) };
             world._nextId = Range(r.ReadInt32(), 1, int.MaxValue);
 
@@ -72,12 +80,21 @@ public sealed partial class World
                 world._amounts[tile] = (short)Range(r.ReadInt16(), 0, Rules.FullAmount(world._kinds[tile]));
                 world._changed[tile] = Range(r.ReadInt32(), 0, int.MaxValue);
             }
+            for (var n = version == WithFarms ? 0 : Range(r.ReadInt32(), 0, MaxPlayers * Rules.MaxZoneTiles); n > 0; n--)
+            {
+                int tile = Range(r.ReadUInt16(), 0, Size * Size - 1), zone = r.ReadByte(), ripe = Range(r.ReadInt32(), 0, int.MaxValue);
+                var kind = (ZoneKind)Range(zone & 7, 1, (int)ZoneKind.Fish);
+                Check(world._zone[tile] == 0 && world.Suits(kind, tile) && (ripe == 0 || kind == ZoneKind.Grow));
+                world.SetZone(tile, Range(zone >> 3, 0, world.Players.Count - 1), kind);
+                if (ripe > 0) world._crops[tile] = ripe;
+            }
             for (var n = Range(r.ReadInt32(), 0, Size * Size); n > 0; n--)
             {
+                if (version == WithFarms && ReadFarm(world, r)) continue;
                 var b = new Building
                 {
                     Id = Range(r.ReadInt32(), 1, world._nextId - 1), Owner = Range(r.ReadByte(), 0, world.Players.Count - 1),
-                    Kind = (BuildingKind)Range(r.ReadByte(), 0, Rules.BuildingCount - 1), X = r.ReadByte(), Y = r.ReadByte(),
+                    Kind = (BuildingKind)Range(r.ReadByte() is var kind && version == WithFarms && kind > 3 ? kind - 1 : kind, 0, Rules.BuildingCount - 1), X = r.ReadByte(), Y = r.ReadByte(),
                     Work = r.ReadInt16(), Queue = Range(r.ReadByte(), 0, Rules.MaxQueue), Training = Range(r.ReadInt16(), 0, Rules.TrainTicks),
                     Advancing = Range(r.ReadInt16(), 0, Rules.AdvanceTicks), Rally = Range(r.ReadInt32(), -1, Size * Size - 1),
                 };
@@ -101,8 +118,14 @@ public sealed partial class World
                     Carrying = (Resource)Range(r.ReadByte(), 0, 3), Amount = Range(r.ReadByte(), 0, Rules.Capacity),
                     Returning = r.ReadBoolean(), Work = r.ReadByte(),
                 };
+                if (version != WithFarms)
+                {
+                    (u.Hunger, u.Priorities) = (Range(r.ReadInt16(), 0, Rules.HungryTicks), Range(r.ReadInt16(), 0, (1 << Rules.DutyCount * 2) - 1));
+                    (u.Auto, u.Holding) = (r.ReadBoolean(), r.ReadBoolean());
+                }
+                else if (u.Order == Order.Tend) (u.Order, u.Target, u.Returning) = (Order.Idle, -1, false);
                 Check(ids.Add(u.Id) && Math.Abs(u.X - u.FromX) <= 1 && Math.Abs(u.Y - u.FromY) <= 1);
-                if (u.Order is Order.Move or Order.Gather) Range(u.Target, u.Order == Order.Move ? 0 : -1, Size * Size - 1);
+                if (u.Order is Order.Move or Order.Gather or Order.Tend) Range(u.Target, u.Order == Order.Gather ? -1 : 0, Size * Size - 1);
                 world.Units.Add(u);
             }
             for (var i = 0; i < world.Players.Count; i++) Check(world.CenterOf(i) is not null);
@@ -113,6 +136,20 @@ public sealed partial class World
         {
             throw new InvalidDataException("O mundo salvo está incompleto.", e);
         }
+    }
+
+    /// <summary>A antiga construção Roça vira uma área de cultivo no mesmo lugar. Só avança a leitura se for uma.</summary>
+    private static bool ReadFarm(World world, BinaryReader r)
+    {
+        var at = r.BaseStream.Position;
+        r.ReadInt32();
+        int owner = r.ReadByte(), kind = r.ReadByte(), x = r.ReadByte(), y = r.ReadByte();
+        if (kind != 3) { r.BaseStream.Position = at; return false; }
+        r.ReadBytes(2 + 1 + 2 + 2 + 4);
+        Range(owner, 0, world.Players.Count - 1);
+        for (var i = 0; i < 4; i++)
+            if (Inside(x + i % 2, y + i / 2) && At(x + i % 2, y + i / 2) is var tile && world._zone[tile] == 0 && world.Suits(ZoneKind.Grow, tile)) world.SetZone(tile, owner, ZoneKind.Grow);
+        return true;
     }
 
     private static void Check(bool valid) { if (!valid) throw new InvalidDataException("O mundo salvo não é válido."); }

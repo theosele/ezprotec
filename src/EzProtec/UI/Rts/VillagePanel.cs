@@ -45,7 +45,7 @@ internal sealed class ResourceBar : VillageControl
 {
     private readonly Bitmap[] _icons = [.. Enumerable.Range(0, 5).Select(i => GameIcons.Draw((GameIcon)i))];
     private readonly int[] _values = new int[4];
-    private (int Units, int Room, int Era, int Idle, string Note, bool Paused) _state;
+    private (int Units, int Room, int Era, int Idle, string Note, bool Paused, bool Starving) _state;
 
     public event Action? CloseRequested;
 
@@ -99,7 +99,7 @@ internal sealed class ResourceBar : VillageControl
     public void Show(Player p, int idle, string note, bool paused)
     {
         p.Stock.CopyTo(_values, 0);
-        _state = (p.Units, p.Room, p.Era, idle, note, paused);
+        _state = (p.Units, p.Room, p.Era, idle, note, paused, p.Starving);
         ShowIfChanged(HashCode.Combine(_values[0], _values[1], _values[2], _values[3], _state));
     }
 
@@ -115,7 +115,7 @@ internal sealed class ResourceBar : VillageControl
             g.DrawImage(_icons[i], new Rectangle(x, (Height - icon) / 2, icon, icon));
             x += icon + S(6);
             var text = i < 4 ? _values[i].ToString() : $"{_state.Units}/{_state.Room}";
-            Theme.Write(g, text, font, new Rectangle(x, 0, S(64), Height), i == 4 && _state.Units >= _state.Room ? Bad : Bright);
+            Theme.Write(g, text, font, new Rectangle(x, 0, S(64), Height), i == 4 && _state.Units >= _state.Room || i == 0 && _state.Starving ? Bad : Bright);
             x += S(i == 4 ? 60 : 52);
         }
         var right = $"{Rules.Eras[_state.Era]}{(_state.Idle > 0 ? $"  ·  {_state.Idle} à toa" : "")}{(_state.Paused ? "  ·  PAUSADO" : "")}";
@@ -173,8 +173,8 @@ internal sealed class VillagePanel : VillageControl
     private int TextWidth => Math.Min(S(290), Width * 2 / 5);
     private int Left0 => TextWidth + S(12);
 
-    private Rectangle TabAt(int index) => new(Left0 + index * S(128), S(8), S(122), S(28));
-    private Rectangle BackArea => _inside == "" ? Rectangle.Empty : new(Left0 + _tabs.Length * S(128) + S(6), S(8), S(210), S(28));
+    private Rectangle TabAt(int index) => new(Left0 + index * S(110), S(8), S(105), S(28));
+    private Rectangle BackArea => _inside == "" ? Rectangle.Empty : new(Left0 + _tabs.Length * S(110) + S(2), S(8), Width - Left0 - _tabs.Length * S(110) - S(8), S(28));
 
     private Rectangle ButtonAt(int index)
     {

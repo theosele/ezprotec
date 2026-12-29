@@ -1,7 +1,7 @@
 namespace EzProtec.UI.Rts;
 
 /// <summary>Os quatro primeiros na ordem de <see cref="Core.Rts.Resource"/>.</summary>
-internal enum GameIcon { Food, Wood, Stone, Metal, People, Idle, Everyone, Stop, Demolish, NewPerson, LessPerson, NextEra, Fish, Mine, Soil, Ore }
+internal enum GameIcon { Food, Wood, Stone, Metal, People, Idle, Everyone, Stop, Demolish, NewPerson, LessPerson, NextEra, Fish, Mine, Soil, Ore, Grow, Chop, Build, Erase, Areas, Priority }
 
 /// <summary>Ícones das barras, desenhados por código como o resto.</summary>
 internal static class GameIcons
@@ -72,6 +72,29 @@ internal static class GameIcons
             case GameIcon.Ore:
                 c.Ball(8, 9, 6, 5, 0xD9DCE0, 0xA9AFB8, 0x7B828F, 0x565C6B);
                 foreach (var (x, y) in ((int, int)[])[(5, 7), (9, 6), (8, 10), (11, 9)]) { c.Box(x, y, 2, 2, 0xF2B33D); c.Dot(x, y, 0xFFF0B0); }
+                break;
+            case GameIcon.Grow:
+                c.Box(2, 11, 12, 3, 0x7A4E33); c.Box(2, 11, 12, 1, 0x94633F);
+                foreach (var x in (int[])[4, 8, 12]) { c.Box(x, 5, 1, 6, 0xD9A94C); c.Box(x - 1, 2, 2, 4, 0xF7DE7E); c.Box(x, 3, 1, 3, 0xD9A94C); }
+                break;
+            case GameIcon.Chop:
+                for (var i = 0; i < 10; i++) { c.Dot(3 + i, 13 - i, 0x8E5A36); c.Dot(4 + i, 13 - i, 0xB98050); }
+                c.Ball(9.5, 4.5, 3.6, 3, 0xD9DCE0, 0xA9AFB8, 0x7B828F);
+                break;
+            case GameIcon.Build:
+                c.Box(7, 6, 2, 8, 0xB98050); c.Box(8, 6, 1, 8, 0x8E5A36);
+                c.Box(3, 2, 9, 4, 0xA9AFB8); c.Box(3, 2, 9, 1, 0xD9DCE0); c.Box(12, 3, 2, 2, 0x7B828F);
+                break;
+            case GameIcon.Erase:
+                for (var i = 0; i < 10; i++) { c.Box(3 + i, 3 + i, 2, 1, Red[1]); c.Box(3 + i, 12 - i, 2, 1, Red[0]); }
+                break;
+            case GameIcon.Areas:
+                c.Box(2, 3, 12, 10, 0x63B03E); c.Box(3, 4, 10, 8, 0x9BD655);
+                for (var i = 0; i < 12; i += 4) { c.Box(2 + i, 3, 2, 1, 0xFFFFFF); c.Box(2 + i, 12, 2, 1, 0xFFFFFF); }
+                for (var i = 0; i < 10; i += 4) { c.Box(2, 3 + i, 1, 2, 0xFFFFFF); c.Box(13, 3 + i, 1, 2, 0xFFFFFF); }
+                break;
+            case GameIcon.Priority:
+                for (var i = 0; i < 3; i++) c.Box(3 + i * 4, 10 - i * 4, 3, 4 + i * 4, i == 0 ? 0xD9463Au : i == 1 ? 0xF2B33Du : 0x8CE36Bu);
                 break;
         }
         return c.Outline().Done().ToBitmap();

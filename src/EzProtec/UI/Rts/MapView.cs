@@ -3,7 +3,7 @@ using EzProtec.Core.Rts;
 namespace EzProtec.UI.Rts;
 
 /// <summary>O que o visualizador pinta por cima do mapa.</summary>
-internal enum Lens { None, Soil, Ore, Fish }
+internal enum Lens { None, Soil, Ore, Fish, Zones }
 
 /// <summary>O mapa: câmera, seleção e desenho. Não muda o mundo; só avisa o que o jogador pediu.</summary>
 internal sealed class MapView : Control
@@ -16,6 +16,7 @@ internal sealed class MapView : Control
     private Image? _background;
     private float _cameraX, _cameraY; // em pixels de arte
     private Point? _press, _drag;
+    private (int X, int Y)? _zoneStart; // em casas do mapa: a câmera pode andar durante o arrasto
     private Point _mouse;
     private bool _stale = true;
     private (World?, int, int, int, Lens, int, int) _ground; // com o que o chão guardado foi desenhado
@@ -34,8 +35,12 @@ internal sealed class MapView : Control
     /// <summary>Escolhido na aba Visualizador.</summary>
     public Lens Lens;
     /// <summary>O que está pintado agora: posicionar uma roça ou mina já mostra o solo que interessa.</summary>
-    public Lens ShownLens => Placing switch { BuildingKind.Farm => Lens.Soil, BuildingKind.Mine => Lens.Ore, _ => Lens };
-    public bool HasTool => Demolishing || Placing is not null;
+    public Lens ShownLens => Placing == BuildingKind.Mine ? Lens.Ore : Zoning is not null || ShowZones ? Lens.Zones : Lens;
+    /// <summary>A aba Áreas está aberta.</summary>
+    public bool ShowZones;
+    /// <summary>Área que o próximo arrasto marca; None apaga.</summary>
+    public ZoneKind? Zoning { get; private set; }
+    public bool HasTool => Demolishing || Zoning is not null || Placing is not null;
 
     public event Action? SelectionChanged;
     public event Action? BackgroundChanged;
@@ -43,6 +48,7 @@ internal sealed class MapView : Control
     public event Action<int, int>? Commanded;
     public event Action<BuildingKind, int, int, bool>? Placed;
     public event Action<Building>? DemolishChosen;
+    public event Action<ZoneKind, (int X, int Y), (int X, int Y)>? ZoneDrawn;
 
     public MapView()
     {
@@ -207,6 +213,7 @@ internal sealed class MapView : Control
                     NodeKind.None when World.IsBareFruitTree(x, y) => _sprites.Fruits[0],
                     _ => null,
                 };
+                if (World.CropAt(x, y) is >= 0 and var stage) Add(0, _sprites.CropOf(stage), x * tw, y * th);
                 if (sprite is not null) Add((y + 1) * th, sprite, x * tw, y * th);
                 else if (World.SproutAt(x, y) != NodeKind.None) Add((y + 1) * th, _sprites.Sprouts[0], x * tw, y * th);
             }
@@ -216,7 +223,6 @@ internal sealed class MapView : Control
             if (b.X > right + 1 || b.Y > bottom + 3 || b.X + b.Spec.Size < left || b.Y + b.Spec.Size < top) continue;
             int x = b.X * tw, y = b.Y * th, foot = (b.Y + b.Spec.Size) * th;
             if (!b.Done) Add(0, _sprites.Site(b.Kind), x, y);
-            else if (b.Kind == BuildingKind.Farm) Add(0, _sprites.Farm((World.Time / 150 + b.Id) % 4), x, y);
             else
             {
                 Add(foot, _sprites.Building(b.Owner, b.Kind, World.Players[b.Owner].Era), x, y);
@@ -229,7 +235,8 @@ internal sealed class MapView : Control
             if (Math.Max(u.X, u.FromX) < left || Math.Min(u.X, u.FromX) > right || Math.Max(u.Y, u.FromY) < top || Math.Min(u.Y, u.FromY) > bottom) continue;
             var (x, y) = PlaceOf(u, between);
             if (Selected.Contains(u.Id)) Add(y + th - 1, _sprites.Ring, x, y);
-            Add(y + th, _sprites.Villager(u.Owner, PoseOf(u), FacesLeft(u)), x, y, 1);
+            Add(y + th, _sprites.Villager(u.Owner, World.PersonOf(u), PoseOf(u), FacesLeft(u)), x, y, 1);
+            if (u.Hungry && u.Owner == Me) Add(y + th, _sprites.Hungry, x, y, 1);
         }
         _pieces.Sort(static (a, b) => a.Order.CompareTo(b.Order));
 
@@ -242,6 +249,9 @@ internal sealed class MapView : Control
         int Ends(int px, int py, int bit) => World.Inside(px, py) && World.GroundAt(px, py) < ground && !(ground == Ground.Shallow && World.GroundAt(px, py) == Ground.Ford) ? bit : 0;
         return Ends(x, y - 1, 1) | Ends(x, y + 1, 2) | Ends(x - 1, y, 4) | Ends(x + 1, y, 8);
     }
+
+    /// <summary>Por <see cref="ZoneKind"/>; None é o apagador.</summary>
+    private static readonly uint[] ZoneColors = [0xFF4040, 0xF0C030, 0xF0508C, 0x2FA84F, 0x30C8F0];
 
     /// <summary>Cor da casa no visualizador, ou 0 para deixar como está.</summary>
     public static uint LensColor(World world, Lens lens, int x, int y)
@@ -259,6 +269,7 @@ internal sealed class MapView : Control
                 return (120 + metal * 135 / 100) << 16 | (130 + metal * 20 / 100) << 8 | (160 - metal * 130 / 100);
             case Lens.Fish:
                 return node == NodeKind.Fish ? 0xFFE45Eu : ground == Ground.Deep ? 0x2A5FD0u : ground == Ground.Shallow ? 0x46C6D8u : 0;
+            case Lens.Zones: return world.ZoneAt(x, y) is not ZoneKind.None and var zone ? ZoneColors[(int)zone] : 0;
             default: return 0;
         }
     }
@@ -269,13 +280,13 @@ internal sealed class MapView : Control
         var (x, y) = Placing is { } kind ? GhostTile(kind) : TileAt(_mouse);
         if (!World.Inside(x, y)) return "";
         var ground = World.GroundAt(x, y);
-        if (Placing == BuildingKind.Farm) return $"Aqui a roça rende {World.FertilityAt(x, y, Rules.Of(BuildingKind.Farm).Size)}%.";
         return ShownLens switch
         {
-            Lens.Soil => Rules.GroundNames[(int)ground] + (ground < Ground.Ford ? $": plantar rende {Rules.Fertility(ground)}%." : "."),
+            Lens.Soil => Rules.GroundNames[(int)ground] + (ground < Ground.Ford ? $": plantar cresce a {Rules.Fertility(ground)}% da velocidade." : "."),
             Lens.Ore when World.NodeAt(x, y) is NodeKind.Stone or NodeKind.Metal => $"Jazida: restam {World.AmountAt(x, y)}.",
             Lens.Ore => ground == Ground.Rock ? $"Uma mina aqui dá {World.MetalAt(x, y)}% metal e {100 - World.MetalAt(x, y)}% pedra." : "Sem minério aqui.",
             Lens.Fish => World.NodeAt(x, y) == NodeKind.Fish ? $"Cardume: restam {World.AmountAt(x, y)}." : Rules.GroundNames[(int)ground] + ".",
+            Lens.Zones when Zoning == ZoneKind.Grow => Rules.GroundNames[(int)ground] + (Rules.Fertility(ground) > 0 ? $": cresce a {Rules.Fertility(ground)}% da velocidade." : ": não serve para plantar."),
             _ => "",
         };
     }
@@ -293,14 +304,14 @@ internal sealed class MapView : Control
     {
         var beat = (World.Time + u.Id) % 4 < 2;
         if (u.Working) return (World.Time + u.Id * 3) % 8 < 4 ? SpriteSet.Pose.WorkA : SpriteSet.Pose.WorkB;
-        var loaded = u.Amount > 0 && (u.Returning || u.Order == Order.Idle);
+        var loaded = u.Amount > 0 && (u.Returning || u.Order is Order.Idle or Order.Tend);
         if (u.Walking) return loaded ? beat ? SpriteSet.Pose.LoadA : SpriteSet.Pose.LoadB : beat ? SpriteSet.Pose.WalkA : SpriteSet.Pose.WalkB;
         return loaded ? SpriteSet.Pose.LoadStand : SpriteSet.Pose.Stand;
     }
 
     private bool FacesLeft(Unit u)
     {
-        var goal = !u.Working ? u.X : u.Order == Order.Gather && u.Target >= 0 ? u.Target % World.Size : World.FindBuilding(u.Target)?.X ?? u.X;
+        var goal = !u.Working ? u.X : u.Order is Order.Gather or Order.Tend && u.Target >= 0 ? u.Target % World.Size : World.FindBuilding(u.Target)?.X ?? u.X;
         return goal != u.X ? goal < u.X : u.X != u.FromX ? u.X < u.FromX : u.Id % 2 == 0;
     }
 
@@ -326,11 +337,18 @@ internal sealed class MapView : Control
             var ok = World.CanPlace(Me, kind, x, y);
             var size = Rules.Of(kind).Size;
             _frame.Fill(x * tw - ox, y * th - oy, size * tw, size * th, ok ? 0x6040FF60u : 0x60FF3030u);
-            _frame.Draw(kind == BuildingKind.Farm ? _sprites.Farm(3) : _sprites.Building(Me, kind, 0), x * tw - ox, y * th - oy, ok ? 0x60FF80u : 0xFF4040u);
+            _frame.Draw(_sprites.Building(Me, kind, 0), x * tw - ox, y * th - oy, ok ? 0x60FF80u : 0xFF4040u);
         }
         if (Demolishing && ClientRectangle.Contains(_mouse) && BuildingUnder(_mouse) is { } doomed && doomed.Owner == Me && doomed.Kind != BuildingKind.Center)
             _frame.Fill(doomed.X * tw - ox, doomed.Y * th - oy, doomed.Spec.Size * tw, doomed.Spec.Size * th, 0x80FF3030);
-        if (DragBox() is { } box) _frame.Border(box.X, box.Y, box.Width, box.Height, Math.Max(1, Zoom / 2), 0xFF8CFF6B);
+        if (Zoning is { } zone && ClientRectangle.Contains(_mouse))
+        {
+            var (from, to) = ZoneBox();
+            int x = Math.Min(from.X, to.X) * tw - ox, y = Math.Min(from.Y, to.Y) * th - oy, w = (Math.Abs(from.X - to.X) + 1) * tw, h = (Math.Abs(from.Y - to.Y) + 1) * th;
+            _frame.Fill(x, y, w, h, 0x70000000 | ZoneColors[(int)zone]);
+            _frame.Border(x, y, w, h, Math.Max(1, Zoom / 2), 0xFF000000 | ZoneColors[(int)zone]);
+        }
+        else if (DragBox() is { } box) _frame.Border(box.X, box.Y, box.Width, box.Height, Math.Max(1, Zoom / 2), 0xFF8CFF6B);
 
         void Bar(int x, int y, int w, float part, uint color)
         {
@@ -344,7 +362,16 @@ internal sealed class MapView : Control
 
     public void StartPlacing(BuildingKind? kind) { DropTool(); Placing = kind; }
     public void StartDemolishing() { DropTool(); Demolishing = true; Cursor = Cursors.Cross; }
-    public void DropTool() { Placing = null; Demolishing = false; Cursor = Cursors.Default; }
+    public void DropTool() { Placing = null; Zoning = null; Demolishing = false; _press = null; _zoneStart = null; Cursor = Cursors.Default; }
+
+    public void StartZoning(ZoneKind kind) { DropTool(); Zoning = kind; Cursor = Cursors.Cross; }
+
+    /// <summary>Cantos da área sendo marcada, presos ao mapa.</summary>
+    private ((int X, int Y) From, (int X, int Y) To) ZoneBox()
+    {
+        (int X, int Y) Snap(Point p) { var (x, y) = TileAt(p); return (Math.Clamp(x, 0, World.Size - 1), Math.Clamp(y, 0, World.Size - 1)); }
+        return (_zoneStart ?? Snap(_mouse), Snap(_mouse));
+    }
 
     private (int X, int Y) GhostTile(BuildingKind kind)
     {
@@ -379,6 +406,7 @@ internal sealed class MapView : Control
         {
             if (BuildingUnder(e.Location) is { } chosen) DemolishChosen?.Invoke(chosen);
         }
+        else if (e.Button == MouseButtons.Left && Zoning is not null) { _zoneStart = null; _zoneStart = ZoneBox().From; }
         else if (e.Button == MouseButtons.Left) _press = e.Location;
     }
 
@@ -395,8 +423,16 @@ internal sealed class MapView : Control
     {
         base.OnMouseUp(e);
         if (e.Button == MouseButtons.Middle) _drag = null;
-        if (e.Button != MouseButtons.Left || _press is null) return;
+        if (e.Button != MouseButtons.Left) return;
         _mouse = e.Location;
+        if (_zoneStart is not null)
+        {
+            var (from, to) = ZoneBox();
+            _zoneStart = null;
+            if (Zoning is { } kind) ZoneDrawn?.Invoke(kind, from, to);
+            return;
+        }
+        if (_press is null) return;
         var box = DragBox();
         _press = null;
         if (!ModifierKeys.HasFlag(Keys.Shift)) { Selected.Clear(); SelectedBuilding = 0; }
@@ -423,7 +459,7 @@ internal sealed class MapView : Control
     protected override void OnMouseCaptureChanged(EventArgs e)
     {
         base.OnMouseCaptureChanged(e);
-        if (!Capture && MouseButtons == MouseButtons.None) _press = _drag = null;
+        if (!Capture && MouseButtons == MouseButtons.None) { _press = _drag = null; _zoneStart = null; }
     }
 
     private Rectangle BodyOf(Unit u)
@@ -454,7 +490,7 @@ internal sealed class MapView : Control
         var (x, y) = TileAt(p);
         if (World.BuildingAt(x, y) is { } b) return b;
         if (World.Inside(x, y) && World.NodeAt(x, y) != NodeKind.None) return null;
-        return World.BuildingAt(x, y + 1) is { Done: true, Kind: not BuildingKind.Farm } below ? below : null;
+        return World.BuildingAt(x, y + 1) is { Done: true } below ? below : null;
     }
 
     private (int X, int Y) TargetAt(Point p)

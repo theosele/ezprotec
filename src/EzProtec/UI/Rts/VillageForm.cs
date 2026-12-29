@@ -33,15 +33,18 @@ internal sealed class VillageForm : GuardedForm
     private bool _paused, _moved = true, _saveFailed;
     private int _quiet, _lastIdle;
 
-    private static readonly string[] Tabs = ["Construções", "Ações", "Aldeões", "Visualizador"];
-    private static readonly string[] LensNames = ["", "Solo", "Minérios", "Peixes"];
+    private static readonly string[] Tabs = ["Construções", "Ações", "Áreas", "Aldeões", "Visualizador"];
+    private static readonly string[] LensNames = ["", "Solo", "Minérios", "Peixes", "Áreas"];
+    private static readonly string[] Levels = ["Nunca", "Baixa", "Normal", "Alta"];
+    private static readonly string[] Pages = ["", "Tarefas", "Prioridades"]; // da aba Aldeões
     private static readonly string[] LensHelp =
     [
         "", "Verde: fértil. Oliva: comum.\nAmarelo: areia. Roxo: rocha, bom para minas.",
-        "Rocha: quanto mais laranja, mais metal; quanto mais cinza, mais pedra.", "Amarelo: cardumes. Azul-escuro: água funda, longe da margem.",
+        "Rocha: quanto mais laranja, mais metal; quanto mais cinza, mais pedra.", "Amarelo: cardumes. Azul-escuro: água funda.\nPescar demais em um lugar faz os peixes demorarem mais a voltar.",
+        "Arraste para marcar. Quem está livre trabalha nelas sozinho.",
     ];
     private static readonly string[] Groups = ["", "Moradia", "Produção", "Armazenamento"]; // na ordem de BuildingGroup
-    private int _tab;
+    private int _tab, _page;
     private BuildingGroup _group;
     private readonly Dictionary<BuildingKind, Bitmap> _pictures = [];
     private readonly Bitmap[] _icons = [.. Enum.GetValues<GameIcon>().Select(GameIcons.Draw)];
@@ -63,7 +66,8 @@ internal sealed class VillageForm : GuardedForm
         _map.Placed += OnPlaced;
         _map.DemolishChosen += b => { if (b.Owner == _me && b.Kind != BuildingKind.Center) Demolish(b); else Tell("Essa construção não pode ser demolida."); };
         _panel.TabChosen += OpenTab;
-        _panel.BackChosen += () => { _group = BuildingGroup.None; ShowPanels(); };
+        _map.ZoneDrawn += (kind, from, to) => Do(new RtsCommand(CommandKind.Zone, X: from.X, Y: from.Y, Arg: (int)kind, X2: to.X, Y2: to.Y));
+        _panel.BackChosen += () => { _group = BuildingGroup.None; _page = 0; ShowPanels(); };
         _map.MouseMove += (_, _) => _moved |= _map.HasTool || MouseButtons != MouseButtons.None;
         _minimap.Chosen += (x, y) => { _map.LookAt(x, y); _moved = true; };
         _timer.Tick += (_, _) => Beat();
@@ -339,13 +343,13 @@ internal sealed class VillageForm : GuardedForm
             var (title, text) = units.Count switch
             {
                 0 => (me.Name, "Arraste para escolher aldeões e clique com o botão direito em árvores, frutas ou pedras.\nF1 mostra todos os controles."),
-                1 => ("Aldeão", Describe(units[0])),
+                1 => (_world.PersonOf(units[0]).Name, Describe(units[0])),
                 _ => ($"{units.Count} aldeões", string.Join("\n", units.GroupBy(u => Describe(u).Split('\n')[0]).OrderByDescending(g => g.Count()).Take(4).Select(g => $"{g.Count()}  {g.Key}"))),
             };
-            var actions = _tab switch { 0 => BuildActions(me), 1 => GeneralActions(), 2 => WorkActions(), _ => LensActions() };
-            if (_map.ShownLens is not Lens.None and var lens && (_tab == 3 || _map.Placing is not null))
-                (title, text) = (LensNames[(int)lens], _map.LensInfo() + "\n" + LensHelp[(int)lens]);
-            _panel.Show(title, text, Tabs, _tab, _tab == 0 ? Groups[(int)_group] : "", actions);
+            var actions = _tab switch { 0 => BuildActions(me), 1 => GeneralActions(), 2 => ZoneActions(me), 3 => PeopleActions(), _ => LensActions() };
+            if (_map.ShownLens is not Lens.None and var lens && (_tab is 2 or 4 || _map.HasTool))
+                (title, text) = (LensNames[(int)lens], (_map.LensInfo() + "\n" + LensHelp[(int)lens]).Trim());
+            _panel.Show(title, text, Tabs, _tab, _tab == 0 ? Groups[(int)_group] : Pages[_page], actions);
         }
     }
 
@@ -354,6 +358,8 @@ internal sealed class VillageForm : GuardedForm
         // Clicar de novo na aba aberta volta ao começo dela.
         _tab = (tab + Tabs.Length) % Tabs.Length;
         _group = BuildingGroup.None;
+        _page = 0;
+        _map.ShowZones = _tab == 2;
         _map.SelectedBuilding = 0;
         _map.DropTool();
         _moved = true;
@@ -373,7 +379,7 @@ internal sealed class VillageForm : GuardedForm
     {
         if (_pictures.TryGetValue(kind, out var picture)) return picture;
         var sprites = new SpriteSet(1);
-        return _pictures[kind] = (kind == BuildingKind.Farm ? sprites.Farm(3) : sprites.Building(_me, kind, 0)).ToBitmap();
+        return _pictures[kind] = sprites.Building(_me, kind, 0).ToBitmap();
     }
 
     private Bitmap IconOf(GameIcon icon) => _icons[(int)icon];
@@ -392,8 +398,10 @@ internal sealed class VillageForm : GuardedForm
         [
             new("Escolher à toa", idle == 1 ? "1 aldeão" : $"{idle} aldeões", "Seleciona todos os que estão sem fazer nada. Tab vai de um em um.", idle > 0 ? null : "Ninguém está à toa.", () => Choose(u => u.Order == Order.Idle), Icon: IconOf(GameIcon.Idle)),
             new("Escolher todos", "A vila inteira", "Seleciona todos os aldeões.", null, () => Choose(_ => true), Icon: IconOf(GameIcon.Everyone)),
-            new("Parar", "Tecla X", "Os selecionados largam o que estão fazendo.", _map.Selected.Count > 0 ? null : "Selecione aldeões primeiro.",
+            new("Parar", "Tecla X", "Os selecionados largam o que estão fazendo e esperam ordens ali.", _map.Selected.Count > 0 ? null : "Selecione aldeões primeiro.",
                 () => { if (_map.Selected.Count > 0) Do(new RtsCommand(CommandKind.Stop, SelectedIds)); }, Icon: IconOf(GameIcon.Stop)),
+            new("Liberar", "Escolhem o trabalho", "Os selecionados largam o que estão fazendo e voltam a trabalhar nas áreas, conforme as prioridades.", _map.Selected.Count > 0 ? null : "Selecione aldeões primeiro.",
+                () => { if (_map.Selected.Count > 0) Do(new RtsCommand(CommandKind.Release, SelectedIds)); }, Icon: IconOf(GameIcon.Areas)),
             new("Demolir", "Clique na construção", "Remove construções. Botão direito ou Esc termina.", null, () => { _map.StartDemolishing(); _moved = true; }, Icon: IconOf(GameIcon.Demolish)),
         ];
     }
@@ -410,7 +418,63 @@ internal sealed class VillageForm : GuardedForm
         return
         [
             Of(Lens.Soil, "Onde plantar rende mais.", GameIcon.Soil), Of(Lens.Ore, "Onde pôr uma mina e o que ela dá.", GameIcon.Ore),
-            Of(Lens.Fish, "Onde há cardumes.", GameIcon.Fish),
+            Of(Lens.Fish, "Onde há cardumes.", GameIcon.Fish), Of(Lens.Zones, "Áreas marcadas.", GameIcon.Areas),
+        ];
+    }
+
+    private PanelAction[] ZoneActions(Player me)
+    {
+        PanelAction Of(string name, ZoneKind kind, string help, GameIcon icon)
+        {
+            var problem = kind == ZoneKind.Grow && me.Era < Rules.GrowEra ? $"Precisa da era {Rules.Eras[Rules.GrowEra]}." : null;
+            var count = me.Zones[(int)kind].Count;
+            return new PanelAction(name, _map.Zoning == kind ? "Arraste no mapa" : kind == ZoneKind.None ? "Desmarca casas" : count == 1 ? "1 casa" : $"{count} casas", help + " Botão direito ou Esc termina.", problem, () =>
+            {
+                if (problem is not null) { Tell(problem); return; }
+                if (_map.Zoning == kind) _map.DropTool(); else _map.StartZoning(kind);
+                _moved = true;
+                ShowPanels();
+            }, Icon: IconOf(icon));
+        }
+        return
+        [
+            Of("Cultivo", ZoneKind.Grow, "Semeiam e colhem. Cresce mais rápido em solo fértil.", GameIcon.Grow), Of("Frutas", ZoneKind.Fruit, "Colhem arbustos e pomares.", GameIcon.Food),
+            Of("Derrubada", ZoneKind.Chop, "Cortam as árvores, e as que renascerem.", GameIcon.Chop), Of("Pesca", ZoneKind.Fish, "Pescam os cardumes ao alcance da margem.", GameIcon.Fish),
+            Of("Apagar", ZoneKind.None, "Tira a marcação. A plantação se perde.", GameIcon.Erase),
+        ];
+    }
+
+    private PanelAction[] PeopleActions() => _page switch
+    {
+        1 => WorkActions(),
+        2 => PriorityActions(),
+        _ =>
+        [
+            new("Tarefas", "Ordens diretas", "Quantos cuidam de cada recurso, e mandar gente para um deles.", null, () => { _page = 1; ShowPanels(); }, Icon: IconOf(GameIcon.Everyone)),
+            new("Prioridades", "Quem está livre", "O que os aldeões livres preferem fazer.", null, () => { _page = 2; ShowPanels(); }, Icon: IconOf(GameIcon.Priority)),
+        ],
+    };
+
+    /// <summary>Dos selecionados ou, sem seleção, da vila inteira.</summary>
+    private PanelAction[] PriorityActions()
+    {
+        var units = _world.Units.FindAll(u => u.Owner == _me && (_map.Selected.Count == 0 || _map.Selected.Contains(u.Id)));
+        PanelAction Of(string name, Duty duty, GameIcon icon)
+        {
+            var levels = units.Select(u => u.PriorityOf(duty)).Distinct().ToArray();
+            void Set(int change)
+            {
+                // Níveis misturados primeiro se igualam no normal.
+                var level = levels.Length == 1 ? Math.Clamp(levels[0] + change, 0, 3) : 2;
+                Do(new RtsCommand(CommandKind.Priority, [.. units.Select(u => u.Id)], X: (int)duty, Arg: level));
+            }
+            return new PanelAction(name, levels.Length == 1 ? Levels[levels[0]] : "Variada",
+                (_map.Selected.Count == 0 ? "Vale para a vila inteira." : "Vale para os selecionados.") + " Clique aumenta e botão direito diminui.", null, () => Set(1), () => Set(-1), IconOf(icon));
+        }
+        return
+        [
+            Of("Construir", Duty.Build, GameIcon.Build), Of("Cultivar", Duty.Grow, GameIcon.Grow), Of("Frutas", Duty.Fruit, GameIcon.Food),
+            Of("Pescar", Duty.Fish, GameIcon.Fish), Of("Cortar", Duty.Chop, GameIcon.Chop), Of("Minerar", Duty.Mine, GameIcon.Mine),
         ];
     }
 
@@ -421,7 +485,7 @@ internal sealed class VillageForm : GuardedForm
         PanelAction Job(string name, NodeKind kind)
         {
             var resource = (int)Rules.Yields(kind);
-            var busy = _world.Units.FindAll(u => u.Owner == _me && (u.Wants == kind && u.Order == Order.Gather || kind == NodeKind.Berry && u.Order == Order.Farm));
+            var busy = _world.Units.FindAll(u => u.Owner == _me && (u.Wants == kind && u.Order == Order.Gather || kind == NodeKind.Berry && u.Order == Order.Tend));
             return new PanelAction(name, busy.Count == 1 ? "1 trabalhando" : $"{busy.Count} trabalhando",
                 "Clique envia os selecionados ou, sem seleção, um que esteja à toa. Botão direito tira um.",
                 _map.Selected.Count > 0 || idle.Count > 0 ? null : "Ninguém está à toa.",
@@ -458,14 +522,15 @@ internal sealed class VillageForm : GuardedForm
 
     private static string Describe(Unit u)
     {
-        var doing = u.Order switch
+        var doing = u.Returning ? "Levando para a vila" : u.Order switch
         {
-            Order.Move => "Andando", Order.Build => "Construindo", Order.Farm => "Trabalhando na roça",
-            Order.Mine when u.Returning => "Levando para a vila", Order.Mine => "Trabalhando na mina",
-            Order.Gather when u.Returning => "Levando para a vila", Order.Gather when u.Wants == NodeKind.Fish => "Pescando", Order.Gather => "Coletando " + Rules.ResourceNames[(int)Rules.Yields(u.Wants)].ToLowerInvariant(),
-            _ => "À toa",
+            Order.Move => "Andando", Order.Build => "Construindo", Order.Tend => "Cuidando da plantação", Order.Mine => "Trabalhando na mina",
+            Order.Gather when u.Wants == NodeKind.Fish => "Pescando", Order.Gather => "Coletando " + Rules.ResourceNames[(int)Rules.Yields(u.Wants)].ToLowerInvariant(),
+            _ => u.Holding ? "Esperando ordens" : "À toa",
         };
-        return u.Amount > 0 ? $"{doing}\nCarrega {u.Amount} de {Rules.ResourceNames[(int)u.Carrying].ToLowerInvariant()}" : doing;
+        if (u.Auto) doing += " por conta própria";
+        if (u.Amount > 0) doing += $"\nCarrega {u.Amount} de {Rules.ResourceNames[(int)u.Carrying].ToLowerInvariant()}";
+        return u.Hungry ? doing + "\nCom fome: trabalha na metade da velocidade" : doing;
     }
 
     private static string Price(int[] cost) => cost.Sum() == 0 ? "Grátis"
@@ -506,7 +571,6 @@ internal sealed class VillageForm : GuardedForm
         var about = b.Kind switch
         {
             BuildingKind.Mine => $"Trabalhando: {_world.WorkersOf(b)} de {Rules.MineWorkers}\nDá {_world.MetalAt(b.X, b.Y)}% metal e {100 - _world.MetalAt(b.X, b.Y)}% pedra.",
-            BuildingKind.Farm => $"{b.Spec.Help}\nNeste solo, rende {_world.FertilityAt(b.X, b.Y, b.Spec.Size)}%.",
             _ => b.Spec.Help,
         };
         _panel.Show(name, b.Done ? about : $"Em obras: {b.Work * 100 / b.Spec.Work}%\nMais aldeões terminam mais rápido.", Tabs, -1, "",
@@ -540,6 +604,7 @@ internal sealed class VillageForm : GuardedForm
             case Keys.Escape:
                 if (_map.HasTool) _map.DropTool();
                 else if (_group != BuildingGroup.None && _map.SelectedBuilding == 0) _group = BuildingGroup.None;
+                else if (_page != 0 && _map.SelectedBuilding == 0) _page = 0;
                 else if (_map.Lens != Lens.None) _map.Lens = Lens.None;
                 else if (_map.Selected.Count == 0 && _map.SelectedBuilding == 0) { Close(); return; }
                 else { _map.Selected.Clear(); _map.SelectedBuilding = 0; }
@@ -566,8 +631,8 @@ internal sealed class VillageForm : GuardedForm
         var before = _paused;
         _paused = true;
         Dialogs.Notice(this, "Botão esquerdo: escolher, ou arrastar para escolher vários\nBotão direito: mandar coletar, construir ou andar\n" +
-            "Dois cliques em um aldeão: escolher todos na tela\nSetas, WASD, borda da tela ou botão do meio: mover a câmera\nRoda do mouse: aproximar\n\n" +
-            "1 a 9: botões do painel\nQ e E: trocar de aba\nShift ao construir: colocar várias\nTab: próximo aldeão à toa\nH: voltar para o centro da vila\nX: parar\nDelete: demolir\nP: pausar\n" +
+            "Dois cliques em um aldeão: escolher todos na tela\nSetas, WASD, borda da tela ou botão do meio: mover a câmera\nRoda do mouse: aproximar\nAba Áreas: arraste para marcar; quem está livre trabalha nelas sozinho\n\n" +
+            "1 a 9: botões do painel\nQ e E: trocar de aba\nShift ao construir: colocar várias\nTab: próximo aldeão à toa\nH: voltar para o centro da vila\nX: parar e esperar ordens\nDelete: demolir\nP: pausar\n" +
             "F5: trocar o fundo pela tela de agora\nF6: passar para a outra tela\nCtrl+roda do mouse: transparência\nCtrl+N: mundo novo\nEsc: cancelar ou voltar; sem nada escolhido, fechar\n\nA vila é salva sozinha a cada minuto e ao fechar.");
         _paused = before;
         _last = _clock.Elapsed.TotalSeconds;

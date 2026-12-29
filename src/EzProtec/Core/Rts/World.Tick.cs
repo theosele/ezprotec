@@ -10,14 +10,15 @@ public sealed partial class World
         // Cada passo começa por uma unidade diferente, para o limite de buscas não prejudicar sempre as mesmas.
         for (int i = 0, n = Units.Count; i < n; i++) Advance(Units[(i + Time) % n]);
         for (var i = 0; i < Buildings.Count; i++) Advance(Buildings[i]);
-        if (Time % Rules.TicksPerSecond == 0) Regrow();
+        if (Time % Rules.TicksPerSecond == 0) { Regrow(); CheckHunger(); }
+        if (Time % 600 == 0) _unreachable.Clear();
     }
 
     private void Regrow()
     {
         _regrown.Clear();
         foreach (var (tile, when) in _changed)
-            if (when > 0 && when <= Time && _occupied[tile] == 0 && !Units.Exists(u => u.Tile == tile || (u.Walking && At(u.FromX, u.FromY) == tile)))
+            if (when > 0 && when <= Time && _occupied[tile] == 0 && (_zone[tile] & 7) != (int)ZoneKind.Grow && !Units.Exists(u => u.Tile == tile || (u.Walking && At(u.FromX, u.FromY) == tile)))
                 _regrown.Add(tile);
         if (_regrown.Count == 0) return;
         foreach (var tile in _regrown)
@@ -52,23 +53,28 @@ public sealed partial class World
     private void Advance(Unit u)
     {
         u.Working = false;
+        Eat(u);
         if (u.Walking && ++u.Step < u.StepLength) return;
         if (u.PathAt < u.Path.Count)
         {
             var next = u.Path[u.PathAt];
-            if (CanWalk(next % Size, next / Size, u.Tile)) { StepTo(u, next); u.PathAt++; return; }
+            _throughWoods = u.Squeezing;
+            var open = CanWalk(next % Size, next / Size, u.Tile);
+            _throughWoods = false;
+            if (open) { StepTo(u, next); u.PathAt++; return; }
             u.ClearPath(); // algo surgiu no caminho
         }
         switch (u.Order)
         {
+            case Order.Idle: LookForWork(u); break;
             case Order.Move:
-                if (u.Tried || u.Tile == u.Target) Give(u, Order.Idle, -1);
+                // Depois de andar, espera um pouco antes de procurar o que fazer: pode vir outra ordem.
+                if (u.Tried || u.Tile == u.Target) { Give(u, Order.Idle, -1); u.NextLook = Time + WaitAfterMove; }
                 else GoTo(u, new NearRect(u.Target % Size, u.Target / Size, 1, 0));
                 break;
             case Order.Gather when u.Returning: Deliver(u); break;
             case Order.Gather: Gather(u); break;
-            case Order.Farm when u.Returning: Deliver(u); break;
-            case Order.Farm: Farm(u); break;
+            case Order.Tend: Tend(u); break;
             case Order.Mine when u.Returning: Deliver(u); break;
             case Order.Mine: Mine(u); break;
             case Order.Build: Build(u); break;
@@ -87,9 +93,29 @@ public sealed partial class World
     private void GoTo(Unit u, NearRect goal)
     {
         if (_paths.Spent >= SearchBudget) return;
-        _paths.Find(u.Tile, ref goal, u.Path);
+        var found = Route(u, ref goal);
         u.PathAt = 0;
         u.Tried = true;
+        if (!found && u.Auto) GiveUp(u); // numa ordem direta, vai até onde der
+    }
+
+    private bool _throughWoods;
+
+    /// <summary>
+    /// As árvores renascem e podem fechar alguém na mata. Se a busca falha dentro de um espaço pequeno, tenta de novo abrindo caminho por elas.
+    /// </summary>
+    private bool Route<TGoal>(Unit u, ref TGoal goal, int maxCost = int.MaxValue) where TGoal : struct, IGoal
+    {
+        const int pocket = 300;
+        var before = _paths.Spent;
+        u.Squeezing = false;
+        if (_paths.Find(u.Tile, ref goal, u.Path, maxCost)) return true;
+        if (_paths.Spent - before > pocket) return false;
+        _throughWoods = true;
+        u.Squeezing = _paths.Find(u.Tile, ref goal, u.Path, maxCost);
+        _throughWoods = false;
+        if (!u.Squeezing) _paths.Find(u.Tile, ref goal, u.Path, maxCost); // fica com o caminho até onde dá
+        return u.Squeezing;
     }
 
     private void Gather(Unit u)
@@ -103,10 +129,11 @@ public sealed partial class World
             return;
         }
         if (!beside && !u.Tried) { GoTo(u, new NearRect(tx, ty, 1, 1)); return; }
+        if (u.Auto) { Rest(u); return; }
         // Acabou, ou não dá para chegar nele: passa para o mais próximo do mesmo tipo.
         if (_paths.Spent >= SearchBudget) return;
         var goal = new NearNode(this, u.Wants);
-        if (u.Wants != NodeKind.None && _paths.Find(u.Tile, ref goal, u.Path, AutoGatherRange))
+        if (u.Wants != NodeKind.None && Route(u, ref goal, AutoGatherRange))
         {
             u.Target = goal.Found;
             u.PathAt = 0;
@@ -119,29 +146,6 @@ public sealed partial class World
         u.Target = -1;
         u.Wants = NodeKind.None;
         if (u.Amount > 0) u.Returning = true; else Rest(u);
-    }
-
-    private void Farm(Unit u)
-    {
-        if (FindBuilding(u.Target) is not { Done: true } farm) { Rest(u); return; }
-        // Trabalha andando pela roça, só pelo visual.
-        var spot = At(farm.X + (Time / 80 + u.Id) % 2, farm.Y + (Time / 160 + u.Id) % 2);
-        if (!farm.Contains(u.X, u.Y))
-        {
-            if (u.Tried) { Rest(u); return; }
-            GoTo(u, new NearRect(farm.X, farm.Y, farm.Spec.Size, 0));
-        }
-        else if (u.Tile != spot && u.Work == 0) { u.Tried = false; StepTo(u, spot); }
-        else Collect(u, Resource.Food, Rules.FarmTicks(Players[u.Owner].Workshop, FertilityAt(farm.X, farm.Y, farm.Spec.Size)), -1);
-    }
-
-    /// <summary>Média do solo embaixo da roça, em porcentagem.</summary>
-    public int FertilityAt(int x, int y, int size)
-    {
-        var sum = 0;
-        for (var j = 0; j < size; j++)
-            for (var i = 0; i < size; i++) if (Inside(x + i, y + j)) sum += Rules.Fertility(GroundAt(x + i, y + j));
-        return sum / (size * size);
     }
 
     private void Mine(Unit u)
@@ -168,7 +172,7 @@ public sealed partial class World
         if (u.Carrying != resource || u.Amount == 0) { u.Carrying = resource; u.Amount = 0; }
         if (u.Amount < Rules.Capacity)
         {
-            if (++u.Work < ticks) return;
+            if (!Toils(u) || ++u.Work < ticks) return;
             u.Work = 0;
             u.Amount++;
             if (node >= 0) Take(node);
@@ -180,8 +184,18 @@ public sealed partial class World
     {
         _changed[tile] = 0;
         if (--_amounts[tile] > 0) return;
-        if (Rules.RegrowTicks(_kinds[tile]) is > 0 and var wait) _changed[tile] = Time + wait;
+        if (Rules.RegrowTicks(_kinds[tile]) is > 0 and var wait) _changed[tile] = Time + (_kinds[tile] == NodeKind.Fish ? wait * (4 + Math.Min(12, EmptyShoals(tile))) / 4 : wait);
         MapVersion++;
+    }
+
+    /// <summary>Quantos cardumes vizinhos estão esgotados: quanto mais, mais os peixes demoram a voltar.</summary>
+    private int EmptyShoals(int tile)
+    {
+        var empty = 0;
+        for (var y = Math.Max(0, tile / Size - 6); y <= Math.Min(Size - 1, tile / Size + 6); y++)
+            for (var x = Math.Max(0, tile % Size - 6); x <= Math.Min(Size - 1, tile % Size + 6); x++)
+                if (At(x, y) != tile && _kinds[At(x, y)] == NodeKind.Fish && _amounts[At(x, y)] == 0) empty++;
+        return empty;
     }
 
     /// <summary>Esgota a casa, para os testes.</summary>
@@ -196,12 +210,12 @@ public sealed partial class World
             u.Amount = 0;
             u.Returning = false;
             u.ClearPath();
-            if (u.Target < 0) Rest(u);
+            if (u.Target < 0 || u.Auto) Rest(u);
             return;
         }
         if (_paths.Spent >= SearchBudget) return;
-        if (!u.Tried && _paths.Find(u.Tile, ref goal, u.Path)) { u.PathAt = 0; u.Tried = true; }
-        else Give(u, Order.Idle, -1); // cercado, sem ter onde entregar
+        if (!u.Tried && Route(u, ref goal)) { u.PathAt = 0; u.Tried = true; }
+        else { Give(u, Order.Idle, -1); u.NextLook = Time + 10 * LookEvery; } // cercado, sem ter onde entregar
     }
 
     private void Build(Unit u)
@@ -210,24 +224,25 @@ public sealed partial class World
         var goal = new NearRect(site.X, site.Y, site.Spec.Size, 1);
         if (!goal.Reached(u.X, u.Y))
         {
-            if (u.Tried) Give(u, Order.Idle, -1); else GoTo(u, goal);
+            if (u.Tried) { Give(u, Order.Idle, -1); u.NextLook = Time + WaitAfterMove; } else GoTo(u, goal);
             return;
         }
         u.Working = true;
         u.Tried = false;
-        site.Work++;
+        if (Toils(u)) site.Work++;
         if (!site.Done) return;
         MapVersion++;
         Recount();
         Notices.Add((site.Owner, $"{site.Spec.Name}: construção pronta."));
     }
 
-    /// <summary>Terminada a obra: trabalha na roça ou na mina, ajuda em outra obra próxima ou volta ao que coletava.</summary>
+    /// <summary>Terminada a obra: trabalha na mina, ajuda em outra obra próxima ou volta ao que coletava.</summary>
     private void AfterBuilding(Unit u)
     {
-        if (FindBuilding(u.Target) is { Kind: BuildingKind.Farm or BuildingKind.Mine } place && place.Owner == u.Owner && HasRoom(place, u))
+        if (u.Auto) { Rest(u); return; }
+        if (FindBuilding(u.Target) is { Kind: BuildingKind.Mine } mine && mine.Owner == u.Owner && HasRoom(mine, u))
         {
-            Give(u, place.Kind == BuildingKind.Farm ? Order.Farm : Order.Mine, place.Id);
+            Give(u, Order.Mine, mine.Id);
             return;
         }
         Building? next = null;
@@ -238,10 +253,14 @@ public sealed partial class World
         else Rest(u);
     }
 
-    /// <summary>Volta ao recurso que coletava antes, se houver; senão, fica à toa.</summary>
-    private static void Rest(Unit u)
+    /// <summary>Volta ao recurso que coletava por ordem, se houver; senão, fica livre e já procura o que fazer.</summary>
+    private void Rest(Unit u)
     {
-        if (u.Wants != NodeKind.None) Give(u, Order.Gather, u.Tile);
-        else Give(u, Order.Idle, -1);
+        if (u.Wants != NodeKind.None && !u.Auto) { Give(u, Order.Gather, u.Tile); return; }
+        Give(u, Order.Idle, -1);
+        u.Wants = NodeKind.None;
+        u.Auto = false;
+        u.NextLook = 0;
+        LookForWork(u);
     }
 }

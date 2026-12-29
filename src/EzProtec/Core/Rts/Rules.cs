@@ -4,16 +4,21 @@ public enum Resource : byte { Food, Wood, Stone, Metal }
 public enum NodeKind : byte { None, Tree, Berry, Stone, Metal, Fruit, Fish }
 /// <summary>Os três últimos são água; no vau dá para andar, mas não construir.</summary>
 public enum Ground : byte { Common, Fertile, Sand, Rock, Ford, Shallow, Deep }
-public enum Order : byte { Idle, Move, Gather, Farm, Build, Mine }
-public enum BuildingKind : byte { Center, Hut, Storage, Farm, House, Workshop, Mine }
-public enum CommandKind : byte { Order, Stop, Place, Train, CancelTrain, Rally, Demolish, Advance, Work }
+public enum Order : byte { Idle, Move, Gather, Tend, Build, Mine }
+public enum BuildingKind : byte { Center, Hut, Storage, House, Workshop, Mine }
+public enum CommandKind : byte { Order, Stop, Place, Train, CancelTrain, Rally, Demolish, Advance, Work, Zone, Priority, Release }
+public enum ZoneKind : byte { None, Grow, Fruit, Chop, Fish }
+/// <summary>Tarefas que um aldeão livre escolhe sozinho.</summary>
+public enum Duty : byte { Build, Grow, Fruit, Fish, Chop, Mine }
 public enum BuildingGroup : byte { None, Housing, Production, Storage }
 
 /// <summary>
 /// Tudo o que um jogador pode fazer passa por aqui; a tela nunca altera o mundo diretamente.
 /// <paramref name="Arg"/> é o id da construção; em <see cref="CommandKind.Place"/>, o tipo dela; em <see cref="CommandKind.Work"/>, o <see cref="NodeKind"/>.
+/// Em <see cref="CommandKind.Zone"/>, o <see cref="ZoneKind"/>, com None para apagar, e a área vai até <paramref name="X2"/>, <paramref name="Y2"/>.
+/// Em <see cref="CommandKind.Priority"/>, o nível, de 0 (nunca) a 3 (alta), e <paramref name="X"/> é a <see cref="Duty"/>.
 /// </summary>
-public sealed record RtsCommand(CommandKind Kind, int[]? Units = null, int X = 0, int Y = 0, int Arg = 0);
+public sealed record RtsCommand(CommandKind Kind, int[]? Units = null, int X = 0, int Y = 0, int Arg = 0, int X2 = 0, int Y2 = 0);
 
 public sealed record BuildingSpec(BuildingGroup Group, string Name, string Help, int Size, int Work, int Room, int Era, bool DropOff, params int[] Cost);
 
@@ -37,7 +42,6 @@ public static class Rules
         new(BuildingGroup.None, "Fogueira", "O coração da vila. Cria aldeões e recebe recursos.", 3, 1, 5, 0, true, 0, 0, 0, 0),
         new(BuildingGroup.Housing, "Cabana", "Abriga mais 4 aldeões.", 2, 120, 4, 0, false, 0, 30, 0, 0),
         new(BuildingGroup.Storage, "Depósito", "Recebe recursos. Construa perto de árvores e pedras.", 2, 120, 0, 0, true, 0, 40, 0, 0),
-        new(BuildingGroup.Production, "Roça", "Comida que não acaba. Trabalha um aldeão por vez.", 2, 100, 0, 1, false, 0, 50, 0, 0),
         new(BuildingGroup.Housing, "Casa", "Abriga mais 8 aldeões.", 2, 200, 8, 1, false, 0, 50, 30, 0),
         new(BuildingGroup.Production, "Oficina", "Todos os aldeões coletam mais rápido.", 3, 300, 0, 1, false, 0, 80, 60, 20),
         new(BuildingGroup.Production, "Mina", "Pedra e metal que não acabam, até 4 aldeões. Só em solo rochoso.", 2, 250, 0, 0, false, 0, 60, 0, 0),
@@ -76,5 +80,14 @@ public static class Rules
 
     /// <summary>Quanto a terra rende para plantar, em porcentagem.</summary>
     public static int Fertility(Ground ground) => ground switch { Ground.Fertile => 150, Ground.Common => 100, Ground.Sand => 50, _ => 0 };
-    public static int FarmTicks(bool workshop, int fertility) => (workshop ? 1050 : 1500) / Math.Max(25, fertility);
+    public static int GrowTicks(int fertility) => 90_000 / Math.Max(25, fertility);
+    public const int SowTicks = 20, HarvestTicks = 20, CropYield = 5, GrowEra = 1, MaxZoneTiles = 1500;
+
+    /// <summary>Uma refeição (1 de comida) a cada tanto; sem ela, a fome começa a pesar um pouco depois.</summary>
+    public const int MealTicks = 200, HungryTicks = 400;
+
+    public const int Builders = 3, DutyCount = 6;
+
+    public static readonly string[] MenNames = ["Bento", "Caio", "Davi", "Elias", "Fábio", "Gil", "Heitor", "Ivo", "João", "Leo", "Mauro", "Nilo", "Otto", "Pedro", "Raul", "Saulo", "Tomás", "Ubirajara", "Vitor", "Zeca"];
+    public static readonly string[] WomenNames = ["Alice", "Bia", "Clara", "Dora", "Elisa", "Flora", "Gabi", "Helena", "Iara", "Júlia", "Lia", "Marta", "Nina", "Olívia", "Paula", "Rita", "Sara", "Teresa", "Vera", "Zilda"];
 }

@@ -15,6 +15,10 @@ public sealed class Player(string key, string name, int spotX, int spotY)
     public int Room { get; internal set; }
     public bool Workshop { get; internal set; }
     internal List<Building> DropOffs { get; } = [];
+    /// <summary>Alguém da vila está com fome.</summary>
+    public bool Starving { get; internal set; }
+    /// <summary>Casas marcadas, por <see cref="ZoneKind"/>.</summary>
+    public List<int>[] Zones { get; } = [[], [], [], [], []];
 
     public bool CanPay(int[] cost)
     {
@@ -58,7 +62,7 @@ public sealed class Unit
     public int StepLength { get; internal set; }
 
     public Order Order { get; internal set; }
-    /// <summary>Casa (mover e coletar) ou id da construção (roça e obra).</summary>
+    /// <summary>Casa (mover e coletar) ou id da construção (obra e mina).</summary>
     public int Target { get; internal set; } = -1;
     /// <summary>O que estava coletando, para voltar a isso depois de uma obra.</summary>
     public NodeKind Wants { get; internal set; }
@@ -66,6 +70,19 @@ public sealed class Unit
     public int Amount { get; internal set; }
     public bool Returning { get; internal set; }
     public int Work { get; internal set; }
+
+    /// <summary>Passos desde a última refeição.</summary>
+    public int Hunger { get; internal set; }
+    public bool Hungry => Hunger >= Rules.HungryTicks;
+    /// <summary>O trabalho atual foi escolha dele, e não uma ordem.</summary>
+    public bool Auto { get; internal set; }
+    /// <summary>Mandado parar: fica ali até nova ordem.</summary>
+    public bool Holding { get; internal set; }
+
+    /// <summary>Dois bits por <see cref="Duty"/>. De início, construir é alta e o resto, normal.</summary>
+    internal int Priorities = 0xAAB;
+    public int PriorityOf(Duty duty) => Priorities >> (int)duty * 2 & 3;
+    internal int NextLook;
 
     internal readonly List<int> Path = [];
     internal int PathAt;
@@ -77,7 +94,9 @@ public sealed class Unit
     public bool Working { get; internal set; }
 
     internal int Tile => World.At(X, Y);
-    internal void ClearPath() { Path.Clear(); PathAt = 0; Tried = false; }
+    /// <summary>O caminho atual atravessa o mato, porque ele estava cercado.</summary>
+    internal bool Squeezing;
+    internal void ClearPath() { Path.Clear(); PathAt = 0; Tried = Squeezing = false; }
 }
 
 /// <summary>
@@ -143,7 +162,7 @@ public sealed partial class World
     public NodeKind SproutAt(int x, int y)
     {
         var tile = At(x, y);
-        return _amounts[tile] == 0 && _kinds[tile] is (NodeKind.Tree or NodeKind.Berry) && _occupied[tile] == 0 && _changed.TryGetValue(tile, out var when)
+        return _amounts[tile] == 0 && _kinds[tile] is (NodeKind.Tree or NodeKind.Berry) && _occupied[tile] == 0 && ZoneAt(x, y) != ZoneKind.Grow && _changed.TryGetValue(tile, out var when)
             && when > 0 && when - Time < Rules.RegrowTicks(_kinds[tile]) / 2 ? _kinds[tile] : NodeKind.None;
     }
 
@@ -156,9 +175,9 @@ public sealed partial class World
     {
         if (!Inside(x, y)) return false;
         var tile = At(x, y);
-        if (_amounts[tile] > 0 || _kinds[tile] == NodeKind.Fruit || _ground[tile] >= Ground.Shallow) return false;
+        if ((_amounts[tile] > 0 && !(_throughWoods && _kinds[tile] is (NodeKind.Tree or NodeKind.Berry))) || _kinds[tile] == NodeKind.Fruit || _ground[tile] >= Ground.Shallow) return false;
         var id = _occupied[tile];
-        return id == 0 || _byId[id].Kind == BuildingKind.Farm || (leaving >= 0 && _occupied[leaving] == id);
+        return id == 0 || (leaving >= 0 && _occupied[leaving] == id);
     }
 
     /// <summary>
@@ -176,7 +195,7 @@ public sealed partial class World
                 var tile = At(tx, ty);
                 var ground = _ground[tile];
                 if ((_amounts[tile] > 0 || _kinds[tile] == NodeKind.Fruit || ground >= Ground.Ford
-                        || (kind == BuildingKind.Mine && ground != Ground.Rock) || (kind == BuildingKind.Farm && ground == Ground.Rock)) && tx >= x && ty >= y && tx < x + spec.Size && ty < y + spec.Size) return false;
+                        || (kind == BuildingKind.Mine && ground != Ground.Rock)) && tx >= x && ty >= y && tx < x + spec.Size && ty < y + spec.Size) return false;
             }
         return true;
     }
@@ -215,7 +234,7 @@ public sealed partial class World
         Buildings.Add(b);
         _byId[b.Id] = b;
         for (var y = b.Y; y < b.Y + b.Spec.Size; y++)
-            for (var x = b.X; x < b.X + b.Spec.Size; x++) _occupied[At(x, y)] = b.Id;
+            for (var x = b.X; x < b.X + b.Spec.Size; x++) { SetZone(At(x, y), 0, ZoneKind.None); _occupied[At(x, y)] = b.Id; }
         MapVersion++;
         return b;
     }
@@ -253,7 +272,7 @@ public sealed partial class World
                 if (!at.Contains(x, y) && CanWalk(x, y)) free.Add((x, y));
         if (free.Count == 0) return false;
         var (sx, sy) = free[Players[at.Owner].Units % Math.Min(free.Count, at.Spec.Size + 2)];
-        var unit = new Unit { Id = _nextId++, Owner = at.Owner, X = sx, Y = sy, FromX = sx, FromY = sy };
+        var unit = new Unit { Id = _nextId++, Owner = at.Owner, X = sx, Y = sy, FromX = sx, FromY = sy, Hunger = _nextId * 37 % Rules.MealTicks };
         Units.Add(unit);
         Players[at.Owner].Units++;
         if (at.Rally >= 0) OrderTo([unit], at.Rally % Size, at.Rally / Size);
@@ -269,13 +288,23 @@ public sealed partial class World
         var p = Players[player];
         var units = c.Units is { Length: > 0 and <= Rules.MaxUnits } ids ? Units.FindAll(u => u.Owner == player && ids.Contains(u.Id)) : [];
         var building = FindBuilding(c.Arg) is { } found && found.Owner == player ? found : null;
+        if (c.Kind is CommandKind.Order or CommandKind.Stop or CommandKind.Work or CommandKind.Release)
+            foreach (var u in units) Obey(u);
         switch (c.Kind)
         {
+            case CommandKind.Zone when Inside(c.X, c.Y) && Inside(c.X2, c.Y2) && c.Arg is >= 0 and <= (int)ZoneKind.Fish:
+                return DrawZone(player, (ZoneKind)c.Arg, c.X, c.Y, c.X2, c.Y2);
+            case CommandKind.Priority when c.X is >= 0 and < Rules.DutyCount && c.Arg is >= 0 and <= 3:
+                foreach (var u in units) u.Priorities = u.Priorities & ~(3 << c.X * 2) | c.Arg << c.X * 2;
+                return null;
+            case CommandKind.Release:
+                foreach (var u in units) { Give(u, Order.Idle, -1); u.Wants = NodeKind.None; u.NextLook = 0; }
+                return null;
             case CommandKind.Order when Inside(c.X, c.Y):
                 OrderTo(units, c.X, c.Y);
                 return null;
             case CommandKind.Stop:
-                foreach (var u in units) { Give(u, Order.Idle, -1); u.Wants = NodeKind.None; }
+                foreach (var u in units) { Give(u, Order.Idle, -1); u.Wants = NodeKind.None; u.Holding = true; }
                 return null;
             case CommandKind.Work when c.Arg is > 0 and <= (int)NodeKind.Fish:
                 if (units.Count == 0) return "Ninguém disponível.";
@@ -292,10 +321,9 @@ public sealed partial class World
                 if (!p.CanPay(Rules.Of(kind).Cost)) return "Faltam recursos.";
                 p.Pay(Rules.Of(kind).Cost);
                 var site = AddBuilding(new Building { Id = _nextId++, Owner = player, Kind = kind, X = c.X, Y = c.Y });
-                foreach (var u in units) Give(u, Order.Build, site.Id);
-                if (kind != BuildingKind.Farm)
-                    foreach (var u in Units)
-                        if (u.Order == Order.Idle && site.Contains(u.X, u.Y)) Give(u, Order.Move, FreeNear(site.X, site.Y + site.Spec.Size, 0));
+                foreach (var u in units) { Obey(u); Give(u, Order.Build, site.Id); }
+                foreach (var u in Units)
+                    if (u.Order == Order.Idle && site.Contains(u.X, u.Y)) Give(u, Order.Move, FreeNear(site.X, site.Y + site.Spec.Size, 0));
                 return null;
             case CommandKind.Train when building is { Kind: BuildingKind.Center }:
                 if (building.Queue >= Rules.MaxQueue) return "A fila está cheia.";
@@ -339,11 +367,6 @@ public sealed partial class World
                 u.Wants = Rules.Job(node);
             }
             else if (building is { Done: false } && building.Owner == u.Owner) Give(u, Order.Build, building.Id);
-            else if (building is { Kind: BuildingKind.Farm } && building.Owner == u.Owner && HasRoom(building, u))
-            {
-                Give(u, Order.Farm, building.Id);
-                u.Wants = NodeKind.None;
-            }
             else if (building is { Kind: BuildingKind.Mine } && building.Owner == u.Owner && HasRoom(building, u))
             {
                 Give(u, Order.Mine, building.Id);
@@ -360,6 +383,13 @@ public sealed partial class World
                 u.Wants = NodeKind.None;
             }
         }
+    }
+
+    /// <summary>Uma ordem direta sempre vence o trabalho escolhido por ele.</summary>
+    private static void Obey(Unit u)
+    {
+        if (u.Auto) u.Wants = NodeKind.None;
+        u.Auto = u.Holding = false;
     }
 
     private static void Give(Unit u, Order order, int target)
@@ -381,9 +411,9 @@ public sealed partial class World
         return At(Math.Clamp(x, 0, Size - 1), Math.Clamp(y, 0, Size - 1));
     }
 
-    /// <summary>Roças e minas têm um limite de trabalhadores.</summary>
+    /// <summary>As minas têm um limite de trabalhadores.</summary>
     private bool HasRoom(Building b, Unit worker) =>
-        Units.Count(u => u != worker && u.Order is (Order.Farm or Order.Mine) && u.Target == b.Id) < (b.Kind == BuildingKind.Mine ? Rules.MineWorkers : 1);
+        Units.Count(u => u != worker && u.Order == Order.Mine && u.Target == b.Id) < Rules.MineWorkers;
 
-    public int WorkersOf(Building b) => Units.Count(u => u.Order is (Order.Farm or Order.Mine) && u.Target == b.Id);
+    public int WorkersOf(Building b) => Units.Count(u => u.Order == Order.Mine && u.Target == b.Id);
 }

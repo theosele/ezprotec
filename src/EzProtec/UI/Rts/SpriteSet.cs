@@ -23,7 +23,10 @@ internal sealed class SpriteSet
     public readonly Sprite Bush, Ring;
     /// <summary>[jogador][tipo]; a fogueira é o tipo 0 e o centro da aldeia, o último.</summary>
     private readonly Sprite?[,] _buildings;
-    private readonly Sprite?[,,] _villagers;
+    /// <summary>Criados quando aparecem; esvaziado se passar do limite, para o zoom de perto não encher a memória.</summary>
+    private readonly Dictionary<int, Sprite> _villagers = [];
+    private const int VillagerBytes = 16 << 20;
+    public readonly Sprite Hungry;
     private readonly Sprite[] _sites;
     private readonly Sprite[] _crops;
 
@@ -45,9 +48,9 @@ internal sealed class SpriteSet
         _water = Big([.. from deep in (bool[])[false, true] from i in Enumerable.Range(0, 4) from edges in Enumerable.Range(0, 16) select Water(deep, i, edges)]);
         Ring = SelectionRing().Enlarge(scale);
         _sites = Big(Site(2), Site(3));
-        _crops = Big(Field(0), Field(1), Field(2), Field(3));
+        _crops = Big([.. from stage in Enumerable.Range(0, 4) select Crop(stage)]);
+        Hungry = HungerMark().Enlarge(scale);
         _buildings = new Sprite?[Teams.Length, Rules.BuildingCount + 1];
-        _villagers = new Sprite?[Teams.Length, 8, 2];
     }
 
     // Os que dependem da cor do jogador são criados só quando aparecem.
@@ -63,17 +66,19 @@ internal sealed class SpriteSet
     public Sprite WaterAt(bool deep, int look, int edges) => _water[(deep ? 64 : 0) + look % 4 * 16 + edges];
 
     public Sprite Site(BuildingKind kind) => _sites[Rules.Of(kind).Size - 2];
-    /// <param name="stage">0 terra, 3 maduro.</param>
-    public Sprite Farm(int stage) => _crops[stage];
+    /// <param name="stage">0 semeado, 3 maduro.</param>
+    public Sprite CropOf(int stage) => _crops[stage];
 
     public enum Pose { Stand, WalkA, WalkB, WorkA, WorkB, LoadStand, LoadA, LoadB }
 
-    public Sprite Villager(int owner, Pose pose, bool left)
+    public Sprite Villager(int owner, Person who, Pose pose, bool left)
     {
-        ref var sprite = ref _villagers[owner, (int)pose, left ? 1 : 0];
-        if (sprite is not null) return sprite;
-        var drawn = Person(Teams[owner], pose);
-        return sprite = (left ? drawn.Flip() : drawn).Enlarge(Scale);
+        var key = ((((((owner * 8 + (int)pose) * 2 + (left ? 1 : 0)) * Person.Skins + who.Skin) * Person.Hairs + who.Hair) * 3 + who.Length) * 2 + (who.Woman ? 1 : 0)) * 2 + (who.Beard ? 1 : 0);
+        if (_villagers.TryGetValue(key, out var sprite)) return sprite;
+        var drawn = Villager(Teams[owner], who, pose);
+        sprite = (left ? drawn.Flip() : drawn).Enlarge(Scale);
+        if (_villagers.Count * sprite.Pixels.Length * 4 > VillagerBytes) _villagers.Clear();
+        return _villagers[key] = sprite;
     }
 
     // ---------- Natureza ----------
@@ -253,7 +258,7 @@ internal sealed class SpriteSet
         BuildingKind.House => House(team),
         BuildingKind.Workshop => Workshop(team),
         BuildingKind.Mine => Mine(team),
-        _ => Field(0),
+        _ => throw new ArgumentOutOfRangeException(nameof(kind)),
     };
 
     private static void Flag(PixelCanvas c, int x, int y, uint[] team)
@@ -393,20 +398,30 @@ internal sealed class SpriteSet
         return c.Outline().Shadow(25, 56, 24, 3).Done(1, 23);
     }
 
-    private static Sprite Field(int stage)
+    /// <summary>Uma casa plantada: terra em sulcos e o que já cresceu nela.</summary>
+    private static Sprite Crop(int stage)
     {
-        var c = new PixelCanvas(32, 28);
-        c.Box(1, 5, 30, 22, 0x7A4E33);
-        for (var y = 6; y < 27; y += 4) { c.Box(1, y, 30, 2, 0x94633F); c.Box(1, y + 2, 30, 1, 0x5C3828); }
-        if (stage > 0)
-            for (var y = 7; y < 27; y += 4)
-                for (var x = 3 + y % 8 / 4; x < 30; x += 3)
-                {
-                    c.Box(x, y - stage, 1, stage + 1, stage == 3 ? 0xD9A94Cu : Leaves[1]);
-                    c.Dot(x + 1, y - stage + 1, stage == 3 ? 0xF7DE7Eu : Leaves[0]);
-                    if (stage == 3) c.Dot(x, y - 4, 0xF7DE7E);
-                }
-        return c.Outline().Done(0, 4);
+        var c = new PixelCanvas(16, 18);
+        c.Box(0, 6, 16, 12, 0x7A4E33);
+        for (var y = 7; y < 18; y += 4) { c.Box(0, y, 16, 1, 0x94633F); c.Box(0, y + 2, 16, 1, 0x5C3828); }
+        for (var y = 9; y < 18; y += 4)
+            for (var x = 1 + y % 8 / 4; x < 16; x += 3)
+            {
+                if (stage == 0) { c.Dot(x, y - 1, 0xD9C08A); continue; }
+                c.Box(x, y - stage, 1, stage + 1, stage == 3 ? 0xD9A94Cu : Leaves[1]);
+                c.Dot(x + 1, y - stage + 1, stage == 3 ? 0xF7DE7Eu : Leaves[0]);
+                if (stage == 3) c.Dot(x, y - 4, 0xF7DE7E);
+            }
+        return c.Done(0, 6);
+    }
+
+    /// <summary>Balão com uma coxinha, sobre a cabeça de quem está com fome.</summary>
+    private static Sprite HungerMark()
+    {
+        var c = new PixelCanvas(11, 11);
+        c.Ball(5.5, 5, 4.5, 4, 0xFFFFFF); c.Dot(5, 9, 0xFFFFFF);
+        c.Ball(5, 4.5, 2.4, 2.2, 0xD98A4A, 0xA85A2A); c.Dot(7, 6, 0xF4E6D0); c.Dot(8, 7, 0xD8C8B0);
+        return c.Outline().Done(-3, 21);
     }
 
     /// <summary>Canteiro de obras: terra batida, estacas e tábuas.</summary>
@@ -423,14 +438,15 @@ internal sealed class SpriteSet
 
     // ---------- Aldeão ----------
 
-    private static readonly string[] Head =
+    private static readonly uint[][] SkinTones = [[0xF7D3B0, 0xD6A07C], [0xF2C49B, 0xC98F6B], [0xDDA577, 0xB07A52], [0xB97F56, 0x8F5C3C], [0x8E5B3E, 0x6B4230], [0x6A4231, 0x4C2E24]];
+    private static readonly uint[] HairTones = [0x2A2026, 0x4A2F24, 0x6B3F2A, 0xA5622F, 0xE0B45C, 0xB9B4B0];
+
+    // De perfil, olhando para a direita: h cabelo, s pele, S pele na sombra, e olho.
+    private static readonly string[][] Heads =
     [
-        "...hhhh...",
-        "..hhhhhh..",
-        "..hhsssh..",
-        "..hsesse..",
-        "..sssssS..",
-        "...ssSS...",
+        ["...hhhh...", "..hhhhhh..", "..hsssss..", "..ssesse..", "..sssssS..", "...ssSS..."],
+        ["...hhhh...", "..hhhhhh..", "..hhsssh..", "..hsesse..", "..hssssS..", "...ssSS..."],
+        ["...hhhh...", "..hhhhhhh.", ".hhhsssh..", ".hhsesse..", ".hhssssS..", ".hhssSS..."],
     ];
     private static readonly string[] Body =
     [
@@ -441,31 +457,36 @@ internal sealed class SpriteSet
         "..attttb..",
     ];
 
-    private static Sprite Person(uint[] team, Pose pose)
+    private static Sprite Villager(uint[] team, Person who, Pose pose)
     {
         var c = new PixelCanvas(18, 20);
+        var skin = SkinTones[who.Skin];
+        var hair = HairTones[who.Hair];
         uint Tone(char ch) => ch switch
         {
-            'h' => 0x6B3F2A, 's' => 0xF2C49B, 'S' => 0xC98F6B, 'e' => 0x2A1B22, 'a' => team[0], 't' => team[1], 'b' => team[2], 'k' => 0x5A3A28, _ => 0x4A3428,
+            'h' => hair, 's' => skin[0], 'S' => skin[1], 'e' => 0x2A1B22, 'a' => team[0], 't' => team[1], 'b' => team[2], _ => 0x5A3A28,
         };
         var load = pose >= Pose.LoadStand;
         var step = pose switch { Pose.WalkA or Pose.LoadA => 1, Pose.WalkB or Pose.LoadB => 2, _ => 0 };
         var bob = step == 1 ? 1 : 0;
         // Pernas: juntas, ou uma à frente da outra.
-        c.Box(6 + (step == 2 ? -1 : 0), 15, 2, step == 1 ? 2 : 3, 0x4A3428);
-        c.Box(10 + (step == 1 ? 1 : 0), 15, 2, step == 2 ? 2 : 3, 0x35242A);
+        c.Box(6 + (step == 2 ? -1 : 0), 15, 2, step == 1 ? 2 : 3, who.Woman ? skin[1] : 0x4A3428);
+        c.Box(10 + (step == 1 ? 1 : 0), 15, 2, step == 2 ? 2 : 3, who.Woman ? skin[1] : 0x35242A);
         c.Text(4, 10 - bob, Body, Tone);
-        c.Text(4, 4 - bob, Head, Tone);
+        if (who.Woman) { c.Box(5, 14 - bob, 8, 2, team[1]); c.Box(5, 14 - bob, 2, 2, team[0]); c.Box(11, 14 - bob, 2, 2, team[2]); } // vestido
+        c.Text(4, 4 - bob, Heads[who.Length], Tone);
+        if (who.Length == 2) c.Box(5, 10 - bob, 2, 3, hair);
+        if (who.Beard) { c.Box(7, 8 - bob, 5, 1, hair); c.Box(8, 9 - bob, 3, 1, hair); }
         if (load) { c.Ball(4.5, 9.5 - bob, 3.2, 3.8, 0xF1DFB4, 0xD6B983, 0xA98A5A); c.Dot(4, 6 - bob, 0x8D6A48); }
         if (pose == Pose.WorkA)
         {
             // Ferramenta erguida.
-            c.Box(13, 3, 1, 9, Wood[0]); c.Box(12, 2, 4, 2, Grey[1]); c.Dot(12, 2, Grey[0]); c.Box(12, 9, 2, 2, 0xF2C49B);
+            c.Box(13, 3, 1, 9, Wood[0]); c.Box(12, 2, 4, 2, Grey[1]); c.Dot(12, 2, Grey[0]); c.Box(12, 9, 2, 2, skin[0]);
         }
         else if (pose == Pose.WorkB)
         {
             for (var i = 0; i < 5; i++) c.Dot(12 + i / 2 + 1, 12 + i / 2, Wood[0]);
-            c.Box(13, 13, 3, 1, Wood[0]); c.Box(15, 12, 2, 4, Grey[1]); c.Dot(15, 12, Grey[0]); c.Box(12, 11, 2, 2, 0xF2C49B);
+            c.Box(13, 13, 3, 1, Wood[0]); c.Box(15, 12, 2, 4, Grey[1]); c.Dot(15, 12, Grey[0]); c.Box(12, 11, 2, 2, skin[0]);
         }
         return c.Outline().Shadow(9, 18, 5, 1.8).Done(1, 9);
     }
