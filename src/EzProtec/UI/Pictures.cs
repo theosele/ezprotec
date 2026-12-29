@@ -1,7 +1,5 @@
-using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
-using System.Text;
 using EzProtec.Core;
 using EzProtec.Security;
 
@@ -12,6 +10,7 @@ internal static class Pictures
 {
     /// <summary>Até aqui a imagem é baixada sozinha e aparece na conversa; acima, é tratada como arquivo.</summary>
     public const long MaxPreview = 10 * 1024 * 1024;
+    private const long MaxLocal = 50 * 1024 * 1024;
     private const long MaxPixels = 50_000_000;
 
     public static bool CanPreview(Attachment file) => file.IsImage && file.Size <= MaxPreview;
@@ -23,11 +22,35 @@ internal static class Pictures
         {
             using var data = new MemoryStream();
             foreach (var chunk in store.ReadFile(file)) data.Write(chunk);
+            return Decode(data, max);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or CryptographicException) { return null; }
+    }
+
+    /// <summary>Imagem escolhida neste computador, com os mesmos cuidados das recebidas.</summary>
+    public static Bitmap? LoadFile(string path, Size max)
+    {
+        try
+        {
+            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (file.Length > MaxLocal) return null;
+            using var data = new MemoryStream();
+            file.CopyTo(data);
+            return Decode(data, max);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    /// <returns>Null se o conteúdo não for uma imagem aceitável.</returns>
+    public static Bitmap? Decode(MemoryStream data, Size max, long maxPixels = MaxPixels)
+    {
+        try
+        {
             if (!HasKnownHeader(data.GetBuffer().AsSpan(0, (int)data.Length))) return null;
             data.Position = 0;
             // Sem validar, só o cabeçalho é lido: dá para recusar uma imagem gigante antes de ocupar a memória.
             using var image = Image.FromStream(data, false, false);
-            if ((long)image.Width * image.Height > MaxPixels) return null;
+            if ((long)image.Width * image.Height > maxPixels) return null;
             Rotate(image);
             var scale = Math.Min(1, Math.Min((double)max.Width / image.Width, (double)max.Height / image.Height));
             var bitmap = new Bitmap(Math.Max(1, (int)(image.Width * scale)), Math.Max(1, (int)(image.Height * scale)));
@@ -37,8 +60,7 @@ internal static class Pictures
             g.DrawImage(image, 0, 0, bitmap.Width, bitmap.Height);
             return bitmap;
         }
-        catch (Exception e) when (e is ArgumentException or ExternalException or OutOfMemoryException or IOException
-            or UnauthorizedAccessException or CryptographicException) { return null; }
+        catch (Exception e) when (e is ArgumentException or ExternalException or OutOfMemoryException or IOException) { return null; }
     }
 
     private static bool HasKnownHeader(ReadOnlySpan<byte> data) =>
@@ -53,43 +75,6 @@ internal static class Pictures
         var turn = value[0] switch { 3 => RotateFlipType.Rotate180FlipNone, 6 => RotateFlipType.Rotate90FlipNone, 8 => RotateFlipType.Rotate270FlipNone, _ => RotateFlipType.RotateNoneFlipNone };
         if (turn != RotateFlipType.RotateNoneFlipNone) image.RotateFlip(turn);
     }
-
-    /// <summary>
-    /// A imagem no formato aceito pela caixa de texto da conversa. Ela ignora PNG e JPEG, então os pontos
-    /// vão dentro de um metarquivo do Windows (WMF) com um único comando: desenhar o bitmap.
-    /// </summary>
-    public static string ToRtf(Bitmap bitmap, int dpi)
-    {
-        int width = bitmap.Width, height = bitmap.Height, stride = (width * 3 + 3) & ~3;
-        var pixels = new byte[stride * height];
-        var data = bitmap.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
-        try
-        {
-            for (var y = 0; y < height; y++) // de baixo para cima, como manda o formato
-                Marshal.Copy(data.Scan0 + y * data.Stride, pixels, (height - 1 - y) * stride, width * 3);
-        }
-        finally { bitmap.UnlockBits(data); }
-
-        using var wmf = new MemoryStream();
-        using var w = new BinaryWriter(wmf);
-        void Shorts(params ReadOnlySpan<int> values) { foreach (var v in values) w.Write((short)v); }
-        var drawWords = 3 + 11 + (40 + pixels.Length) / 2;
-        Shorts(1, 9, 0x300); w.Write(9 + 4 + 5 + 5 + drawWords + 3); Shorts(0); w.Write(drawWords); Shorts(0);
-        w.Write(4); Shorts(0x0103, 8);             // SetMapMode: a escala é a do espaço reservado no texto
-        w.Write(5); Shorts(0x020B, 0, 0);          // SetWindowOrg
-        w.Write(5); Shorts(0x020C, height, width); // SetWindowExt
-        w.Write(drawWords); Shorts(0x0F43); w.Write(0x00CC0020); // StretchDIBits, cópia simples
-        Shorts(0, height, width, 0, 0, height, width, 0, 0);
-        w.Write(40); w.Write(width); w.Write(height); Shorts(1, 24); w.Write(0); w.Write(pixels.Length); w.Write(0L); w.Write(0L);
-        w.Write(pixels);
-        w.Write(3); Shorts(0);
-        w.Flush();
-
-        int Units(int size, int perInch) => (int)((long)size * perInch / dpi);
-        return new StringBuilder(@"{\rtf1{\pict\wmetafile8")
-            .Append($@"\picw{Units(width, 2540)}\pich{Units(height, 2540)}\picwgoal{Units(width, 1440)}\pichgoal{Units(height, 1440)} ")
-            .Append(Convert.ToHexStringLower(wmf.GetBuffer().AsSpan(0, (int)wmf.Length))).Append("}}").ToString();
-    }
 }
 
 /// <summary>Imagem ampliada, em janela protegida.</summary>
@@ -103,7 +88,9 @@ internal sealed class PictureForm : GuardedForm
         StartPosition = FormStartPosition.CenterScreen;
         KeyPreview = true;
         KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape) Close(); };
-        Controls.Add(new PictureBox { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom, Image = bitmap, BackColor = Color.FromArgb(32, 32, 32) });
+        Controls.Add(new PictureBox { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom, Image = bitmap, BackColor = Color.FromArgb(24, 26, 26) });
         FormClosed += (_, _) => bitmap.Dispose();
     }
+
+    protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Theme.Frame(this); }
 }

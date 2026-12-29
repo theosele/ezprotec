@@ -7,7 +7,7 @@ namespace EzProtec.UI;
 /// <summary>Grupos e atualização pelo GitHub.</summary>
 internal sealed partial class MainForm
 {
-    private Group? SelectedGroup => SelectedId is { } id ? _store.FindGroup(id) : null;
+    private Group? SelectedGroup => _menuId is { } id ? _store.FindGroup(id) : null;
 
     private bool IsMine(Group group) => _store.IsActive(group) && group.Owner == _store.Identity.Id;
 
@@ -18,23 +18,21 @@ internal sealed partial class MainForm
         catch (InvalidOperationException e) { Dialogs.Notice(this, e.Message); }
     }
 
-    /// <summary>Edição, para o dono; para os outros, a lista de quem participa.</summary>
-    private void ShowGroup(IWin32Window owner, string id)
+    private void EditGroup(IWin32Window owner, string id)
     {
-        if (_store.FindGroup(id) is not { } group || !_store.IsActive(group)) return;
-        if (IsMine(group))
-        {
-            if (Dialogs.EditGroup(owner, _store, _node, group) is { } edit) _node.UpdateGroup(id, edit.Name, edit.People);
-            return;
-        }
-        Dialogs.Notice(owner, $"Participantes de {group.Name}:\n\n" + string.Join("\n", group.Members.Select(m =>
-            _store.NameOf(m.Id, group) + (m.Id == group.Owner ? " (criou o grupo)" : m.Id == _store.Identity.Id ? " (você)" : ""))));
+        if (_store.FindGroup(id) is not { } group || !IsMine(group)) return;
+        if (Dialogs.EditGroup(owner, _store, _node, group) is { } edit) _node.UpdateGroup(id, edit.Name, edit.People);
     }
 
-    private void LeaveGroup(Group group, string question, string yes)
+    private void LeaveGroup(Group group)
     {
+        var (question, yes) = IsMine(group) ? ("Encerrar o grupo para todos e apagar a conversa deste computador?", "Encerrar")
+            : _store.IsActive(group) ? ("Sair do grupo e apagar a conversa deste computador?", "Sair")
+            : ("Remover o grupo da lista e apagar a conversa deste computador?", "Remover");
         if (!Dialogs.Confirm(this, $"{group.Name}\n\n{question} Não é possível desfazer.", yes)) return;
-        if (_chats.TryGetValue(group.Id, out var chat)) chat.Close();
+        if (_open == group.Id) CloseChat();
+        Discard(group.Id);
+        _last.Remove(group.Id);
         _node.LeaveGroup(group.Id);
         RefreshList();
     }
@@ -82,7 +80,7 @@ internal sealed partial class MainForm
             if (Environment.TickCount64 >= _nextCheck) CheckUpdate(false);
         }
         else if (!_installing && !Visible && !_node.Transferring && !_browser.Busy
-            && Application.OpenForms.Cast<Form>().All(f => f == this)) InstallUpdate(true);
+            && !_chats.Values.Any(c => c.HasDraft) && Application.OpenForms.Cast<Form>().All(f => f == this)) InstallUpdate(true);
     }
 
     private async void CheckUpdate(bool asked)

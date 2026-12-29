@@ -233,6 +233,7 @@ public sealed partial class ChatNode : IDisposable
             _waitingSince.TryRemove(id, out _);
             ContactChanged?.Invoke(id);
             _ = PingLoop(link, linkStop.Token);
+            _ = SendPhotoAsync(link);
             _ = FlushAsync(id);
 
             while (true) await HandleAsync(id, link, await ReceiveAsync(channel, linkStop.Token));
@@ -300,6 +301,9 @@ public sealed partial class ChatNode : IDisposable
             case "pong" when e.Id is { Length: > 0 and <= 64 } && e.Text is { Length: <= 16 }
                     && e.Data is (null or { Length: <= 16 }):
                 PongReceived?.Invoke(id, new PongPacket(e.Id!, e.Text!, e.Data));
+                break;
+            case "photo" when e.Bytes is null or { Length: <= MaxPhoto }:
+                PhotoReceived?.Invoke(id, e.Bytes ?? []);
                 break;
             case "hello":
                 _store.Upsert(id, e.Text ?? "", null);
