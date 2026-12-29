@@ -1,7 +1,7 @@
 namespace EzProtec.UI.Rts;
 
 /// <summary>Os quatro primeiros na ordem de <see cref="Core.Rts.Resource"/>.</summary>
-internal enum GameIcon { Food, Wood, Stone, Metal, People, Idle, Everyone, Stop, Demolish, NewPerson, LessPerson, NextEra }
+internal enum GameIcon { Food, Wood, Stone, Metal, People, Idle, Everyone, Stop, Demolish, NewPerson, LessPerson, NextEra, Fish, Mine, Soil, Ore }
 
 /// <summary>Ícones das barras, desenhados por código como o resto.</summary>
 internal static class GameIcons
@@ -55,6 +55,23 @@ internal static class GameIcons
                 break;
             case GameIcon.NextEra:
                 c.Taper(8, 1, 6, 0.6, 6.5, (_, j) => j < 3 ? 0xFFF0B0u : 0xF2B33Du); c.Box(6, 7, 4, 7, 0xC08428); c.Box(6, 7, 1, 7, 0xF2B33D);
+                break;
+            case GameIcon.Fish:
+                c.Ball(6.5, 8, 5, 3.4, 0xF7C98A, 0xE3A15B, 0xB56B35);
+                for (var i = 0; i < 4; i++) c.Box(11 + i, 8 - i, 1, i * 2 + 1, i < 2 ? 0xE3A15Bu : 0xB56B35u);
+                c.Dot(4, 7, 0x2A1B22); c.Box(7, 7, 1, 3, 0xB56B35);
+                break;
+            case GameIcon.Mine:
+                for (var i = 0; i < 10; i++) { c.Dot(3 + i, 13 - i, 0x8E5A36); c.Dot(4 + i, 13 - i, 0xB98050); }
+                for (var i = 0; i < 7; i++) { c.Dot(5 + i, 2 + i * i / 12, 0xD9DCE0); c.Dot(13 - i * i / 12, 4 + i, 0xA9AFB8); c.Dot(5 + i, 3 + i * i / 12, 0xA9AFB8); c.Dot(12 - i * i / 12, 4 + i, 0x7B828F); }
+                break;
+            case GameIcon.Soil:
+                c.Box(2, 8, 12, 6, 0x7A4E33); c.Box(2, 8, 12, 1, 0x63B03E); c.Box(4, 10, 2, 1, 0x94633F); c.Box(9, 12, 2, 1, 0x94633F);
+                c.Box(7, 4, 1, 4, 0x3C8A38); c.Box(4, 3, 3, 2, 0x9BD655); c.Box(8, 2, 3, 2, 0x63B03E);
+                break;
+            case GameIcon.Ore:
+                c.Ball(8, 9, 6, 5, 0xD9DCE0, 0xA9AFB8, 0x7B828F, 0x565C6B);
+                foreach (var (x, y) in ((int, int)[])[(5, 7), (9, 6), (8, 10), (11, 9)]) { c.Box(x, y, 2, 2, 0xF2B33D); c.Dot(x, y, 0xFFF0B0); }
                 break;
         }
         return c.Outline().Done().ToBitmap();

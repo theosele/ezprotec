@@ -1,9 +1,11 @@
 namespace EzProtec.Core.Rts;
 
 public enum Resource : byte { Food, Wood, Stone, Metal }
-public enum NodeKind : byte { None, Tree, Berry, Stone, Metal }
-public enum Order : byte { Idle, Move, Gather, Farm, Build }
-public enum BuildingKind : byte { Center, Hut, Storage, Farm, House, Workshop }
+public enum NodeKind : byte { None, Tree, Berry, Stone, Metal, Fruit, Fish }
+/// <summary>Os três últimos são água; no vau dá para andar, mas não construir.</summary>
+public enum Ground : byte { Common, Fertile, Sand, Rock, Ford, Shallow, Deep }
+public enum Order : byte { Idle, Move, Gather, Farm, Build, Mine }
+public enum BuildingKind : byte { Center, Hut, Storage, Farm, House, Workshop, Mine }
 public enum CommandKind : byte { Order, Stop, Place, Train, CancelTrain, Rally, Demolish, Advance, Work }
 public enum BuildingGroup : byte { None, Housing, Production, Storage }
 
@@ -38,6 +40,7 @@ public static class Rules
         new(BuildingGroup.Production, "Roça", "Comida que não acaba. Trabalha um aldeão por vez.", 2, 100, 0, 1, false, 0, 50, 0, 0),
         new(BuildingGroup.Housing, "Casa", "Abriga mais 8 aldeões.", 2, 200, 8, 1, false, 0, 50, 30, 0),
         new(BuildingGroup.Production, "Oficina", "Todos os aldeões coletam mais rápido.", 3, 300, 0, 1, false, 0, 80, 60, 20),
+        new(BuildingGroup.Production, "Mina", "Pedra e metal que não acabam, até 4 aldeões. Só em solo rochoso.", 2, 250, 0, 0, false, 0, 60, 0, 0),
     ];
 
     public static BuildingSpec Of(BuildingKind kind) => Buildings[(int)kind];
@@ -45,23 +48,33 @@ public static class Rules
 
     public static Resource Yields(NodeKind kind) => kind switch
     {
-        NodeKind.Berry => Resource.Food, NodeKind.Stone => Resource.Stone, NodeKind.Metal => Resource.Metal, _ => Resource.Wood,
+        NodeKind.Berry or NodeKind.Fruit or NodeKind.Fish => Resource.Food, NodeKind.Stone => Resource.Stone, NodeKind.Metal => Resource.Metal, _ => Resource.Wood,
     };
 
     public static int FullAmount(NodeKind kind) => kind switch
     {
-        NodeKind.Tree => 40, NodeKind.Berry => 60, NodeKind.Stone => 150, NodeKind.Metal => 120, _ => 0,
+        NodeKind.Tree => 40, NodeKind.Berry => 60, NodeKind.Stone => 150, NodeKind.Metal => 120, NodeKind.Fruit => 50, NodeKind.Fish => 60, _ => 0,
     };
 
     /// <summary>Tempo até nascer de novo depois de acabar; 0 para o que não volta.</summary>
     public static int RegrowTicks(NodeKind kind) => kind switch
     {
-        NodeKind.Tree => 240 * TicksPerSecond, NodeKind.Berry => 120 * TicksPerSecond, _ => 0,
+        NodeKind.Tree => 240 * TicksPerSecond, NodeKind.Berry => 120 * TicksPerSecond, NodeKind.Fruit => 90 * TicksPerSecond, NodeKind.Fish => 150 * TicksPerSecond, _ => 0,
     };
 
     /// <summary>Passos para colher uma unidade.</summary>
     public static int GatherTicks(Resource resource, bool workshop) =>
         (resource switch { Resource.Food => 10, Resource.Wood => 10, Resource.Stone => 13, _ => 15 }) * (workshop ? 7 : 10) / 10;
 
-    public static int FarmTicks(bool workshop) => workshop ? 11 : 15;
+    /// <summary>Arbustos e árvores de fruta são a mesma tarefa: quem termina um segue para o outro.</summary>
+    public static NodeKind Job(NodeKind kind) => kind == NodeKind.Fruit ? NodeKind.Berry : kind;
+
+    public const int MineWorkers = 4;
+    public static int MineTicks(bool workshop) => workshop ? 13 : 18;
+
+    public static readonly string[] GroundNames = ["Solo comum", "Solo fértil", "Areia", "Rocha", "Vau: dá para atravessar", "Água rasa", "Água funda"];
+
+    /// <summary>Quanto a terra rende para plantar, em porcentagem.</summary>
+    public static int Fertility(Ground ground) => ground switch { Ground.Fertile => 150, Ground.Common => 100, Ground.Sand => 50, _ => 0 };
+    public static int FarmTicks(bool workshop, int fertility) => (workshop ? 1050 : 1500) / Math.Max(25, fertility);
 }

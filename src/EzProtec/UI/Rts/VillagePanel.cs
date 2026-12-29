@@ -266,20 +266,21 @@ internal sealed class Minimap : VillageControl
     private readonly Bitmap _land = new(World.Size, World.Size);
     private World? _world;
     private int _version = -1;
+    private Lens _lens;
     private RectangleF _view;
 
     /// <summary>Casa do mapa escolhida.</summary>
     public event Action<float, float>? Chosen;
 
-    public void Show(World world, RectangleF view)
+    public void Show(World world, RectangleF view, Lens lens)
     {
-        if (world != _world || _version != world.MapVersion)
+        if (world != _world || _version != world.MapVersion || lens != _lens)
         {
-            (_world, _version) = (world, world.MapVersion);
+            (_world, _version, _lens) = (world, world.MapVersion, lens);
             DrawLand(world);
         }
         _view = view;
-        ShowIfChanged(HashCode.Combine(_version, (int)(view.X * 256), (int)(view.Y * 256), view.Width, world.Time / 10));
+        ShowIfChanged(HashCode.Combine(_version, lens, (int)(view.X * 256), (int)(view.Y * 256), view.Width, world.Time / 10));
     }
 
     private unsafe void DrawLand(World world)
@@ -289,9 +290,13 @@ internal sealed class Minimap : VillageControl
         {
             var row = new Span<uint>((byte*)data.Scan0 + y * data.Stride, World.Size);
             for (var x = 0; x < World.Size; x++)
-                row[x] = PixelCanvas.Soften(0xFF000000 | (world.BuildingAt(x, y) is { } b ? SpriteSet.Teams[b.Owner][1] : world.NodeAt(x, y) switch
+                row[x] = MapView.LensColor(world, _lens, x, y) is > 0 and var paint && world.BuildingAt(x, y) is null ? 0xFF000000 | paint : PixelCanvas.Soften(0xFF000000 | (world.BuildingAt(x, y) is { } b ? SpriteSet.Teams[b.Owner][1] : world.NodeAt(x, y) switch
                 {
-                    NodeKind.Tree => 0x2F6B3Au, NodeKind.Berry => 0xE8436Au, NodeKind.Stone => 0xC4C9D0u, NodeKind.Metal => 0xF2B33Du, _ => 0x7C9A5Eu,
+                    NodeKind.Tree => 0x2F6B3Au, NodeKind.Berry => 0xE8436Au, NodeKind.Stone => 0xC4C9D0u, NodeKind.Metal => 0xF2B33Du, NodeKind.Fruit => 0xF08A2Cu,
+                    _ => world.GroundAt(x, y) switch
+                    {
+                        Ground.Fertile => 0x5F8F45u, Ground.Sand => 0xD8C486u, Ground.Rock => 0x8C8F98u, Ground.Ford => 0x9CC9D6u, Ground.Shallow => 0x4C98C4u, Ground.Deep => 0x2F6C9Fu, _ => 0x7C9A5Eu,
+                    },
                 }));
         }
         _land.UnlockBits(data);

@@ -18,7 +18,8 @@ internal sealed class SpriteSet
     ];
 
     public readonly int Scale;
-    public readonly Sprite[] Trees, Sprouts, Berries, Stones, Metals, Fire, Tufts;
+    public readonly Sprite[] Trees, Sprouts, Berries, Stones, Metals, Fire, Tufts, Fruits, Fish;
+    private readonly Sprite[] _soils, _water;
     public readonly Sprite Bush, Ring;
     /// <summary>[jogador][tipo]; a fogueira é o tipo 0 e o centro da aldeia, o último.</summary>
     private readonly Sprite?[,] _buildings;
@@ -38,6 +39,10 @@ internal sealed class SpriteSet
         Metals = Big(Rocks(0, true), Rocks(1, true));
         Fire = Big(Flames(0), Flames(1), Flames(2));
         Tufts = Big(Tuft(0), Tuft(1), Tuft(2));
+        Fruits = Big(FruitTree(false), FruitTree(true));
+        Fish = Big(Shoal(0), Shoal(1));
+        _soils = Big([.. from ground in Enumerable.Range((int)Ground.Fertile, 4) from i in Enumerable.Range(0, 4) select Soil((Ground)ground, i)]);
+        _water = Big([.. from deep in (bool[])[false, true] from i in Enumerable.Range(0, 4) from edges in Enumerable.Range(0, 16) select Water(deep, i, edges)]);
         Ring = SelectionRing().Enlarge(scale);
         _sites = Big(Site(2), Site(3));
         _crops = Big(Field(0), Field(1), Field(2), Field(3));
@@ -51,6 +56,11 @@ internal sealed class SpriteSet
         var index = kind == BuildingKind.Center && era > 0 ? Rules.BuildingCount : (int)kind;
         return _buildings[owner, index] ??= Draw(kind, era, Teams[owner]).Enlarge(Scale);
     }
+
+    /// <summary>Textura discreta do chão, do fértil ao vau. O comum não tem: mostra só o fundo.</summary>
+    public Sprite SoilAt(Ground ground, int look) => _soils[((int)ground - 1) * 4 + look % 4];
+    /// <param name="edges">Lados onde essa água termina: 1 cima, 2 baixo, 4 esquerda, 8 direita.</param>
+    public Sprite WaterAt(bool deep, int look, int edges) => _water[(deep ? 64 : 0) + look % 4 * 16 + edges];
 
     public Sprite Site(BuildingKind kind) => _sites[Rules.Of(kind).Size - 2];
     /// <param name="stage">0 terra, 3 maduro.</param>
@@ -123,6 +133,82 @@ internal sealed class SpriteSet
         return c.Done();
     }
 
+    private static bool Chance(int x, int y, int salt, int percent) => MapGenerator.Hash((uint)salt, x, y) % 100 < percent;
+
+    private static Sprite Soil(Ground ground, int variant)
+    {
+        const uint alpha = 0xB0000000;
+        var p = new uint[TileWidth * TileHeight];
+        void Dot(int x, int y, uint color) => p[y * TileWidth + x] = PixelCanvas.Soften(color);
+        var salt = (int)ground * 10 + variant;
+        for (var y = 0; y < TileHeight; y++)
+            for (var x = 0; x < TileWidth; x++)
+                if (ground == Ground.Ford) Dot(x, y, 0x70000000 | (Chance(x, y, salt, 8) ? 0xBFE3EEu : 0x5FA9CCu));
+                else if (ground == Ground.Sand && Chance(x, y, salt, 26)) Dot(x, y, alpha | (Chance(y, x, salt, 60) ? 0xEBD59Au : 0xC9AE6Eu));
+                else if (ground == Ground.Fertile && Chance(x, y, salt, 9)) Dot(x, y, alpha | (Chance(y, x, salt, 65) ? 0x5E3F2Au : 0x5E9A3Eu));
+                else if (ground == Ground.Rock && Chance(x, y, salt, 9)) Dot(x, y, alpha | (Chance(y, x, salt, 50) ? 0x8E95A2u : 0x646B7Au));
+        // Pedrinhas: soltas na rocha, de apoio no vau.
+        if (ground is Ground.Rock or Ground.Ford)
+            for (var i = 0; i < (ground == Ground.Ford ? 3 : variant % 3); i++)
+            {
+                int x = 1 + i * 5 + (int)(MapGenerator.Hash(77, salt, i) % 3), y = 1 + (int)(MapGenerator.Hash(78, salt, i) % 8);
+                Dot(x, y, 0xFFD0D4DA); Dot(x + 1, y, 0xFFA9AFB8); Dot(x + 2, y, 0xFFA9AFB8);
+                Dot(x, y + 1, 0xFFA9AFB8); Dot(x + 1, y + 1, 0xFF7B828F); Dot(x + 2, y + 1, 0xFF565C6B);
+            }
+        return new Sprite(TileWidth, TileHeight, p);
+    }
+
+    /// <summary>Água um pouco transparente, com espuma e cantos redondos na margem; a funda se mistura com a rasa.</summary>
+    private static Sprite Water(bool deep, int variant, int edges)
+    {
+        const uint alpha = 0xC8000000;
+        var p = new uint[TileWidth * TileHeight];
+        for (var y = 0; y < TileHeight; y++)
+            for (var x = 0; x < TileWidth; x++)
+            {
+                // Distância até a margem em cada direção; longe se não há margem ali.
+                int v = Math.Min((edges & 1) != 0 ? y : 9, (edges & 2) != 0 ? TileHeight - 1 - y : 9);
+                int h = Math.Min((edges & 4) != 0 ? x : 9, (edges & 8) != 0 ? TileWidth - 1 - x : 9);
+                var near = v < 5 && h < 5 ? Math.Min(Math.Min(v, h), v + h - 3) : Math.Min(v, h);
+                uint color;
+                if (deep) color = near < 1 || near < 3 && (x + y) % 2 == 0 ? 0x4C98C4u : 0x2F6C9Fu;
+                else if (near < 0) continue;
+                else color = near == 0 ? 0xCBEAF0u : near == 1 && Chance(x, y, 5, 50) ? 0x86C3DBu : 0x4C98C4u;
+                p[y * TileWidth + x] = PixelCanvas.Soften(alpha | color);
+            }
+        // Ondinhas em metade dos quadros: trocar de quadro faz a água cintilar.
+        if (variant % 2 == 0)
+            for (var i = 0; i < 4; i++) p[(3 + variant * 2) * TileWidth + 4 + variant * 2 + i] = PixelCanvas.Soften(alpha | (deep ? 0x5B9CC6u : 0x9AD0E4u));
+        return new Sprite(TileWidth, TileHeight, p);
+    }
+
+    /// <summary>Peixes vistos de cima, logo abaixo da superfície.</summary>
+    private static Sprite Shoal(int frame)
+    {
+        var c = new PixelCanvas(16, 12);
+        void One(int x, int y, bool left)
+        {
+            for (var i = 0; i < 5; i++) c.Dot(left ? x + i : x + 4 - i, y, i == 0 ? 0xF4F8FAu : 0xE3A15Bu);
+            for (var i = 1; i < 4; i++) c.Dot(left ? x + i : x + 4 - i, y + 1, 0xB56B35);
+            c.Dot(left ? x + 6 : x - 2, y - 1 + frame, 0xE3A15B); c.Dot(left ? x + 5 : x - 1, y, 0xB56B35); c.Dot(left ? x + 6 : x - 2, y + 1, 0xB56B35);
+        }
+        One(2 + frame, 3, true); One(8 - frame, 8, false);
+        return c.Done();
+    }
+
+    private static Sprite FruitTree(bool full)
+    {
+        var c = new PixelCanvas(20, 24);
+        c.Box(9, 15, 3, 6, Wood[1]); c.Box(9, 15, 1, 6, Wood[0]); c.Box(11, 15, 1, 6, Wood[2]);
+        c.Ball(10, 10, 8, 6, 0x8FCB62, 0x5BA34A, 0x377A3E); c.Ball(10, 6.5, 6, 4.5, 0xB4E07A, 0x8FCB62, 0x5BA34A);
+        if (full)
+            foreach (var (x, y) in ((int, int)[])[(5, 8), (9, 5), (13, 7), (7, 12), (11, 10), (15, 11), (3, 11), (12, 13)])
+            {
+                c.Dot(x, y, 0xFFC45A); c.Dot(x + 1, y, 0xF08A2C); c.Dot(x, y + 1, 0xF08A2C); c.Dot(x + 1, y + 1, 0xB4561C);
+            }
+        return c.Outline().Shadow(10, 20.5, 7, 2.5).Done(2, 11);
+    }
+
     private static Sprite SelectionRing()
     {
         var c = new PixelCanvas(16, 9);
@@ -166,6 +252,7 @@ internal sealed class SpriteSet
         BuildingKind.Storage => Storage(team),
         BuildingKind.House => House(team),
         BuildingKind.Workshop => Workshop(team),
+        BuildingKind.Mine => Mine(team),
         _ => Field(0),
     };
 
@@ -255,6 +342,20 @@ internal sealed class SpriteSet
         c.Box(24, 1, 4, 9, Grey[1]); c.Box(27, 1, 1, 9, Grey[3]); c.Box(24, 1, 4, 1, Grey[0]);
         c.Taper(17, 4, 16, 10, 15.5, (x, j) => j == 0 ? team[0] : j % 4 == 3 ? team[2] : (x + j / 4 * 2) % 4 == 0 ? team[2] : x < 12 ? team[0] : team[1]);
         return c.Outline().Shadow(17, 34, 15, 3).Done(1, 13);
+    }
+
+    /// <summary>Morro de pedra com a entrada escorada em madeira e um carrinho de minério.</summary>
+    private static Sprite Mine(uint[] team)
+    {
+        var c = new PixelCanvas(34, 36);
+        c.Ball(10, 22, 9, 10, Grey); c.Ball(24, 23, 9, 9.5, Grey); c.Ball(17, 15, 10.5, 11, Grey); c.Ball(17, 26, 14, 7, Grey[1], Grey[2], Grey[3]);
+        foreach (var (x, y) in ((int, int)[])[(9, 13), (22, 10), (26, 20), (5, 22)]) { c.Box(x, y, 2, 2, 0xF2B33D); c.Dot(x, y, 0xFFF0B0); c.Dot(x + 1, y + 1, 0xA86A1C); }
+        c.Box(11, 19, 12, 14, 0x241A22);
+        c.Box(10, 18, 2, 15, Wood[0]); c.Box(22, 18, 2, 15, Wood[2]); c.Box(8, 16, 18, 3, Wood[1]); c.Box(8, 16, 18, 1, Wood[0]);
+        c.Box(14, 19, 6, 3, team[1]); c.Box(14, 19, 6, 1, team[0]);
+        c.Box(13, 27, 9, 4, Grey[2]); c.Box(13, 27, 9, 1, Grey[0]); c.Ball(17.5, 26, 3.6, 2, 0xF2C86B, 0xC08428);
+        c.Box(14, 31, 2, 2, 0x35242A); c.Box(19, 31, 2, 2, 0x35242A);
+        return c.Outline().Shadow(17, 32, 15.5, 3).Done(1, 11);
     }
 
     private static Sprite Workshop(uint[] team)

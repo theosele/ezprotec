@@ -69,6 +69,8 @@ public sealed partial class World
             case Order.Gather: Gather(u); break;
             case Order.Farm when u.Returning: Deliver(u); break;
             case Order.Farm: Farm(u); break;
+            case Order.Mine when u.Returning: Deliver(u); break;
+            case Order.Mine: Mine(u); break;
             case Order.Build: Build(u); break;
         }
     }
@@ -95,7 +97,7 @@ public sealed partial class World
         if (u.Target < 0) { Rest(u); return; }
         int tx = u.Target % Size, ty = u.Target / Size;
         var beside = Math.Max(Math.Abs(tx - u.X), Math.Abs(ty - u.Y)) <= 1;
-        if (beside && NodeAt(u.Target) == u.Wants && u.Wants != NodeKind.None)
+        if (beside && Rules.Job(NodeAt(u.Target)) == u.Wants && u.Wants != NodeKind.None)
         {
             Collect(u, Rules.Yields(u.Wants), Rules.GatherTicks(Rules.Yields(u.Wants), Players[u.Owner].Workshop), u.Target);
             return;
@@ -112,7 +114,7 @@ public sealed partial class World
             u.Work = 0;
             return;
         }
-        if (u.Wants != NodeKind.None) Notices.Add((u.Owner, $"{Rules.ResourceNames[(int)Rules.Yields(u.Wants)]}: não há mais por perto."));
+        if (u.Wants != NodeKind.None) Notices.Add((u.Owner, $"{(u.Wants == NodeKind.Fish ? "Peixe" : Rules.ResourceNames[(int)Rules.Yields(u.Wants)])}: não há mais por perto."));
         u.ClearPath();
         u.Target = -1;
         u.Wants = NodeKind.None;
@@ -130,7 +132,32 @@ public sealed partial class World
             GoTo(u, new NearRect(farm.X, farm.Y, farm.Spec.Size, 0));
         }
         else if (u.Tile != spot && u.Work == 0) { u.Tried = false; StepTo(u, spot); }
-        else Collect(u, Resource.Food, Rules.FarmTicks(Players[u.Owner].Workshop), -1);
+        else Collect(u, Resource.Food, Rules.FarmTicks(Players[u.Owner].Workshop, FertilityAt(farm.X, farm.Y, farm.Spec.Size)), -1);
+    }
+
+    /// <summary>Média do solo embaixo da roça, em porcentagem.</summary>
+    public int FertilityAt(int x, int y, int size)
+    {
+        var sum = 0;
+        for (var j = 0; j < size; j++)
+            for (var i = 0; i < size; i++) if (Inside(x + i, y + j)) sum += Rules.Fertility(GroundAt(x + i, y + j));
+        return sum / (size * size);
+    }
+
+    private void Mine(Unit u)
+    {
+        if (FindBuilding(u.Target) is not { Done: true } mine) { Rest(u); return; }
+        var goal = new NearRect(mine.X, mine.Y, mine.Spec.Size, 1);
+        if (!goal.Reached(u.X, u.Y))
+        {
+            if (u.Tried) Rest(u); else GoTo(u, goal);
+            return;
+        }
+        // Cada viagem traz uma coisa só, sorteada conforme o veio.
+        var resource = u.Amount > 0 && u.Carrying is (Resource.Stone or Resource.Metal) ? u.Carrying
+            : MapGenerator.Hash(Seed, u.Id, Time) % 100 < MetalAt(mine.X, mine.Y) ? Resource.Metal : Resource.Stone;
+        if (u.Amount == 0 && u.Work > 0) resource = u.Carrying; // já começou a tirar
+        Collect(u, resource, Rules.MineTicks(Players[u.Owner].Workshop), -1);
     }
 
     /// <param name="node">Casa de onde sai o recurso, ou -1 se não acaba.</param>
@@ -138,7 +165,7 @@ public sealed partial class World
     {
         u.Working = true;
         u.Tried = false;
-        if (u.Carrying != resource) { u.Carrying = resource; u.Amount = 0; }
+        if (u.Carrying != resource || u.Amount == 0) { u.Carrying = resource; u.Amount = 0; }
         if (u.Amount < Rules.Capacity)
         {
             if (++u.Work < ticks) return;
@@ -195,12 +222,12 @@ public sealed partial class World
         Notices.Add((site.Owner, $"{site.Spec.Name}: construção pronta."));
     }
 
-    /// <summary>Terminada a obra: planta na roça, ajuda em outra obra próxima ou volta ao que coletava.</summary>
+    /// <summary>Terminada a obra: trabalha na roça ou na mina, ajuda em outra obra próxima ou volta ao que coletava.</summary>
     private void AfterBuilding(Unit u)
     {
-        if (FindBuilding(u.Target) is { Kind: BuildingKind.Farm } farm && farm.Owner == u.Owner && FarmIsFree(farm, u))
+        if (FindBuilding(u.Target) is { Kind: BuildingKind.Farm or BuildingKind.Mine } place && place.Owner == u.Owner && HasRoom(place, u))
         {
-            Give(u, Order.Farm, farm.Id);
+            Give(u, place.Kind == BuildingKind.Farm ? Order.Farm : Order.Mine, place.Id);
             return;
         }
         Building? next = null;

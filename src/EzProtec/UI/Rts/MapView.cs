@@ -2,6 +2,9 @@ using EzProtec.Core.Rts;
 
 namespace EzProtec.UI.Rts;
 
+/// <summary>O que o visualizador pinta por cima do mapa.</summary>
+internal enum Lens { None, Soil, Ore, Fish }
+
 /// <summary>O mapa: câmera, seleção e desenho. Não muda o mundo; só avisa o que o jogador pediu.</summary>
 internal sealed class MapView : Control
 {
@@ -15,6 +18,7 @@ internal sealed class MapView : Control
     private Point? _press, _drag;
     private Point _mouse;
     private bool _stale = true;
+    private (World?, int, int, int, Lens, int, int) _ground; // com o que o chão guardado foi desenhado
 
     public World World = null!;
     public int Me;
@@ -27,6 +31,10 @@ internal sealed class MapView : Control
     public BuildingKind? Placing { get; private set; }
     /// <summary>O próximo clique escolhe o que demolir.</summary>
     public bool Demolishing { get; private set; }
+    /// <summary>Escolhido na aba Visualizador.</summary>
+    public Lens Lens;
+    /// <summary>O que está pintado agora: posicionar uma roça ou mina já mostra o solo que interessa.</summary>
+    public Lens ShownLens => Placing switch { BuildingKind.Farm => Lens.Soil, BuildingKind.Mine => Lens.Ore, _ => Lens };
     public bool HasTool => Demolishing || Placing is not null;
 
     public event Action? SelectionChanged;
@@ -113,9 +121,19 @@ internal sealed class MapView : Control
         {
             _frame.Prepare(Width, Height, _background);
             _stale = false;
+            _ground = default;
             BackgroundChanged?.Invoke();
         }
-        _frame.Begin();
+        var (left, top) = Origin;
+        var ground = (World, left, top, Zoom, ShownLens, World.Time / 12, World.MapVersion);
+        if (ground != _ground)
+        {
+            _ground = ground;
+            _frame.BeginGround();
+            DrawGround();
+            _frame.KeepGround();
+        }
+        else _frame.Begin();
         Collect(betweenTicks);
         foreach (var p in _pieces) _frame.Draw(p.Sprite, p.X, p.Y);
         DrawMarks();
@@ -133,9 +151,9 @@ internal sealed class MapView : Control
         else Render(0); // primeira vez: já aparece pronta, sem piscar
     }
 
-    private void Collect(float between)
+    /// <summary>Solo, água, visualizador e capim.</summary>
+    private void DrawGround()
     {
-        _pieces.Clear();
         int tw = SpriteSet.TileWidth * Zoom, th = SpriteSet.TileHeight * Zoom;
         var (ox, oy) = Origin;
         // Fora do mapa, escuro.
@@ -147,24 +165,50 @@ internal sealed class MapView : Control
         if (ox < 0) _frame.Fill(0, innerTop, -ox, innerHeight, outside);
         if (endX < Width) _frame.Fill(endX, innerTop, Width - endX, innerHeight, outside);
 
+        var lens = ShownLens;
+        for (var y = Math.Max(0, oy / th); y <= Math.Min(World.Size - 1, (oy + Height) / th); y++)
+            for (var x = Math.Max(0, ox / tw); x <= Math.Min(World.Size - 1, (ox + Width) / tw); x++)
+            {
+                var look = LookOf(x, y);
+                var ground = World.GroundAt(x, y);
+                int px = x * tw - ox, py = y * th - oy;
+                if (ground >= Ground.Shallow) _frame.Draw(_sprites.WaterAt(ground == Ground.Deep, World.Time / 12 + look, Edges(x, y, ground)), px, py);
+                else if (ground != Ground.Common) _frame.Draw(_sprites.SoilAt(ground, look), px, py);
+                if (lens != Lens.None && LensColor(World, lens, x, y) is > 0 and var paint) _frame.Fill(px, py, tw, th, 0x78000000 | paint);
+                if ((ground == Ground.Common ? look % 14 == 0 : ground == Ground.Fertile && look % 6 == 0) && World.NodeAt(x, y) == NodeKind.None
+                    && World.SproutAt(x, y) == NodeKind.None && !World.IsBareFruitTree(x, y) && World.BuildingAt(x, y) is null)
+                    _frame.Draw(_sprites.Tufts[look / 14 % 3], px, py);
+            }
+    }
+
+    /// <summary>Sorteio fixo de cada casa, para variar os desenhos.</summary>
+    private int LookOf(int x, int y) => (int)(MapGenerator.Hash(World.Seed, x, y) >> 8 & 0xFFFF);
+
+    private void Collect(float between)
+    {
+        _pieces.Clear();
+        int tw = SpriteSet.TileWidth * Zoom, th = SpriteSet.TileHeight * Zoom;
+        var (ox, oy) = Origin;
         // As árvores são mais altas que a casa delas: olha algumas linhas abaixo da tela.
         int left = Math.Max(0, ox / tw - 1), right = Math.Min(World.Size - 1, (ox + Width) / tw + 1);
         int top = Math.Max(0, oy / th - 1), bottom = Math.Min(World.Size - 1, (oy + Height) / th + 2);
         for (var y = top; y <= bottom; y++)
             for (var x = left; x <= right; x++)
             {
-                var look = (int)(MapGenerator.Hash(World.Seed, x, y) >> 8 & 0xFFFF);
+                var look = LookOf(x, y);
                 var sprite = World.NodeAt(x, y) switch
                 {
                     NodeKind.Tree => _sprites.Trees[look % 4],
                     NodeKind.Berry => World.AmountAt(x, y) > 15 ? _sprites.Berries[0] : _sprites.Bush,
                     NodeKind.Stone => _sprites.Stones[look % 2],
                     NodeKind.Metal => _sprites.Metals[look % 2],
+                    NodeKind.Fruit => _sprites.Fruits[1],
+                    NodeKind.Fish => _sprites.Fish[(World.Time / 6 + look) % 2],
+                    NodeKind.None when World.IsBareFruitTree(x, y) => _sprites.Fruits[0],
                     _ => null,
                 };
                 if (sprite is not null) Add((y + 1) * th, sprite, x * tw, y * th);
                 else if (World.SproutAt(x, y) != NodeKind.None) Add((y + 1) * th, _sprites.Sprouts[0], x * tw, y * th);
-                else if (look % 14 == 0 && World.BuildingAt(x, y) is null) Add(-1, _sprites.Tufts[look / 14 % 3], x * tw, y * th);
             }
 
         foreach (var b in World.Buildings)
@@ -191,6 +235,49 @@ internal sealed class MapView : Control
 
         void Add(int depth, Sprite sprite, int x, int y, int layer = 0) =>
             _pieces.Add(new Piece(((long)depth << 20) + x * 2 + layer, sprite, x - ox, y - oy));
+    }
+
+    private int Edges(int x, int y, Ground ground)
+    {
+        int Ends(int px, int py, int bit) => World.Inside(px, py) && World.GroundAt(px, py) < ground && !(ground == Ground.Shallow && World.GroundAt(px, py) == Ground.Ford) ? bit : 0;
+        return Ends(x, y - 1, 1) | Ends(x, y + 1, 2) | Ends(x - 1, y, 4) | Ends(x + 1, y, 8);
+    }
+
+    /// <summary>Cor da casa no visualizador, ou 0 para deixar como está.</summary>
+    public static uint LensColor(World world, Lens lens, int x, int y)
+    {
+        var (ground, node) = (world.GroundAt(x, y), world.NodeAt(x, y));
+        switch (lens)
+        {
+            case Lens.Soil:
+                return ground switch { Ground.Fertile => 0x3FBF4Au, Ground.Common => 0xB9C46Au, Ground.Sand => 0xF0CF6Eu, Ground.Rock => 0x8A7FA8u, _ => 0 };
+            case Lens.Ore:
+                if (node == NodeKind.Stone) return 0xE8ECF2;
+                if (node == NodeKind.Metal) return 0xFF9A1E;
+                if (ground != Ground.Rock) return 0;
+                var metal = (uint)world.MetalAt(x, y); // do cinza ao laranja
+                return (120 + metal * 135 / 100) << 16 | (130 + metal * 20 / 100) << 8 | (160 - metal * 130 / 100);
+            case Lens.Fish:
+                return node == NodeKind.Fish ? 0xFFE45Eu : ground == Ground.Deep ? 0x2A5FD0u : ground == Ground.Shallow ? 0x46C6D8u : 0;
+            default: return 0;
+        }
+    }
+
+    /// <summary>O que o visualizador tem a dizer sobre a casa sob o mouse.</summary>
+    public string LensInfo()
+    {
+        var (x, y) = Placing is { } kind ? GhostTile(kind) : TileAt(_mouse);
+        if (!World.Inside(x, y)) return "";
+        var ground = World.GroundAt(x, y);
+        if (Placing == BuildingKind.Farm) return $"Aqui a roça rende {World.FertilityAt(x, y, Rules.Of(BuildingKind.Farm).Size)}%.";
+        return ShownLens switch
+        {
+            Lens.Soil => Rules.GroundNames[(int)ground] + (ground < Ground.Ford ? $": plantar rende {Rules.Fertility(ground)}%." : "."),
+            Lens.Ore when World.NodeAt(x, y) is NodeKind.Stone or NodeKind.Metal => $"Jazida: restam {World.AmountAt(x, y)}.",
+            Lens.Ore => ground == Ground.Rock ? $"Uma mina aqui dá {World.MetalAt(x, y)}% metal e {100 - World.MetalAt(x, y)}% pedra." : "Sem minério aqui.",
+            Lens.Fish => World.NodeAt(x, y) == NodeKind.Fish ? $"Cardume: restam {World.AmountAt(x, y)}." : Rules.GroundNames[(int)ground] + ".",
+            _ => "",
+        };
     }
 
     /// <summary>Posição no mapa, em pixels da tela, deslizando entre as casas. Cada um fica um pouco fora do centro, para não se cobrirem.</summary>
@@ -374,7 +461,7 @@ internal sealed class MapView : Control
     {
         var (x, y) = TileAt(p);
         if (!World.Inside(x, y) || World.NodeAt(x, y) != NodeKind.None || World.BuildingAt(x, y) is not null) return (x, y);
-        if (World.Inside(x, y + 1) && World.NodeAt(x, y + 1) == NodeKind.Tree) return (x, y + 1); // clicou na copa
+        if (World.Inside(x, y + 1) && World.NodeAt(x, y + 1) is NodeKind.Tree or NodeKind.Fruit) return (x, y + 1); // clicou na copa
         return BuildingUnder(p) is not null ? (x, y + 1) : (x, y);
     }
 

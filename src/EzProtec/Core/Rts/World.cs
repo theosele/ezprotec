@@ -90,6 +90,7 @@ public sealed partial class World
     private const int SearchBudget = 9000, AutoGatherRange = 450;
 
     private readonly NodeKind[] _kinds; // o que a seed pôs em cada casa
+    private readonly Ground[] _ground;
     private readonly short[] _amounts;
     private readonly int[] _occupied = new int[Size * Size]; // id da construção, ou 0
     private readonly (int X, int Y)[] _spots;
@@ -113,7 +114,8 @@ public sealed partial class World
     public World(uint seed)
     {
         Seed = seed;
-        (_kinds, _spots) = MapGenerator.Generate(seed);
+        var map = new MapGenerator(seed);
+        (_kinds, _ground, _spots) = (map.Nodes, map.Ground, map.Spots);
         _amounts = new short[_kinds.Length];
         for (var i = 0; i < _kinds.Length; i++) _amounts[i] = (short)Rules.FullAmount(_kinds[i]);
         _paths = new PathFinder(this);
@@ -124,6 +126,14 @@ public sealed partial class World
     public static int At(int x, int y) => y * Size + x;
     public static bool Inside(int x, int y) => (uint)x < Size && (uint)y < Size;
 
+    public Ground GroundAt(int x, int y) => _ground[At(x, y)];
+
+    /// <summary>Quanto do que a mina tira daqui é metal, em porcentagem; o resto é pedra.</summary>
+    public int MetalAt(int x, int y) => 15 + MapGenerator.Noise(Seed + 9, x, y, 9) * 60 / 255;
+
+    /// <summary>Árvore de fruta já colhida: continua ali, esperando dar de novo.</summary>
+    public bool IsBareFruitTree(int x, int y) => _kinds[At(x, y)] == NodeKind.Fruit && _amounts[At(x, y)] == 0;
+
     /// <summary>Recurso disponível na casa, ou None.</summary>
     public NodeKind NodeAt(int x, int y) => NodeAt(At(x, y));
     private NodeKind NodeAt(int tile) => _amounts[tile] > 0 ? _kinds[tile] : NodeKind.None;
@@ -133,7 +143,7 @@ public sealed partial class World
     public NodeKind SproutAt(int x, int y)
     {
         var tile = At(x, y);
-        return _amounts[tile] == 0 && _kinds[tile] != NodeKind.None && _occupied[tile] == 0 && _changed.TryGetValue(tile, out var when)
+        return _amounts[tile] == 0 && _kinds[tile] is (NodeKind.Tree or NodeKind.Berry) && _occupied[tile] == 0 && _changed.TryGetValue(tile, out var when)
             && when > 0 && when - Time < Rules.RegrowTicks(_kinds[tile]) / 2 ? _kinds[tile] : NodeKind.None;
     }
 
@@ -146,7 +156,7 @@ public sealed partial class World
     {
         if (!Inside(x, y)) return false;
         var tile = At(x, y);
-        if (_amounts[tile] > 0) return false;
+        if (_amounts[tile] > 0 || _kinds[tile] == NodeKind.Fruit || _ground[tile] >= Ground.Shallow) return false;
         var id = _occupied[tile];
         return id == 0 || _byId[id].Kind == BuildingKind.Farm || (leaving >= 0 && _occupied[leaving] == id);
     }
@@ -163,7 +173,10 @@ public sealed partial class World
             for (var tx = x - 1; tx <= x + spec.Size; tx++)
             {
                 if (!Inside(tx, ty) || _occupied[At(tx, ty)] != 0) return false;
-                if (_amounts[At(tx, ty)] > 0 && tx >= x && ty >= y && tx < x + spec.Size && ty < y + spec.Size) return false;
+                var tile = At(tx, ty);
+                var ground = _ground[tile];
+                if ((_amounts[tile] > 0 || _kinds[tile] == NodeKind.Fruit || ground >= Ground.Ford
+                        || (kind == BuildingKind.Mine && ground != Ground.Rock) || (kind == BuildingKind.Farm && ground == Ground.Rock)) && tx >= x && ty >= y && tx < x + spec.Size && ty < y + spec.Size) return false;
             }
         return true;
     }
@@ -264,17 +277,17 @@ public sealed partial class World
             case CommandKind.Stop:
                 foreach (var u in units) { Give(u, Order.Idle, -1); u.Wants = NodeKind.None; }
                 return null;
-            case CommandKind.Work when c.Arg is > 0 and <= (int)NodeKind.Metal:
+            case CommandKind.Work when c.Arg is > 0 and <= (int)NodeKind.Fish:
                 if (units.Count == 0) return "Ninguém disponível.";
                 foreach (var u in units)
                 {
                     Give(u, Order.Gather, u.Tile); // de onde está, procura o mais próximo
-                    u.Wants = (NodeKind)c.Arg;
+                    u.Wants = Rules.Job((NodeKind)c.Arg);
                 }
                 return null;
             case CommandKind.Place when c.Arg > 0 && c.Arg < Rules.BuildingCount:
                 var kind = (BuildingKind)c.Arg;
-                if (!CanPlace(player, kind, c.X, c.Y)) return "Não dá para construir aí. Deixe uma casa livre entre as construções.";
+                if (!CanPlace(player, kind, c.X, c.Y)) return kind == BuildingKind.Mine ? "A mina precisa de solo rochoso, sem nada em cima." : "Não dá para construir aí. Deixe uma casa livre entre as construções.";
                 if (units.Count == 0) return "Escolha um aldeão para construir.";
                 if (!p.CanPay(Rules.Of(kind).Cost)) return "Faltam recursos.";
                 p.Pay(Rules.Of(kind).Cost);
@@ -323,12 +336,17 @@ public sealed partial class World
             if (node != NodeKind.None)
             {
                 Give(u, Order.Gather, At(x, y));
-                u.Wants = node;
+                u.Wants = Rules.Job(node);
             }
             else if (building is { Done: false } && building.Owner == u.Owner) Give(u, Order.Build, building.Id);
-            else if (building is { Kind: BuildingKind.Farm } && building.Owner == u.Owner && FarmIsFree(building, u))
+            else if (building is { Kind: BuildingKind.Farm } && building.Owner == u.Owner && HasRoom(building, u))
             {
                 Give(u, Order.Farm, building.Id);
+                u.Wants = NodeKind.None;
+            }
+            else if (building is { Kind: BuildingKind.Mine } && building.Owner == u.Owner && HasRoom(building, u))
+            {
+                Give(u, Order.Mine, building.Id);
                 u.Wants = NodeKind.None;
             }
             else if (building is { Spec.DropOff: true } && building.Owner == u.Owner && u.Amount > 0)
@@ -363,5 +381,9 @@ public sealed partial class World
         return At(Math.Clamp(x, 0, Size - 1), Math.Clamp(y, 0, Size - 1));
     }
 
-    private bool FarmIsFree(Building farm, Unit worker) => !Units.Exists(u => u != worker && u.Order == Order.Farm && u.Target == farm.Id);
+    /// <summary>Roças e minas têm um limite de trabalhadores.</summary>
+    private bool HasRoom(Building b, Unit worker) =>
+        Units.Count(u => u != worker && u.Order is (Order.Farm or Order.Mine) && u.Target == b.Id) < (b.Kind == BuildingKind.Mine ? Rules.MineWorkers : 1);
+
+    public int WorkersOf(Building b) => Units.Count(u => u.Order is (Order.Farm or Order.Mine) && u.Target == b.Id);
 }

@@ -5,7 +5,7 @@ namespace EzProtec.Core.Rts;
 
 public sealed partial class World
 {
-    public const byte FormatVersion = 2;
+    public const byte FormatVersion = 3;
 
     /// <summary>
     /// O estado completo, pequeno: o mapa sai da seed e aqui vai só o que mudou.
@@ -96,8 +96,8 @@ public sealed partial class World
                     X = Range(r.ReadByte(), 0, Size - 1), Y = Range(r.ReadByte(), 0, Size - 1),
                     FromX = Range(r.ReadByte(), 0, Size - 1), FromY = Range(r.ReadByte(), 0, Size - 1),
                     Step = r.ReadByte(), StepLength = Range(r.ReadByte(), 0, Rules.DiagonalStep),
-                    Order = (Order)Range(r.ReadByte(), 0, (int)Order.Build), Target = r.ReadInt32(),
-                    Wants = (NodeKind)Range(r.ReadByte(), 0, (int)NodeKind.Metal),
+                    Order = (Order)Range(r.ReadByte(), 0, (int)Order.Mine), Target = r.ReadInt32(),
+                    Wants = (NodeKind)Range(r.ReadByte(), 0, (int)NodeKind.Fish),
                     Carrying = (Resource)Range(r.ReadByte(), 0, 3), Amount = Range(r.ReadByte(), 0, Rules.Capacity),
                     Returning = r.ReadBoolean(), Work = r.ReadByte(),
                 };

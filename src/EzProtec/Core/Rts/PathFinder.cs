@@ -84,7 +84,7 @@ internal struct NearNode(World world, NodeKind kind) : IGoal
     {
         for (var dy = -1; dy <= 1; dy++)
             for (var dx = -1; dx <= 1; dx++)
-                if (World.Inside(x + dx, y + dy) && world.NodeAt(x + dx, y + dy) == kind)
+                if (World.Inside(x + dx, y + dy) && Rules.Job(world.NodeAt(x + dx, y + dy)) == kind)
                 {
                     Found = World.At(x + dx, y + dy);
                     return true;

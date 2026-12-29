@@ -17,7 +17,7 @@ internal sealed unsafe class Frame : IDisposable
     [DllImport("gdi32.dll")]
     private static extern int SetDIBitsToDevice(nint dc, int x, int y, int w, int h, int sourceX, int sourceY, uint firstLine, uint lines, uint* bits, BitmapInfo* info, uint usage);
 
-    private uint[] _pixels = [], _back = [];
+    private uint[] _pixels = [], _back = [], _ground = [];
     private Bitmap? _backImage; // a mesma memória de _back
 
     public int Width { get; private set; }
@@ -31,6 +31,7 @@ internal sealed unsafe class Frame : IDisposable
             (Width, Height) = (width, height);
             _pixels = GC.AllocateUninitializedArray<uint>(width * height, pinned: true);
             _back = GC.AllocateUninitializedArray<uint>(width * height, pinned: true);
+            _ground = GC.AllocateUninitializedArray<uint>(width * height);
             _backImage?.Dispose();
             _backImage = new Bitmap(width, height, width * 4, PixelFormat.Format32bppRgb, Marshal.UnsafeAddrOfPinnedArrayElement(_back, 0));
         }
@@ -52,7 +53,10 @@ internal sealed unsafe class Frame : IDisposable
         }
     }
 
-    public void Begin() => _back.CopyTo(_pixels, 0);
+    /// <summary>Começa a desenhar o chão, que fica guardado: ele muda pouco e é a parte mais cara do quadro.</summary>
+    public void BeginGround() => _back.CopyTo(_pixels, 0);
+    public void KeepGround() => _pixels.CopyTo(_ground, 0);
+    public void Begin() => _ground.CopyTo(_pixels, 0);
 
     /// <param name="tint">Cor misturada pela metade, ou 0 para nenhuma.</param>
     public void Draw(Sprite s, int x, int y, uint tint = 0)

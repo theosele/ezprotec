@@ -85,8 +85,16 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
             World a = Start(seed, World.MaxPlayers), b = new(seed);
             for (var y = 0; y < World.Size; y++)
                 for (var x = 0; x < World.Size; x++)
-                    if (a.NodeAt(x, y) != b.NodeAt(x, y)) Assert.Fail($"Seed {seed} diferente em {x},{y}");
+                    if (a.NodeAt(x, y) != b.NodeAt(x, y) || a.GroundAt(x, y) != b.GroundAt(x, y)) Assert.Fail($"Seed {seed} diferente em {x},{y}");
             Assert.Equal(-1, a.Join("outro", "Sem vaga"));
+            for (var i = 0; i < World.MaxPlayers; i++)
+            {
+                var p = a.Players[i];
+                bool Near(Func<int, int, bool> what) => Enumerable.Range(p.SpotX - 17, 35).Any(x => Enumerable.Range(p.SpotY - 14, 29).Any(y => World.Inside(x, y) && what(x, y)));
+                Assert.True(Near((x, y) => a.CanPlace(i, BuildingKind.Mine, x, y)), $"Seed {seed}: sem lugar para mina");
+                foreach (var kind in (NodeKind[])[NodeKind.Fish, NodeKind.Fruit, NodeKind.Metal]) Assert.True(Near((x, y) => a.NodeAt(x, y) == kind), $"Seed {seed}: sem {kind}");
+                Assert.True(Near((x, y) => a.GroundAt(x, y) == Ground.Fertile), $"Seed {seed}: sem solo fértil");
+            }
             // Um aldeão de cada jogador para cada recurso, e todos têm de conseguir entregar.
             for (var p = 0; p < World.MaxPlayers; p++)
                 foreach (var (id, kind) in Ids(a, p).Zip((NodeKind[])[NodeKind.Berry, NodeKind.Tree, NodeKind.Stone]))
@@ -163,6 +171,84 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
         Assert.Equal(NodeKind.Tree, world.SproutAt(x, y));
         Run(world, 600);
         Assert.Equal(NodeKind.Tree, world.NodeAt(x, y));
+    }
+
+    [Fact]
+    public void Todos_os_inicios_se_alcancam_a_pe()
+    {
+        for (uint seed = 0; seed < 60; seed++)
+        {
+            var world = Start(seed, World.MaxPlayers);
+            var seen = new bool[World.Size, World.Size];
+            Queue<(int X, int Y)> open = new([(world.Units[0].X, world.Units[0].Y)]);
+            while (open.TryDequeue(out var t))
+                foreach (var (dx, dy) in ((int, int)[])[(1, 0), (-1, 0), (0, 1), (0, -1)])
+                {
+                    var (x, y) = (t.X + dx, t.Y + dy);
+                    // Mato e pedra se abrem trabalhando; água, não.
+                    if (!World.Inside(x, y) || seen[x, y] || world.GroundAt(x, y) >= Ground.Shallow) continue;
+                    seen[x, y] = true;
+                    open.Enqueue((x, y));
+                }
+            Assert.All(world.Units, u => Assert.True(seen[u.X, u.Y], $"Seed {seed}: jogador {u.Owner} ilhado"));
+        }
+    }
+
+    [Fact]
+    public void Mina_so_em_rocha_aceita_quatro_e_nao_acaba()
+    {
+        var world = Start();
+        var p = world.Players[0];
+        Assert.Contains("rochoso", world.Apply(0, new RtsCommand(CommandKind.Place, Ids(world), p.SpotX + 4, p.SpotY, (int)BuildingKind.Mine)));
+        Assert.Null(Place(world, BuildingKind.Mine, Ids(world)));
+        Run(world, 700);
+        var mine = world.Buildings.Single(b => b.Kind == BuildingKind.Mine);
+        Assert.True(mine.Done);
+        Assert.Equal(Ground.Rock, world.GroundAt(mine.X, mine.Y));
+        p.Stock[1] = 200;
+        Assert.Null(Place(world, BuildingKind.Hut, Ids(world)));
+        Run(world, 500);
+        p.Stock[0] = 500;
+        for (var i = 0; i < 3; i++) world.Apply(0, new RtsCommand(CommandKind.Train, Arg: world.CenterOf(0)!.Id));
+        Run(world, 500);
+        Assert.True(world.Units.Count > Rules.MineWorkers);
+        world.Apply(0, new RtsCommand(CommandKind.Order, Ids(world), mine.X, mine.Y));
+        Assert.Equal(Rules.MineWorkers, world.WorkersOf(mine));
+        var (stone, metal) = (p.Stock[2], p.Stock[3]);
+        Run(world, 4000);
+        Assert.True(p.Stock[2] > stone && p.Stock[3] > metal, string.Join(",", p.Stock));
+        Assert.Equal(Rules.MineWorkers, world.WorkersOf(mine));
+        var copy = World.Load(world.Save());
+        Assert.Equal(Rules.MineWorkers, copy.WorkersOf(copy.FindBuilding(mine.Id)!));
+        world.Apply(0, new RtsCommand(CommandKind.Demolish, Arg: mine.Id));
+        Run(world, 200);
+        Assert.DoesNotContain(world.Units, u => u.Order == Order.Mine);
+    }
+
+    [Theory]
+    [InlineData(NodeKind.Fish)]
+    [InlineData(NodeKind.Fruit)]
+    public void Pesca_e_pomar_dao_comida_acabam_e_voltam(NodeKind kind)
+    {
+        var world = Start();
+        var (x, y) = Nearest(world, kind);
+        var food = world.Players[0].Stock[0];
+        world.Apply(0, new RtsCommand(CommandKind.Order, Ids(world), x, y));
+        for (var i = 0; i < 4000 && world.NodeAt(x, y) == kind; i++) world.Tick();
+        Assert.Equal(NodeKind.None, world.NodeAt(x, y));
+        Assert.Equal(kind == NodeKind.Fruit, world.IsBareFruitTree(x, y));
+        Assert.False(world.CanPlace(0, BuildingKind.Hut, x, y));
+        Run(world, 200);
+        Assert.True(world.Players[0].Stock[0] > food);
+        world.Apply(0, new RtsCommand(CommandKind.Stop, Ids(world)));
+        Run(world, Rules.RegrowTicks(kind) + 50);
+        Assert.Equal(kind, world.NodeAt(x, y));
+    }
+
+    [Fact]
+    public void Solo_fertil_rende_mais()
+    {
+        Assert.True(Rules.FarmTicks(false, 150) < Rules.FarmTicks(false, 100) && Rules.FarmTicks(false, 100) < Rules.FarmTicks(false, 50));
     }
 
     [Fact]
