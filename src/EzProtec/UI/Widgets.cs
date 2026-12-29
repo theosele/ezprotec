@@ -99,10 +99,11 @@ internal sealed class PillButton : Button
 /// <summary>Caixa de busca arredondada, com a lupa.</summary>
 internal sealed class SearchBox : Control, IThemed
 {
-    public readonly TextBox Box = new HintBox("Pesquisar uma conversa") { BorderStyle = BorderStyle.None, AccessibleName = "Pesquisar uma conversa", MaxLength = 40 };
+    public readonly TextBox Box;
 
-    public SearchBox()
+    public SearchBox(string hint = "Pesquisar uma conversa")
     {
+        Box = new HintBox(hint) { BorderStyle = BorderStyle.None, AccessibleName = hint, MaxLength = 40 };
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
         Controls.Add(Box);
         Click += (_, _) => Box.Focus();
@@ -300,21 +301,66 @@ internal abstract class ScrollView : Control
     }
 }
 
-/// <summary>Caixa de texto que mostra a dica enquanto está vazia, mesmo com o cursor nela.</summary>
+/// <summary>Caixa de texto que mostra a dica enquanto está vazia, mesmo com o cursor nela, e os emojis em cores.</summary>
 internal sealed class HintBox(string hint) : TextBox
 {
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool HideCaret(nint window);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool ShowCaret(nint window);
+
+    private bool _emojis;
+
     protected override void OnTextChanged(EventArgs e)
     {
         base.OnTextChanged(e);
-        if (TextLength <= 1) Invalidate();
+        var had = _emojis;
+        _emojis = EmojiText.Has(Text);
+        if (TextLength <= 1 || had || _emojis) Invalidate();
+    }
+
+    // Ao mudar a seleção, o Windows redesenha o trecho sem avisar.
+    private void Repaint() { if (_emojis) Invalidate(); }
+    protected override void OnKeyUp(KeyEventArgs e) { base.OnKeyUp(e); Repaint(); }
+    protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); Repaint(); }
+    protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); if (e.Button != MouseButtons.None) Repaint(); }
+    protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Repaint(); }
+    protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Repaint(); }
+
+    /// <summary>Cobre cada emoji de uma cor só, desenhado pela caixa, com o colorido.</summary>
+    private void PaintEmojis(Graphics g)
+    {
+        var text = Text;
+        var size = Math.Min(EmojiText.SizeFor(Font), Font.Height);
+        var at = 0;
+        foreach (var (part, emoji) in EmojiText.Split(text))
+        {
+            var start = at;
+            at += part.Length;
+            if (!emoji) continue;
+            var from = GetPositionFromCharIndex(start);
+            if (from.Y + Font.Height < 0) continue;
+            if (from.Y > Height) return;
+            var to = at < text.Length ? GetPositionFromCharIndex(at) : Point.Empty;
+            var width = to.Y == from.Y && to.X > from.X ? to.X - from.X : EmojiText.TextWidth(g, part, Font);
+            var selected = Focused && start >= SelectionStart && start < SelectionStart + SelectionLength;
+            using (var back = new SolidBrush(selected ? SystemColors.Highlight : BackColor)) g.FillRectangle(back, from.X, from.Y, width, Font.Height);
+            var side = Math.Min(size, width);
+            EmojiText.DrawEmoji(g, part, new Rectangle(from.X + (width - side) / 2, from.Y + (Font.Height - side) / 2, side, side), Font, ForeColor);
+        }
     }
 
     protected override void WndProc(ref Message m)
     {
         const int WM_PAINT = 0x0F, WM_PRINTCLIENT = 0x318;
         base.WndProc(ref m);
-        if (m.Msg is not (WM_PAINT or WM_PRINTCLIENT) || TextLength > 0) return;
+        if (m.Msg is not (WM_PAINT or WM_PRINTCLIENT) || TextLength > 0 && !_emojis) return;
         using var g = m.Msg == WM_PAINT ? CreateGraphics() : Graphics.FromHdc(m.WParam);
+        if (TextLength > 0)
+        {
+            var caret = m.Msg == WM_PAINT && Focused && HideCaret(Handle); // senão ficaria um risco onde ele estava
+            PaintEmojis(g);
+            if (caret) ShowCaret(Handle);
+            return;
+        }
         Theme.Write(g, hint, Font, new Rectangle(1, 0, Width - 1, Math.Min(Height, Font.Height + 2)), Theme.Muted);
     }
 }

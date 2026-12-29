@@ -24,6 +24,8 @@ internal sealed class MessageView : ScrollView, IThemed
         public int MeasuredFor = -1, Top;
         public Size Size;
         public string Padded = "";
+        /// <summary>Só nos textos com emojis, que têm desenho próprio.</summary>
+        public EmojiLayout? Layout;
         public Rectangle TextBox; // dentro do balão
     }
 
@@ -178,6 +180,19 @@ internal sealed class MessageView : ScrollView, IThemed
             item.TextBox = new Rectangle(S(4), S(4) + name, width - S(8), S(58));
             item.Size = new Size(width, name + S(4) + S(58) + S(22));
         }
+        else if (EmojiText.Has(item.Text))
+        {
+            // Até três emojis sozinhos aparecem grandes, com a hora embaixo.
+            var alone = EmojiText.CountAlone(item.Text);
+            var emoji = alone switch { 1 => S(52), 2 => S(42), 3 => S(34), _ => EmojiText.SizeFor(TextFont) };
+            var room = max - padX * 2;
+            var layout = item.Layout = new EmojiLayout(g, item.Text, TextFont, room, emoji);
+            var beside = alone is 0 or > 3 && layout.LastWidth + stamp <= room;
+            var size = new Size(Math.Max(layout.Width, beside ? layout.LastWidth + stamp : stamp), layout.Height + (beside ? 0 : S(17)));
+            if (name > 0) size.Width = Math.Max(size.Width, Math.Min(room, Theme.Width(g, item.Who!, Theme.Font(S(13), true))));
+            item.TextBox = new Rectangle(padX, padY + name, size.Width + 1, layout.Height);
+            item.Size = new Size(size.Width + padX * 2, size.Height + padY * 2 + name + S(1));
+        }
         else
         {
             // Espaços que não quebram reservam o lugar da hora no fim da última linha; se não couber, viram outra linha.
@@ -290,6 +305,7 @@ internal sealed class MessageView : ScrollView, IThemed
             Theme.Write(g, ChatPane.SizeText(file.Size), Theme.Font(S(12)), new Rectangle(left, box.Y + S(30), width, S(18)), stampColor);
             PaintSave(g, SaveButton(item, r), Theme.Mix(color, Theme.Text, _overSave && _over == item ? 0.2 : 0.1), Theme.Text);
         }
+        else if (item.Layout is { } layout) layout.Draw(g, box.Location, TextFont, Theme.Text);
         else TextRenderer.DrawText(g, item.Padded, TextFont, box, Theme.Text, Wrap);
 
         // Hora e recebimento, no canto.

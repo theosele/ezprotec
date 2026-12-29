@@ -46,10 +46,13 @@ internal static class Pictures
     {
         try
         {
-            if (!HasKnownHeader(data.GetBuffer().AsSpan(0, (int)data.Length))) return null;
+            var bytes = data.GetBuffer().AsSpan(0, (int)data.Length);
+            var webp = WebP.Is(bytes);
+            if (!webp && !HasKnownHeader(bytes)) return null;
             data.Position = 0;
             // Sem validar, só o cabeçalho é lido: dá para recusar uma imagem gigante antes de ocupar a memória.
-            using var image = Image.FromStream(data, false, false);
+            using var image = webp ? WebP.Load(bytes, maxPixels) : Image.FromStream(data, false, false);
+            if (image is null) return null;
             if ((long)image.Width * image.Height > maxPixels) return null;
             Rotate(image);
             var scale = Math.Min(1, Math.Min((double)max.Width / image.Width, (double)max.Height / image.Height));

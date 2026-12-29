@@ -82,10 +82,7 @@ internal sealed class Shelf
         try
         {
             if (new FileInfo(path).Length > Pictures.MaxLocal) return "O arquivo é grande demais.";
-            var data = File.ReadAllBytes(path);
-            if (!sticker || !WebP.Is(data)) return Add(data, sticker);
-            using var picture = WebP.Load(path);
-            return picture is null ? "Este Windows não conseguiu abrir a imagem WebP." : Save(StickerPng(picture), true);
+            return Add(File.ReadAllBytes(path), sticker);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ExternalException or ArgumentException) { return e.Message; }
     }
@@ -98,7 +95,7 @@ internal sealed class Shelf
             var gif = data.AsSpan().StartsWith("GIF8"u8);
             if (!sticker && !gif) return "Só arquivos GIF entram aqui. Outras imagens podem virar figurinha.";
             using var picture = Pictures.Decode(new MemoryStream(data, 0, data.Length, false, true), new Size(StickerSide, StickerSide), transparent: true);
-            if (picture is null) return "Este arquivo não é uma imagem que o EzProtec consiga mostrar.";
+            if (picture is null) return WebP.Is(data) ? "Este Windows não conseguiu abrir a imagem WebP." : "Este arquivo não é uma imagem que o EzProtec consiga mostrar.";
             if (gif)
             {
                 using var motion = Motion.Open(data);
@@ -154,6 +151,39 @@ internal sealed class Shelf
         File.Move(temp, path);
         Changed?.Invoke();
         return null;
+    }
+
+    // ---------- Emojis usados por último ----------
+
+    private const int MaxRecent = 24;
+    private string RecentPath => Path.Combine(_folder, "emojis-recentes.dat");
+
+    public string[] RecentEmojis()
+    {
+        if (!File.Exists(RecentPath)) return [];
+        try
+        {
+            using var file = _store.OpenSealed(RecentPath, "emojis");
+            using var reader = new StreamReader(file);
+            return [.. reader.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries).Take(MaxRecent)];
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or CryptographicException) { return []; }
+    }
+
+    public void UsedEmoji(string emoji)
+    {
+        try
+        {
+            Directory.CreateDirectory(_folder);
+            var temp = RecentPath + ".parte"; // sobras com este nome são limpas ao abrir
+            using (var file = _store.CreateSealed(temp, "emojis"))
+            {
+                file.Write(System.Text.Encoding.UTF8.GetBytes(string.Join('\n', RecentEmojis().Where(e => e != emoji).Prepend(emoji).Take(MaxRecent))));
+                file.Finish();
+            }
+            File.Move(temp, RecentPath, true);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* só a lista de recentes */ }
     }
 
     // ---------- Figurinhas que já vêm no programa ----------

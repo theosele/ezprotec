@@ -2,27 +2,33 @@ using System.Drawing.Drawing2D;
 
 namespace EzProtec.UI;
 
-/// <summary>Painel de GIFs e figurinhas, aberto acima da caixa de mensagem.</summary>
+/// <summary>Painel de emojis, GIFs e figurinhas, aberto acima da caixa de mensagem.</summary>
 internal sealed class MediaPanel : Control, IThemed
 {
     private readonly Shelf _shelf;
-    private readonly Chips _tabs = new("GIFs", "Figurinhas") { AccessibleName = "GIFs ou figurinhas" };
+    private readonly Chips _tabs = new("Emojis", "GIFs", "Figurinhas") { AccessibleName = "Emojis, GIFs ou figurinhas" };
     private readonly PillButton _add = new() { Text = "Adicionar", Primary = true };
     private readonly MediaGrid _grid;
+    private readonly EmojiPicker _emojis;
 
     public event Action<byte[], bool>? Chosen;
+    public event Action<string>? EmojiChosen;
     public event Action? Closed;
 
-    private bool Stickers => _tabs.Current == 1;
+    private bool Emojis => _tabs.Current == 0;
+    private bool Stickers => _tabs.Current == 2;
 
     public MediaPanel(Shelf shelf)
     {
         _shelf = shelf;
         _grid = new MediaGrid(shelf);
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-        AccessibleName = "GIFs e figurinhas";
-        _tabs.Current = 1; // já vem com figurinhas; GIFs são só os adicionados
-        _tabs.Changed += () => { _grid.Show(Stickers); _grid.Focus(); };
+        AccessibleName = "Emojis, GIFs e figurinhas";
+        _emojis = new EmojiPicker(shelf);
+        _emojis.Chosen += emoji => EmojiChosen?.Invoke(emoji);
+        _emojis.Closed += () => Closed?.Invoke();
+        _add.Visible = _grid.Visible = false; // abre nos emojis
+        _tabs.Changed += Open;
         _add.Click += (_, _) => Pick();
         _grid.Chosen += piece =>
         {
@@ -32,18 +38,26 @@ internal sealed class MediaPanel : Control, IThemed
         };
         _grid.KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape) { e.Handled = true; Closed?.Invoke(); } };
         _shelf.Changed += Reload;
-        Controls.AddRange([_tabs, _add, _grid]);
+        Controls.AddRange([_tabs, _add, _grid, _emojis]);
         ApplyTheme();
     }
 
     public void ApplyTheme() => BackColor = _grid.BackColor = Theme.Composer;
 
-    private void Reload() { if (Visible) _grid.Show(Stickers); }
+    private void Reload() { if (Visible && !Emojis) _grid.Show(Stickers); }
+
+    private void Open()
+    {
+        _emojis.Visible = Emojis;
+        _add.Visible = _grid.Visible = !Emojis;
+        if (Emojis) { _grid.Release(); _emojis.Open(); }
+        else { _grid.Show(Stickers); _grid.Focus(); }
+    }
 
     protected override void OnVisibleChanged(EventArgs e)
     {
         base.OnVisibleChanged(e);
-        if (Visible) { _grid.Show(Stickers); _grid.Focus(); }
+        if (Visible) Open();
         else _grid.Release();
     }
 
@@ -75,6 +89,7 @@ internal sealed class MediaPanel : Control, IThemed
         _add.SetBounds(Width - S(12) - width, S(10), width, S(34));
         _tabs.SetBounds(S(12), S(11), Math.Max(10, _add.Left - S(20)), S(32));
         _grid.SetBounds(S(8), S(54), Width - S(16), Height - S(62));
+        _emojis.SetBounds(S(8), S(50), Width - S(16), Height - S(58));
         Region?.Dispose();
         using var path = Theme.Rounded(new RectangleF(0, 0, Width, Height), S(14));
         Region = new Region(path);

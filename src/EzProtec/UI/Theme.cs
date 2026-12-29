@@ -107,11 +107,14 @@ internal static class Theme
         | TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter;
 
     /// <summary>Uma linha, com reticências se não couber.</summary>
-    public static void Write(Graphics g, string text, Font font, Rectangle r, Color color, TextFormatFlags extra = 0) =>
-        TextRenderer.DrawText(g, text, font, r, color, Line1 | extra);
+    public static void Write(Graphics g, string text, Font font, Rectangle r, Color color, TextFormatFlags extra = 0)
+    {
+        if (EmojiText.Has(text)) EmojiText.WriteLine(g, text, font, r, color, Line1 | extra);
+        else TextRenderer.DrawText(g, text, font, r, color, Line1 | extra);
+    }
 
     public static int Width(Graphics g, string text, Font font) =>
-        TextRenderer.MeasureText(g, text, font, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width;
+        EmojiText.Has(text) ? EmojiText.LineWidth(g, text, font) : EmojiText.TextWidth(g, text, font);
 
     public static GraphicsPath Rounded(RectangleF r, float radius)
     {

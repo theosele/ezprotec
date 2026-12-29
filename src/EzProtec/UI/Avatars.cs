@@ -219,11 +219,11 @@ internal sealed class Avatars
 
     private void Choose(Control owner, string id)
     {
-        using var dialog = new OpenFileDialog { Title = "EzProtec - Escolher foto", Filter = "Imagens|*.jpg;*.jpeg;*.png;*.bmp;*.gif" };
+        using var dialog = new OpenFileDialog { Title = "EzProtec - Escolher foto", Filter = "Imagens|*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.webp" };
         if (dialog.ShowDialog(owner) != DialogResult.OK) return;
         if (Pictures.LoadFile(dialog.FileName, new Size(2000, 2000)) is not { } picture)
         {
-            Dialogs.Notice(owner, "Não foi possível usar este arquivo. Escolha uma imagem JPG, PNG, BMP ou GIF de até 50 MB.");
+            Dialogs.Notice(owner, "Não foi possível usar este arquivo. Escolha uma imagem JPG, PNG, BMP, GIF ou WebP de até 50 MB.");
             return;
         }
         using (picture)

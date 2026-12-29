@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 
 namespace EzProtec.UI;
@@ -120,8 +121,8 @@ internal sealed class MotionPlayer : IDisposable
 }
 
 /// <summary>
-/// WebP, o formato das figurinhas do WhatsApp, pelo decodificador do Windows. Só para arquivos que o próprio usuário
-/// escolhe: imagens recebidas nunca passam por aqui.
+/// WebP, o formato das figurinhas do WhatsApp, pelo decodificador do Windows, que o atualiza pela Microsoft Store.
+/// Serve também para imagens recebidas: por isso o tamanho é conferido no cabeçalho antes de o decodificador ver o arquivo.
 /// </summary>
 internal static unsafe class WebP
 {
@@ -133,22 +134,44 @@ internal static unsafe class WebP
 
     public static bool Is(ReadOnlySpan<byte> data) => data.Length > 12 && data.StartsWith("RIFF"u8) && data[8..].StartsWith("WEBP"u8);
 
+    [DllImport("shlwapi.dll")] private static extern nint SHCreateMemStream(byte* data, uint size);
+
     private static void* Slot(nint o, int index) => (*(void***)o)[index];
 
-    /// <returns>Null se este Windows não abre WebP ou o arquivo não presta. De um WebP animado, só o primeiro quadro.</returns>
-    public static Bitmap? Load(string path)
+    /// <summary>Largura e altura anotadas no arquivo, ou null se o começo dele não estiver certo.</summary>
+    public static Size? SizeOf(ReadOnlySpan<byte> data)
     {
-        nint factory = 0, decoder = 0, frame = 0, source = 0;
+        if (!Is(data) || data.Length < 30 || BinaryPrimitives.ReadUInt32LittleEndian(data[4..]) + 8L > data.Length) return null;
+        var kind = data.Slice(12, 4);
+        if (kind.SequenceEqual("VP8X"u8))
+            return new Size(1 + (data[24] | data[25] << 8 | data[26] << 16), 1 + (data[27] | data[28] << 8 | data[29] << 16));
+        if (kind.SequenceEqual("VP8L"u8) && data[20] == 0x2F)
+        {
+            var bits = BinaryPrimitives.ReadUInt32LittleEndian(data[21..]);
+            return new Size((int)(bits & 0x3FFF) + 1, (int)(bits >> 14 & 0x3FFF) + 1);
+        }
+        if (kind.SequenceEqual("VP8 "u8) && data.Slice(23, 3).SequenceEqual((byte[])[0x9D, 0x01, 0x2A]))
+            return new Size(BinaryPrimitives.ReadUInt16LittleEndian(data[26..]) & 0x3FFF, BinaryPrimitives.ReadUInt16LittleEndian(data[28..]) & 0x3FFF);
+        return null;
+    }
+
+    /// <returns>Null se este Windows não abre WebP ou o arquivo não presta. De um WebP animado, só o primeiro quadro.</returns>
+    public static Bitmap? Load(ReadOnlySpan<byte> data, long maxPixels)
+    {
+        if (SizeOf(data) is not { Width: > 0, Height: > 0 } size || (long)size.Width * size.Height > maxPixels) return null;
+        nint stream = 0, factory = 0, decoder = 0, frame = 0, source = 0;
         try
         {
             if (CoCreateInstance(Factory, 0, 1, IFactory, out factory) < 0) return null;
-            fixed (char* name = path)
-                if (((delegate* unmanaged[Stdcall]<nint, char*, Guid*, uint, int, nint*, int>)Slot(factory, 3))(factory, name, null, 0x80000000, 0, &decoder) < 0) return null;
+            fixed (byte* bytes = data) stream = SHCreateMemStream(bytes, (uint)data.Length); // guarda uma cópia
+            if (stream == 0) return null;
+            if (((delegate* unmanaged[Stdcall]<nint, nint, Guid*, int, nint*, int>)Slot(factory, 4))(factory, stream, null, 0, &decoder) < 0) return null;
             if (((delegate* unmanaged[Stdcall]<nint, uint, nint*, int>)Slot(decoder, 13))(decoder, 0, &frame) < 0) return null;
             if (WICConvertBitmapSource(Bgra, frame, out source) < 0) return null;
             uint width, height;
             if (((delegate* unmanaged[Stdcall]<nint, uint*, uint*, int>)Slot(source, 3))(source, &width, &height) < 0) return null;
-            if (width == 0 || height == 0 || (ulong)width * height > 50_000_000) return null;
+            // Tem de ser o tamanho anunciado, que já passou pelo limite.
+            if (width != size.Width || height != size.Height) return null;
             var bitmap = new Bitmap((int)width, (int)height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
             var bits = bitmap.LockBits(new Rectangle(0, 0, bitmap.Width, bitmap.Height), System.Drawing.Imaging.ImageLockMode.WriteOnly, bitmap.PixelFormat);
             var ok = ((delegate* unmanaged[Stdcall]<nint, void*, uint, uint, nint, int>)Slot(source, 7))(source, null, (uint)bits.Stride, (uint)bits.Stride * height, bits.Scan0) >= 0;
@@ -157,6 +180,6 @@ internal static unsafe class WebP
             bitmap.Dispose();
             return null;
         }
-        finally { foreach (var o in (nint[])[source, frame, decoder, factory]) if (o != 0) Marshal.Release(o); }
+        finally { foreach (var o in (nint[])[source, frame, decoder, stream, factory]) if (o != 0) Marshal.Release(o); }
     }
 }

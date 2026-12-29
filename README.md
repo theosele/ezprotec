@@ -31,7 +31,7 @@ Os participantes precisam alcançar uns aos outros na rede.
 ### Imagens e arquivos
 
 Clique em **Anexar**, arraste para a conversa ou cole com Ctrl+V. O limite é de 200 MB por arquivo.
-Imagens de até 10 MB vindas de contatos e grupos aparecem na conversa; o resto só é baixado ao clicar em **Salvar**, com quem enviou on-line.
+Imagens (JPG, PNG, GIF, BMP e WebP) de até 10 MB vindas de contatos e grupos aparecem na conversa; o resto só é baixado ao clicar em **Salvar**, com quem enviou on-line.
 O arquivo salvo fica fora do EzProtec, sem criptografia.
 
 ### Comandos

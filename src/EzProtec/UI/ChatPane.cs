@@ -23,7 +23,7 @@ internal sealed partial class ChatPane : UserControl, IThemed
     private readonly IconButton _back = new(Theme.Icons.Back, "Voltar para as conversas") { Visible = false };
     private readonly IconButton _more = new(Theme.Icons.More, "Mais opções");
     private readonly IconButton _attach = new(Theme.Icons.New, "Anexar arquivo") { Under = () => Theme.Composer };
-    private readonly IconButton _media = new(Theme.Icons.Sticker, "GIFs e figurinhas") { Under = () => Theme.Composer };
+    private readonly IconButton _media = new(Theme.Icons.Sticker, "Emojis, GIFs e figurinhas") { Under = () => Theme.Composer };
     private readonly MediaPanel _panel;
     private readonly IconButton _send = new(Theme.Icons.Send, "Enviar") { Under = () => Theme.Composer, Filled = true };
     private readonly PillButton _play = new() { Text = "Jogar", Primary = true, Visible = false, Under = () => Theme.AccentSoft };
@@ -71,6 +71,7 @@ internal sealed partial class ChatPane : UserControl, IThemed
         _view.OpenMotion = OpenMotion;
         _panel = new MediaPanel(shelf) { Visible = false };
         _panel.Chosen += SendMedia;
+        _panel.EmojiChosen += InsertEmoji;
         _panel.Closed += () => { ShowPanel(false); FocusInput(); };
         _media.Click += (_, _) => { ShowPanel(!_panel.Visible); if (!_panel.Visible) FocusInput(); };
         _view.MouseDown += (_, _) => ShowPanel(false); // não pelo foco, que volta sozinho ao reativar a janela
@@ -95,6 +96,7 @@ internal sealed partial class ChatPane : UserControl, IThemed
         _input.KeyDown += (_, e) =>
         {
             if (e.KeyData is (Keys.Control | Keys.V) or (Keys.Shift | Keys.Insert) && PasteFiles()) { e.SuppressKeyPress = true; return; }
+            if (e.KeyCode == Keys.Escape && _panel.Visible) { e.SuppressKeyPress = true; ShowPanel(false); return; }
             // Enter envia; Shift+Enter quebra a linha.
             if (e.KeyCode != Keys.Enter || e.Shift) return;
             e.SuppressKeyPress = true;
@@ -138,6 +140,15 @@ internal sealed partial class ChatPane : UserControl, IThemed
         if (_panel.Visible == visible) return;
         _media.Checked = _panel.Visible = visible;
         _media.Invalidate();
+    }
+
+    /// <summary>Põe o emoji onde está o cursor; a tabela continua aberta para escolher mais.</summary>
+    private void InsertEmoji(string emoji)
+    {
+        // Só a digitação respeita o limite da caixa sozinha.
+        if (!_input.Enabled || _input.TextLength - _input.SelectionLength + emoji.Length > ChatNode.MaxText) return;
+        _input.SelectedText = emoji;
+        FocusInput();
     }
 
     public void FocusInput() { if (_input.Enabled) _input.Focus(); }

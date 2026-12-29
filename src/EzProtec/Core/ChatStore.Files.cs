@@ -9,7 +9,7 @@ public sealed record Attachment(string Name, long Size, string Hash)
 {
     public const long MaxSize = 200L * 1024 * 1024;
 
-    public bool IsImage => Path.GetExtension(Name).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg" or ".gif" or ".bmp";
+    public bool IsImage => Path.GetExtension(Name).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg" or ".gif" or ".bmp" or ".webp";
 
     internal bool IsValid => Name == CleanName(Name) && Size is > 0 and <= MaxSize
         && Hash is { Length: 64 } && Hash.All(char.IsAsciiHexDigitLower);
