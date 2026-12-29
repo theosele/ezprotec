@@ -51,6 +51,7 @@ public sealed partial class ChatStore
         public bool NotificationsOff { get; set; }
         public bool BrowserPrivate { get; set; }
         public int VillageFade { get; set; }
+        public bool VillageWindowed { get; set; }
         /// <summary>Null para o repositório padrão.</summary>
         public string? UpdateSource { get; set; }
         public List<Contact> Contacts { get; set; } = [];

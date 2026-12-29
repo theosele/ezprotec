@@ -49,20 +49,26 @@ internal sealed class ResourceBar : VillageControl
 
     public event Action? CloseRequested;
 
-    private Rectangle CloseArea => new(Width - Height, 0, Height, Height);
+    // No Modo Janela a própria janela já tem o botão de fechar, e não há transparência.
+    private bool Windowed => Under?.Solid == true;
+    private Rectangle CloseArea => Windowed ? Rectangle.Empty : new(Width - Height, 0, Height, Height);
+    private Rectangle ModeArea => new(Width - Height * (Windowed ? 1 : 2), 0, Height, Height);
+
+    /// <summary>Trocar entre Overlay e Janela.</summary>
+    public event Action? ModeRequested;
 
     /// <summary>Transparência escolhida na barra ou por Ctrl + roda do mouse.</summary>
     public event Action<int>? FadeChosen;
 
     private bool _sliding;
-    private Rectangle Track => new(Width - Height - S(108), 0, S(96), Height);
+    private Rectangle Track => Windowed ? Rectangle.Empty : new(ModeArea.X - S(108), 0, S(96), Height);
 
     private void Slide(int x) => FadeChosen?.Invoke(Math.Clamp((x - Track.X) * MapView.MaxFade / Track.Width, 0, MapView.MaxFade));
 
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
-        if (e.Button != MouseButtons.Left || !Rectangle.Inflate(Track, S(8), 0).Contains(e.Location)) return;
+        if (Windowed || e.Button != MouseButtons.Left || !Rectangle.Inflate(Track, S(8), 0).Contains(e.Location)) return;
         _sliding = true;
         Slide(e.X);
     }
@@ -73,11 +79,12 @@ internal sealed class ResourceBar : VillageControl
     {
         base.OnMouseMove(e);
         if (_sliding) Slide(e.X);
-        Cursor = CloseArea.Contains(e.Location) || Track.Contains(e.Location) ? Cursors.Hand : Cursors.Default;
+        Cursor = CloseArea.Contains(e.Location) || ModeArea.Contains(e.Location) || Track.Contains(e.Location) ? Cursors.Hand : Cursors.Default;
     }
 
     private int DrawTrack(Graphics g)
     {
+        if (Windowed) return ModeArea.X - S(4);
         var r = Track;
         int thick = S(4), knob = S(12), x = r.X + r.Width * (Under?.Fade ?? 0) / MapView.MaxFade;
         Theme.Fill(g, new Rectangle(r.X, (Height - thick) / 2, r.Width, thick), thick / 2f, Line);
@@ -93,7 +100,9 @@ internal sealed class ResourceBar : VillageControl
     protected override void OnMouseClick(MouseEventArgs e)
     {
         base.OnMouseClick(e);
-        if (e.Button == MouseButtons.Left && CloseArea.Contains(e.Location)) CloseRequested?.Invoke();
+        if (e.Button != MouseButtons.Left) return;
+        if (CloseArea.Contains(e.Location)) CloseRequested?.Invoke();
+        else if (ModeArea.Contains(e.Location)) ModeRequested?.Invoke();
     }
 
     public void Show(Player p, int idle, string note, bool paused)
@@ -119,7 +128,8 @@ internal sealed class ResourceBar : VillageControl
             x += S(i == 4 ? 60 : 52);
         }
         var right = $"{Rules.Eras[_state.Era]}{(_state.Idle > 0 ? $"  ·  {_state.Idle} à toa" : "")}{(_state.Paused ? "  ·  PAUSADO" : "")}";
-        Theme.Glyph(g, Theme.Icons.Close, CloseArea, S(14), Bright);
+        if (!Windowed) Theme.Glyph(g, Theme.Icons.Close, CloseArea, S(14), Bright);
+        Theme.Glyph(g, Windowed ? Theme.Icons.FullScreen : Theme.Icons.Window, ModeArea, S(14), Bright);
         var width = Theme.Width(g, right, font) + S(20) + Width - DrawTrack(g);
         Theme.Write(g, right, font, new Rectangle(Width - width, 0, width, Height), Gold);
         if (Width - width - x > S(80)) Theme.Write(g, _state.Note, Theme.Font(S(14)), new Rectangle(x, 0, Width - width - x - S(12), Height), Dim);

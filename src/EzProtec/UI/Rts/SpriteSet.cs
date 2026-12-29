@@ -19,7 +19,7 @@ internal sealed class SpriteSet
 
     public readonly int Scale;
     public readonly Sprite[] Trees, Sprouts, Berries, Stones, Metals, Fire, Tufts, Fruits, Fish;
-    private readonly Sprite[] _soils, _water;
+    private readonly Sprite[] _soils, _water, _bases = [], _fringes = [];
     public readonly Sprite Bush, Ring;
     /// <summary>[jogador][tipo]; a fogueira é o tipo 0 e o centro da aldeia, o último.</summary>
     private readonly Sprite?[,] _buildings;
@@ -30,7 +30,8 @@ internal sealed class SpriteSet
     private readonly Sprite[] _sites;
     private readonly Sprite[] _crops;
 
-    public SpriteSet(int scale)
+    /// <param name="solid">Chão desenhado por inteiro, do Modo Janela. Senão ele é quase invisível, para não brigar com o print.</param>
+    public SpriteSet(int scale, bool solid = false)
     {
         Scale = scale;
         Sprite[] Big(params Sprite[] sprites) => [.. sprites.Select(s => s.Enlarge(scale))];
@@ -41,11 +42,16 @@ internal sealed class SpriteSet
         Stones = Big(Rocks(0, false), Rocks(1, false));
         Metals = Big(Rocks(0, true), Rocks(1, true));
         Fire = Big(Flames(0), Flames(1), Flames(2));
-        Tufts = Big(Tuft(0), Tuft(1), Tuft(2));
+        Tufts = Big([.. from i in Enumerable.Range(0, 3) select solid ? Tuft(i) : Faint(Tuft(i), 0x50)]);
         Fruits = Big(FruitTree(false), FruitTree(true));
-        Fish = Big(Shoal(0), Shoal(1));
-        _soils = Big([.. from ground in Enumerable.Range((int)Ground.Fertile, 4) from i in Enumerable.Range(0, 4) select Soil((Ground)ground, i)]);
-        _water = Big([.. from deep in (bool[])[false, true] from i in Enumerable.Range(0, 4) from edges in Enumerable.Range(0, 16) select Water(deep, i, edges)]);
+        Fish = solid ? Big(Shoal(0), Shoal(1)) : Big(Faint(Shoal(0), 0xA0), Faint(Shoal(1), 0xA0));
+        _soils = Big([.. from ground in Enumerable.Range((int)Ground.Fertile, 4) from i in Enumerable.Range(0, 4) select solid ? Soil((Ground)ground, i) : Faint(Soil((Ground)ground, i), 0x38)]);
+        _water = Big([.. from deep in (bool[])[false, true] from i in Enumerable.Range(0, 4) from edges in Enumerable.Range(0, 16) select Faint(Water(deep, i, edges), solid ? 0xF0u : 0x78u)]);
+        if (solid)
+        {
+            _bases = Big([.. from ground in Enumerable.Range(0, 4) from i in Enumerable.Range(0, 4) select Base((Ground)ground, i)]);
+            _fringes = Big([.. from ground in Enumerable.Range(0, 3) from side in Enumerable.Range(0, 4) from i in Enumerable.Range(0, 4) select Fringe((Ground)ground, side, i)]);
+        }
         Ring = SelectionRing().Enlarge(scale);
         _sites = Big(Site(2), Site(3));
         _crops = Big([.. from stage in Enumerable.Range(0, 4) select Crop(stage)]);
@@ -64,6 +70,11 @@ internal sealed class SpriteSet
     public Sprite SoilAt(Ground ground, int look) => _soils[((int)ground - 1) * 4 + look % 4];
     /// <param name="edges">Lados onde essa água termina: 1 cima, 2 baixo, 4 esquerda, 8 direita.</param>
     public Sprite WaterAt(bool deep, int look, int edges) => _water[(deep ? 64 : 0) + look % 4 * 16 + edges];
+
+    /// <summary>Chão inteiro de uma casa; só no Modo Janela.</summary>
+    public Sprite BaseAt(Ground ground, int look) => _bases[(int)ground * 4 + look % 4];
+    /// <param name="side">De onde o solo vizinho avança: 0 cima, 1 baixo, 2 esquerda, 3 direita.</param>
+    public Sprite FringeOf(Ground ground, int side, int look) => _fringes[((int)ground * 4 + side) * 4 + look / 4 % 4];
 
     public Sprite Site(BuildingKind kind) => _sites[Rules.Of(kind).Size - 2];
     /// <param name="stage">0 semeado, 3 maduro.</param>
@@ -136,6 +147,37 @@ internal sealed class SpriteSet
         }
         if (variant == 2) { c.Dot(9, 4, 0xFFFFFF); c.Dot(11, 4, 0xFFFFFF); c.Dot(10, 3, 0xFFFFFF); c.Dot(10, 5, 0xFFFFFF); c.Dot(10, 4, 0xF2B33D); }
         return c.Done();
+    }
+
+    /// <summary>O mesmo desenho, com no máximo esta opacidade.</summary>
+    private static Sprite Faint(Sprite s, uint alpha) =>
+        new(s.Width, s.Height, [.. s.Pixels.Select(p => p == 0 ? 0 : (p >> 24) * alpha / 255 << 24 | p & 0xFFFFFF)], s.AnchorX, s.AnchorY);
+
+    // Tom principal, mais claro e mais escuro; apagados, para as peças se destacarem. Na ordem de Ground.
+    private static readonly uint[][] Earth = [[0x8DA866, 0x99B472, 0x809B5B], [0x74964C, 0x82A457, 0x7A7548], [0xDCC794, 0xE6D4A6, 0xCDB680], [0x9FA19C, 0xABADA8, 0x8F918E]];
+
+    private static uint EarthAt(Ground ground, int x, int y, int salt) =>
+        PixelCanvas.Soften(0xFF000000 | Earth[(int)ground][Chance(x, y, salt, 7) ? 1 : Chance(y, x, salt + 1, 6) ? 2 : 0]);
+
+    private static Sprite Base(Ground ground, int variant)
+    {
+        var p = new uint[TileWidth * TileHeight];
+        for (var i = 0; i < p.Length; i++) p[i] = EarthAt(ground, i % TileWidth, i / TileWidth, 200 + (int)ground * 10 + variant);
+        return new Sprite(TileWidth, TileHeight, p);
+    }
+
+    /// <summary>Beirada irregular de um solo sobre o vizinho, para o encontro não ser uma linha reta.</summary>
+    private static Sprite Fringe(Ground ground, int side, int variant)
+    {
+        var p = new uint[TileWidth * TileHeight];
+        var salt = 300 + (int)ground * 16 + side * 4 + variant;
+        for (var y = 0; y < TileHeight; y++)
+            for (var x = 0; x < TileWidth; x++)
+            {
+                var (along, depth) = side switch { 0 => (x, y), 1 => (x, TileHeight - 1 - y), 2 => (y, x), _ => (y, TileWidth - 1 - x) };
+                if (depth < 1 + MapGenerator.Hash((uint)salt, along / 2, 0) % 4) p[y * TileWidth + x] = EarthAt(ground, x, y, salt);
+            }
+        return new Sprite(TileWidth, TileHeight, p);
     }
 
     private static bool Chance(int x, int y, int salt, int percent) => MapGenerator.Hash((uint)salt, x, y) % 100 < percent;

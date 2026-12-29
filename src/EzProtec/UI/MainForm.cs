@@ -20,6 +20,7 @@ internal sealed partial class MainForm : GuardedForm, IThemed
     private long _lastInviteAlert = long.MinValue / 2;
 
     private readonly IconButton _railChats = new(Theme.Icons.Chats, "Conversas") { Under = () => Theme.Rail, Checked = true };
+    private readonly IconButton _railGames = new(Theme.Icons.Game, "Jogos") { Under = () => Theme.Rail };
     private readonly IconButton _railBrowser = new(Theme.Icons.Globe, "Navegador protegido") { Under = () => Theme.Rail };
     private readonly IconButton _railSettings = new(Theme.Icons.Settings, "Configurações") { Under = () => Theme.Rail };
     private readonly Panel _railFace = new();
@@ -29,6 +30,7 @@ internal sealed partial class MainForm : GuardedForm, IThemed
     private readonly Chips _filter = new("Tudo", "Não lidas", "Grupos");
     private readonly ConversationList _list;
     private readonly SidePanel _profile, _info;
+    private readonly GamesPanel _games;
     private readonly ContextMenuStrip _systemMenu = Theme.Menu(), _newMenu = Theme.Menu(), _helpMenu = Theme.Menu(), _chatMenu;
 
     private readonly NotifyIcon _tray = new() { Text = "EzProtec", Visible = true };
@@ -38,7 +40,7 @@ internal sealed partial class MainForm : GuardedForm, IThemed
     private readonly ToolStripMenuItem _privateItem = new("Usar navegador em modo privado");
     private readonly ToolStripMenuItem _clockItem = new("Corrigir hora");
     private readonly bool _startHidden;
-    private bool _exiting, _trayHintShown, _narrow, _infoOpen, _profileOpen;
+    private bool _exiting, _trayHintShown, _narrow, _infoOpen, _profileOpen, _gamesOpen;
 
     private readonly Dictionary<string, ChatMessage?> _last = [];
     private string? _open, _menuId;
@@ -69,13 +71,21 @@ internal sealed partial class MainForm : GuardedForm, IThemed
         _list = new ConversationList(_avatars);
         _profile = new SidePanel(_avatars, Theme.Icons.Back, () => ShowProfile(false)) { Title = "Perfil", PersonId = store.Identity.Id, Hint = "Seus colegas veem esta foto.", Visible = false };
         _info = new SidePanel(_avatars, Theme.Icons.Close, () => ShowInfo(false)) { Visible = false };
+        _games = new GamesPanel(_avatars) { Visible = false };
+        _games.BackRequested += () => ShowGames(false);
+        _games.VillageRequested += OpenVillage;
+        _games.WindowedChosen += on => { if (Village is { } open) open.SetWindowed(on); else _store.VillageWindowed = on; FillGames(); };
+        _games.FadeChosen += percent => { if (Village is { } open) open.SetFade(percent); else _store.VillageFade = percent; };
+        _games.PongRequested += id => { _pong.Request(id); FillGames(); };
+        _games.InviteAnswered += (id, accept) => { _pong.Answer(id, accept); FillGames(); };
         var face = new AvatarButton(_avatars, store.Identity.Id, "Seu perfil") { Dock = DockStyle.Fill };
         _railFace.Controls.Add(face);
         _chatMenu = BuildChatMenu();
         BuildMenus();
 
         face.Click += (_, _) => ShowProfile(!_profileOpen);
-        _railChats.Click += (_, _) => { ShowProfile(false); if (_narrow) CloseChat(); };
+        _railChats.Click += (_, _) => { ShowProfile(false); ShowGames(false); if (_narrow) CloseChat(); };
+        _railGames.Click += (_, _) => ShowGames(!_gamesOpen);
         _railBrowser.Click += (_, _) => new BrowserForm(_browser).Show();
         _railSettings.Click += (_, _) => _systemMenu.Show(_railSettings, new Point(_railSettings.Width + 6, _railSettings.Height), ToolStripDropDownDirection.AboveRight);
         _new.Click += (_, _) => _newMenu.Show(_new, new Point(_new.Width, _new.Height + 4), ToolStripDropDownDirection.BelowLeft);
@@ -86,7 +96,7 @@ internal sealed partial class MainForm : GuardedForm, IThemed
         _list.MenuRequested += (id, at) => { _menuId = id; _chatMenu.Show(_list, at); };
         _avatars.Changed += () => { _profile.Invalidate(); _info.Invalidate(); _list.Invalidate(); face.Invalidate(); foreach (var chat in _chats.Values) Theme.Refresh(chat); };
         // Os painéis vêm primeiro para ficarem por cima. Não use BringToFront: passariam na frente do aviso que cobre a janela sem proteção.
-        Controls.AddRange([_profile, _info, _search, _filter, _list, _new, _more, _railChats, _railBrowser, _railSettings, _railFace]);
+        Controls.AddRange([_profile, _games, _info, _search, _filter, _list, _new, _more, _railChats, _railGames, _railBrowser, _railSettings, _railFace]);
 
         var trayMenu = Theme.Menu();
         trayMenu.Items.Add("Abrir", null, (_, _) => ShowFromTray());
@@ -119,7 +129,6 @@ internal sealed partial class MainForm : GuardedForm, IThemed
         _systemMenu.Items.Add(notify);
         _systemMenu.Items.Add(_clockItem);
         _systemMenu.Items.Add(new ToolStripSeparator());
-        _systemMenu.Items.Add("Jogar Vila", null, (_, _) => OpenVillage());
         _systemMenu.Items.Add("Navegador protegido", null, (_, _) => new BrowserForm(_browser).Show());
         _privateItem.Checked = _browser.Private;
         _privateItem.Click += (_, _) => TogglePrivate();
@@ -218,6 +227,7 @@ internal sealed partial class MainForm : GuardedForm, IThemed
     {
         base.OnActivated(e);
         if (_open is { } id) MarkRead(id);
+        if (_gamesOpen) FillGames(); // o jogo pode ter mudado as próprias configurações
     }
 
     protected override void OnLoad(EventArgs e)
@@ -262,7 +272,8 @@ internal sealed partial class MainForm : GuardedForm, IThemed
         _main = _narrow ? _side : new Rectangle(_side.Right + 1, 0, width - _side.Right - 1, height);
 
         _railChats.SetBounds(S(9), S(12), S(42), S(42));
-        _railBrowser.SetBounds(S(9), S(60), S(42), S(42));
+        _railGames.SetBounds(S(9), S(60), S(42), S(42));
+        _railBrowser.SetBounds(S(9), S(108), S(42), S(42));
         _railFace.SetBounds(S(11), height - S(52), S(38), S(38));
         _railSettings.SetBounds(S(9), height - S(102), S(42), S(42));
 
@@ -272,10 +283,10 @@ internal sealed partial class MainForm : GuardedForm, IThemed
         _filter.SetBounds(_side.X + S(16), S(118), _side.Width - S(32), S(32));
         _footer = new Rectangle(_side.X, height - S(34), _side.Width, S(34));
         _list.SetBounds(_side.X, S(156), _side.Width, _footer.Y - S(156));
-        _profile.Bounds = _side;
+        _profile.Bounds = _games.Bounds = _side;
 
         // Na janela estreita, a conversa cobre a lista.
-        var showSide = !_profileOpen && (!_narrow || _open is null);
+        var showSide = !_profileOpen && !_gamesOpen && (!_narrow || _open is null);
         foreach (var control in (Control[])[_more, _new, _search, _filter, _list]) control.Visible = showSide;
         var info = _infoOpen ? _main.Width >= S(760) ? S(370) : _main.Width : 0;
         _info.Bounds = new Rectangle(_main.Right - info, 0, info, height);
@@ -333,6 +344,7 @@ internal sealed partial class MainForm : GuardedForm, IThemed
     protected override bool ProcessCmdKey(ref Message m, Keys key)
     {
         if (key == Keys.Escape && _infoOpen) { ShowInfo(false); return true; }
+        if (key == Keys.Escape && _gamesOpen) { ShowGames(false); return true; }
         if (key == Keys.Escape && _profileOpen) { ShowProfile(false); return true; }
         return base.ProcessCmdKey(ref m, key);
     }
@@ -344,14 +356,40 @@ internal sealed partial class MainForm : GuardedForm, IThemed
         if (visible)
         {
             if (_narrow) CloseChat();
+            ShowGames(false);
             FillProfile();
         }
         _profile.Visible = _profileOpen = visible;
         PerformLayout();
-        _railChats.Checked = !visible;
-        _railChats.Invalidate();
+        MarkRail();
         if (visible) _profile.Focus();
     }
+
+    private void ShowGames(bool visible)
+    {
+        if (visible == _gamesOpen) return;
+        if (visible)
+        {
+            if (_narrow) CloseChat();
+            ShowProfile(false);
+            FillGames();
+        }
+        _games.Visible = _gamesOpen = visible;
+        PerformLayout();
+        MarkRail();
+        if (visible) _games.Focus();
+    }
+
+    private void MarkRail()
+    {
+        (_railChats.Checked, _railGames.Checked) = (!_profileOpen && !_gamesOpen, _gamesOpen);
+        _railChats.Invalidate();
+        _railGames.Invalidate();
+    }
+
+    private void FillGames() => _games.Show(_store.VillageWindowed, Village?.Fade ?? _store.VillageFade, Village is not null,
+        [.. _store.Contacts.Where(c => _node.IsOnline(c.Id)).OrderByDescending(c => _pong.HasInvite(c.Id)).ThenByDescending(c => c.Added).ThenBy(c => c.Name, StringComparer.CurrentCultureIgnoreCase)
+            .Select(c => new Rival(c.Id, c.Name, c.PongBest == 0 ? "on-line" : $"{PongForm.Hits(c.PongBest)}, {c.PongWins} x {c.PongLosses}", _pong.HasInvite(c.Id), _pong.IsPlaying(c.Id)))]);
 
     private void FillProfile()
     {
@@ -427,6 +465,7 @@ internal sealed partial class MainForm : GuardedForm, IThemed
     {
         RefreshList();
         if (_chats.TryGetValue(id, out var chat)) chat.RefreshStatus();
+        if (_gamesOpen) FillGames();
         if (_infoOpen) FillInfo(); // em um grupo, pode ser um participante que entrou ou saiu
     }
 
@@ -532,7 +571,7 @@ internal sealed partial class MainForm : GuardedForm, IThemed
             }
             if (info) FillInfo();
         }
-        if (_narrow) ShowProfile(false);
+        if (_narrow) { ShowProfile(false); ShowGames(false); }
         PerformLayout();
         Invalidate();
         _chats[id].FocusInput();
@@ -594,6 +633,9 @@ internal sealed partial class MainForm : GuardedForm, IThemed
     private void OnInvite(string id, bool pending)
     {
         RefreshList();
+        _railGames.Dot = _store.Contacts.Any(c => _pong.HasInvite(c.Id));
+        _railGames.Invalidate();
+        if (_gamesOpen) FillGames();
         if (_chats.TryGetValue(id, out var chat)) chat.ShowInvite(pending);
         // No máximo um alerta a cada 10 s, para ninguém incomodar repetindo convites.
         if (!pending || Watching(id) || Environment.TickCount64 - _lastInviteAlert < 10_000) return;
@@ -648,9 +690,14 @@ internal sealed partial class MainForm : GuardedForm, IThemed
 
     private void OpenVillage()
     {
-        if (Application.OpenForms.OfType<Rts.VillageForm>().FirstOrDefault() is { } open) open.Activate();
-        else new Rts.VillageForm(_store).Show();
+        if (Village is { } open) { open.Activate(); return; }
+        var form = new Rts.VillageForm(_store);
+        form.FormClosed += (_, _) => Post(() => { if (_gamesOpen) FillGames(); });
+        form.Show();
+        if (_gamesOpen) FillGames();
     }
+
+    private static Rts.VillageForm? Village => Application.OpenForms.OfType<Rts.VillageForm>().FirstOrDefault();
 
     public void ShowFromTray()
     {

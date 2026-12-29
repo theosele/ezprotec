@@ -11,6 +11,8 @@ internal sealed class IconButton : Button
     /// <summary>Círculo verde, como o de enviar.</summary>
     public bool Filled;
     public bool Checked;
+    /// <summary>Ponto que chama a atenção: algo espera resposta.</summary>
+    public bool Dot;
     /// <summary>Cor sob o botão, quando não é a do controle que o contém.</summary>
     public Func<Color>? Under;
 
@@ -41,6 +43,7 @@ internal sealed class IconButton : Button
         else if (_over || Checked) Theme.Fill(g, circle, size, Theme.Mix(under, Theme.Text, Checked ? 0.1 : 0.06));
         if (!Enabled && !Filled) color = Theme.Mix(under, Theme.Muted, 0.5);
         Theme.Glyph(g, _glyph, circle, size * (Filled ? 0.42f : 0.48f), color);
+        if (Dot) Theme.Fill(g, new RectangleF(circle.Right - size * 0.34f, circle.Y + size * 0.1f, size * 0.24f, size * 0.24f), size, Theme.Accent);
         if (!Focused || !ShowFocusCues) return;
         using var pen = new Pen(Theme.Accent, 2);
         circle.Inflate(-1, -1);

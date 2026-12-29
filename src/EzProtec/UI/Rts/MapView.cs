@@ -26,6 +26,14 @@ internal sealed class MapView : Control
     /// <summary>Transparência de tudo, de 0 a <see cref="MaxFade"/>: além disso o jogo sumiria.</summary>
     public int Fade;
     public const int MaxFade = 85;
+    private bool _solid;
+    /// <summary>Modo Janela: o chão é desenhado por inteiro, sem print nem transparência.</summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public bool Solid
+    {
+        get => _solid;
+        set { if (value == _solid) return; _solid = value; _sprites = new SpriteSet(Zoom, value); _stale = true; }
+    }
     /// <summary>Ids dos aldeões selecionados.</summary>
     public readonly HashSet<int> Selected = [];
     public int SelectedBuilding;
@@ -106,7 +114,7 @@ internal sealed class MapView : Control
         if (zoom == Zoom) return;
         _cameraX += (float)at.X / Zoom - (float)at.X / zoom;
         _cameraY += (float)at.Y / Zoom - (float)at.Y / zoom;
-        _sprites = new SpriteSet(zoom);
+        _sprites = new SpriteSet(zoom, Solid);
         Pan(0, 0);
     }
 
@@ -143,13 +151,13 @@ internal sealed class MapView : Control
         Collect(betweenTicks);
         foreach (var p in _pieces) _frame.Draw(p.Sprite, p.X, p.Y);
         DrawMarks();
-        _frame.Fade(Fade);
+        if (!Solid) _frame.Fade(Fade);
         using var g = CreateGraphics();
         _frame.Show(g);
     }
 
     /// <summary>As barras ficam com metade da transparência: com a mesma do mapa, o texto delas se confundiria com o da tela.</summary>
-    public void FadePanel(Graphics g, Rectangle place) => _frame.FadePanel(g, place, Fade / 2);
+    public void FadePanel(Graphics g, Rectangle place) => _frame.FadePanel(g, place, Solid ? 0 : Fade / 2);
 
     protected override void OnPaint(PaintEventArgs e)
     {
@@ -178,14 +186,24 @@ internal sealed class MapView : Control
                 var look = LookOf(x, y);
                 var ground = World.GroundAt(x, y);
                 int px = x * tw - ox, py = y * th - oy;
+                if (Solid)
+                {
+                    _frame.Draw(_sprites.BaseAt(ground switch { Ground.Ford => Ground.Sand, > Ground.Ford => Ground.Common, _ => ground }, look), px, py);
+                    if (ground < Ground.Ford)
+                        for (var side = 0; side < 4; side++)
+                            if (LandAt(x + (side == 2 ? -1 : side == 3 ? 1 : 0), y + (side == 0 ? -1 : side == 1 ? 1 : 0)) is >= 0 and var near && near < (int)ground) _frame.Draw(_sprites.FringeOf((Ground)near, side, look), px, py);
+                }
                 if (ground >= Ground.Shallow) _frame.Draw(_sprites.WaterAt(ground == Ground.Deep, World.Time / 12 + look, Edges(x, y, ground)), px, py);
-                else if (ground != Ground.Common) _frame.Draw(_sprites.SoilAt(ground, look), px, py);
+                else if (ground != Ground.Common && (!Solid || ground is Ground.Rock or Ground.Ford)) _frame.Draw(_sprites.SoilAt(ground, look), px, py);
                 if (lens != Lens.None && LensColor(World, lens, x, y) is > 0 and var paint) _frame.Fill(px, py, tw, th, 0x78000000 | paint);
                 if ((ground == Ground.Common ? look % 14 == 0 : ground == Ground.Fertile && look % 6 == 0) && World.NodeAt(x, y) == NodeKind.None
                     && World.SproutAt(x, y) == NodeKind.None && !World.IsBareFruitTree(x, y) && World.BuildingAt(x, y) is null)
                     _frame.Draw(_sprites.Tufts[look / 14 % 3], px, py);
             }
     }
+
+    /// <returns>O tipo de solo, ou -1 na água e fora do mapa.</returns>
+    private int LandAt(int x, int y) => World.Inside(x, y) && World.GroundAt(x, y) is < Ground.Ford and var ground ? (int)ground : -1;
 
     /// <summary>Sorteio fixo de cada casa, para variar os desenhos.</summary>
     private int LookOf(int x, int y) => (int)(MapGenerator.Hash(World.Seed, x, y) >> 8 & 0xFFFF);

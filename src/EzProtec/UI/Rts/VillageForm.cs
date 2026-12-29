@@ -8,7 +8,8 @@ using EzProtec.Security;
 namespace EzProtec.UI.Rts;
 
 /// <summary>
-/// Jogo de vila em tela cheia, sem borda, com o print alinhado ao monitor: a vila parece estar em cima das janelas. Liga o mundo à tela: traduz cliques em <see cref="RtsCommand"/>, dá os passos da simulação
+/// Jogo de vila. No Modo Overlay, em tela cheia e sem borda, com o print alinhado ao monitor: a vila parece estar em cima das janelas.
+/// No Modo Janela, em uma janela comum, com o chão desenhado. Liga o mundo à tela: traduz cliques em <see cref="RtsCommand"/>, dá os passos da simulação
 /// e decide quando vale a pena desenhar.
 /// </summary>
 internal sealed class VillageForm : GuardedForm
@@ -25,7 +26,9 @@ internal sealed class VillageForm : GuardedForm
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly HashSet<Keys> _held = [];
     private Rectangle _screen = Screen.FromPoint(Cursor.Position).Bounds;
-    private bool _following;
+    private bool _following, _windowed;
+    private int _fade; // a do Modo Overlay
+    public int Fade => _fade;
 
     private World _world = null!;
     private int _me;
@@ -54,14 +57,14 @@ internal sealed class VillageForm : GuardedForm
     {
         _store = store;
         Text = "EzProtec - Vila";
-        FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.Manual;
-        Bounds = _screen;
+        _windowed = store.VillageWindowed;
+        _fade = Math.Clamp(store.VillageFade, 0, MapView.MaxFade);
         BackColor = Color.Black;
         KeyPreview = true;
         Controls.AddRange([_bar, _panel, _minimap, _tree, _map]); // o mapa por último, embaixo das barras
 
-        _map.SetBackground(TakePicture());
+        PlaceWindow();
         _map.SelectionChanged += () => { _moved = true; ShowPanels(); };
         _map.Commanded += OnCommand;
         _map.Placed += OnPlaced;
@@ -74,9 +77,9 @@ internal sealed class VillageForm : GuardedForm
         _timer.Tick += (_, _) => Beat();
         _bar.CloseRequested += Close;
         _bar.FadeChosen += SetFade;
+        _bar.ModeRequested += () => SetWindowed(!_windowed);
         _tree.Chosen += Study;
         _bar.Under = _panel.Under = _minimap.Under = _tree.Under = _map;
-        _map.Fade = Math.Clamp(store.VillageFade, 0, MapView.MaxFade);
         _map.BackgroundChanged += RepaintPanels;
         Tell("F1 mostra os controles. Esc fecha e salva.");
         Open(LoadWorld());
@@ -153,11 +156,51 @@ internal sealed class VillageForm : GuardedForm
         catch (Win32Exception) { picture.Dispose(); return null; } // tela bloqueada
     }
 
-    private void SetFade(int percent)
+    public void SetWindowed(bool on)
+    {
+        if (on == _windowed) return;
+        if (!on) _screen = Screen.FromControl(this).Bounds;
+        _windowed = on;
+        _following = true; // a troca mexe na janela várias vezes; não é o Windows mudando de tela
+        PlaceWindow();
+        _following = false;
+        try { _store.VillageWindowed = on; }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException) { /* só uma preferência */ }
+        Tell(on ? "Modo Janela. F11 volta para o Overlay." : "Modo Overlay. F11 abre em uma janela.");
+        _moved = true;
+        ShowPanels();
+        RepaintPanels();
+    }
+
+    /// <summary>Borda, lugar e fundo do modo escolhido.</summary>
+    private void PlaceWindow()
+    {
+        if (_windowed)
+        {
+            FormBorderStyle = FormBorderStyle.Sizable;
+            var area = Screen.FromRectangle(_screen).WorkingArea;
+            MinimumSize = new Size(Math.Min(area.Width, LogicalToDeviceUnits(980)), Math.Min(area.Height, LogicalToDeviceUnits(620)));
+            var size = new Size(Math.Min(area.Width * 9 / 10, LogicalToDeviceUnits(1360)), Math.Min(area.Height * 9 / 10, LogicalToDeviceUnits(860)));
+            Bounds = new Rectangle(area.X + (area.Width - size.Width) / 2, area.Y + (area.Height - size.Height) / 2, size.Width, size.Height);
+        }
+        else
+        {
+            WindowState = FormWindowState.Normal;
+            MinimumSize = Size.Empty;
+            FormBorderStyle = FormBorderStyle.None;
+            Bounds = _screen;
+        }
+        _map.Solid = _windowed;
+        _map.Fade = _windowed ? 0 : _fade;
+        _map.SetBackground(_windowed ? null : TakePicture());
+    }
+
+    public void SetFade(int percent)
     {
         percent = Math.Clamp(percent, 0, MapView.MaxFade);
-        if (percent == _map.Fade) return;
-        _map.Fade = percent;
+        if (_windowed) { Tell("A transparência é do Modo Overlay (F11)."); return; }
+        if (percent == _fade) return;
+        _fade = _map.Fade = percent;
         _moved = true;
         RepaintPanels();
     }
@@ -167,13 +210,13 @@ internal sealed class VillageForm : GuardedForm
     /// <summary>O Windows (Win+Shift+seta, escala, resolução) ou o F6 mudou a janela: ocupa a tela nova e usa o print dela.</summary>
     private void FollowScreen()
     {
-        if (_following || !_timer.Enabled || IsDisposed) return;
+        if (_windowed || _following || !_timer.Enabled || IsDisposed) return;
         _following = true;
         // Depois da mudança terminar; no meio dela o tamanho ainda é o antigo.
         BeginInvoke(() =>
         {
             _following = false;
-            if (IsDisposed) return;
+            if (IsDisposed || _windowed) return;
             var screen = Screen.FromControl(this).Bounds;
             var changed = screen != _screen;
             _screen = screen;
@@ -185,6 +228,7 @@ internal sealed class VillageForm : GuardedForm
 
     private void NextScreen()
     {
+        if (_windowed) { Tell("No Modo Janela, arraste a janela para a outra tela."); return; }
         var all = Screen.AllScreens;
         if (all.Length < 2) { Tell("Só há uma tela."); return; }
         Bounds = all[(Array.FindIndex(all, s => s.Bounds == _screen) + 1) % all.Length].Bounds;
@@ -206,7 +250,9 @@ internal sealed class VillageForm : GuardedForm
     protected override void OnLoad(EventArgs e)
     {
         base.OnLoad(e);
-        Bounds = _screen; // de novo: o ajuste de escala do Windows pode ter mudado o tamanho
+        _following = true;
+        PlaceWindow(); // de novo: o ajuste de escala do Windows pode ter mudado o tamanho
+        _following = false;
         _map.Zoom = Math.Max(1, (int)Math.Round(DeviceDpi / 96.0));
         GoHome();
         ShowPanels();
@@ -653,6 +699,8 @@ internal sealed class VillageForm : GuardedForm
             case Keys.Delete when _world.FindBuilding(_map.SelectedBuilding) is { } b && b.Owner == _me && b.Kind != BuildingKind.Center: Demolish(b); break;
             case Keys.P: _paused = !_paused; break;
             case Keys.F1: ShowHelp(); break;
+            case Keys.F11: SetWindowed(!_windowed); return;
+            case Keys.F5 when _windowed: Tell("O fundo é do Modo Overlay (F11)."); break;
             case Keys.F5: _map.SetBackground(TakePicture()); Tell("Fundo trocado pela tela de agora."); break;
             case Keys.F6: NextScreen(); break;
             case Keys.N when e.Control: NewWorld(); break;
@@ -671,7 +719,7 @@ internal sealed class VillageForm : GuardedForm
         Dialogs.Notice(this, "Botão esquerdo: escolher, ou arrastar para escolher vários\nBotão direito: mandar coletar, construir ou andar\n" +
             "Dois cliques em um aldeão: escolher todos na tela\nSetas, WASD, borda da tela ou botão do meio: mover a câmera\nRoda do mouse: aproximar\nAba Áreas: arraste para marcar; quem está livre trabalha nelas sozinho\n\n" +
             "1 a 9: botões do painel\nQ e E: trocar de aba\nShift ao construir: colocar várias\nTab: próximo aldeão à toa\nH: voltar para o centro da vila\nX: parar e esperar ordens\nDelete: demolir\nP: pausar\n" +
-            "F5: trocar o fundo pela tela de agora\nF6: passar para a outra tela\nCtrl+roda do mouse: transparência\nCtrl+N: mundo novo\nEsc: cancelar ou voltar; sem nada escolhido, fechar\n\nA vila é salva sozinha a cada minuto e ao fechar.");
+            "F5: trocar o fundo pela tela de agora\nF6: passar para a outra tela\nF11: trocar entre Overlay e Janela\nCtrl+roda do mouse: transparência\nCtrl+N: mundo novo\nEsc: cancelar ou voltar; sem nada escolhido, fechar\n\nA vila é salva sozinha a cada minuto e ao fechar.");
         _paused = before;
         _last = _clock.Elapsed.TotalSeconds;
     }
@@ -682,7 +730,7 @@ internal sealed class VillageForm : GuardedForm
     protected override void OnMouseWheel(MouseEventArgs e)
     {
         base.OnMouseWheel(e);
-        if (ModifierKeys.HasFlag(Keys.Control)) { SetFade(_map.Fade - Math.Sign(e.Delta) * 5); return; }
+        if (ModifierKeys.HasFlag(Keys.Control)) { SetFade(_fade - Math.Sign(e.Delta) * 5); return; }
         _map.ZoomAt(_map.Zoom + Math.Sign(e.Delta), _map.PointToClient(PointToScreen(e.Location)));
         _moved = true;
     }
@@ -691,7 +739,7 @@ internal sealed class VillageForm : GuardedForm
     {
         _timer.Stop();
         Save();
-        try { if (_store.VillageFade != _map.Fade) _store.VillageFade = _map.Fade; }
+        try { if (_store.VillageFade != _fade) _store.VillageFade = _fade; }
         catch (Exception x) when (x is IOException or UnauthorizedAccessException) { /* só uma preferência */ }
         base.OnFormClosed(e);
     }

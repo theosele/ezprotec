@@ -16,6 +16,7 @@ internal sealed class PongLobby(ChatStore store, ChatNode node)
     /// <summary>Aviso para mostrar na conversa com o contato.</summary>
     public event Action<string, string>? Note;
 
+    public bool IsPlaying(string id) => _games.TryGetValue(id, out var game) && !game.Finished;
     public bool HasInvite(string id) => _invites.ContainsKey(id);
 
     /// <summary>Convida; se a pessoa já tinha convidado, aceita.</summary>

@@ -13,6 +13,13 @@ public sealed partial class ChatStore
         set { lock (_gate) { _state.VillageFade = value; SaveState(); } }
     }
 
+    /// <summary>Modo Janela, em vez de tela cheia por cima da tela.</summary>
+    public bool VillageWindowed
+    {
+        get { lock (_gate) return _state.VillageWindowed; }
+        set { lock (_gate) { _state.VillageWindowed = value; SaveState(); } }
+    }
+
     /// <summary>O mundo salvo do jogo de vila, ou null se ainda não há.</summary>
     public byte[]? LoadVillage()
     {

@@ -78,7 +78,8 @@ internal static class Theme
         public const string Chats = "\uE8BD", New = "\uE710", More = "\u22EE", Settings = "\uE713", Globe = "\uE774", Search = "\uE721",
             Back = "\uE72B", Close = "\uE711", Send = "\uE724", Lock = "\uE72E", Camera = "\uE722", Edit = "\uE70F", Down = "\uE70D",
             Save = "\uE896", File = "\uE8A5", Photo = "\uEB9F", People = "\uE716", AddPerson = "\uE8FA", Trash = "\uE74D", Leave = "\uF3B1",
-            Shield = "\uEA18", Clock = "\uE823", Forward = "\uE72A", Reload = "\uE72C", Game = "\uE7FC", Update = "\uE777", Warning = "\uE7BA", Sticker = "\uE76E";
+            Shield = "\uEA18", Clock = "\uE823", Forward = "\uE72A", Reload = "\uE72C", Game = "\uE7FC", Update = "\uE777", Warning = "\uE7BA", Sticker = "\uE76E",
+            FullScreen = "\uE740", Window = "\uE923";
     }
 
     public static void Glyph(Graphics g, string glyph, RectangleF r, float pixels, Color color)
