@@ -108,6 +108,20 @@ internal static class Dialogs
         return form.ShowDialog(owner) == DialogResult.OK && box.Text.Trim() != "" ? box.Text.Trim() : null;
     }
 
+    /// <summary>Repositório das atualizações; null se cancelado.</summary>
+    public static string? UpdateSource(IWin32Window owner, string current)
+    {
+        using var form = new DialogForm("Origem das atualizações", owner);
+        form.Label("Repositório do GitHub (dono/repositório). Deixe vazio para usar o padrão.");
+        var box = form.Put(new TextBox { Text = current, Width = 280, MaxLength = 200, AccessibleName = "Repositório do GitHub" });
+        form.Label("As versões novas são instaladas sozinhas: use só um repositório em que você confia.");
+        form.Validate(() => GitHubRelease.ParseSource(box.Text) is null ? "Use o formato dono/repositório." : null);
+        form.Button("Cancelar", DialogResult.Cancel);
+        form.Button("Salvar", DialogResult.OK);
+        form.Shown += (_, _) => { box.Focus(); box.SelectAll(); };
+        return form.ShowDialog(owner) == DialogResult.OK ? GitHubRelease.ParseSource(box.Text) : null;
+    }
+
     /// <summary>Duas etapas, escolher e repetir; <paramref name="save"/> recebe o PIN quando os dois são iguais.</summary>
     private static PinForm.Step[] ChooseSteps(int first, string text, Func<string, string?> save)
     {

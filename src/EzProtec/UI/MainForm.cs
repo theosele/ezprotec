@@ -75,6 +75,7 @@ internal sealed partial class MainForm : GuardedForm
             "Os dois computadores precisam estar na mesma rede, com o EzProtec aberto e liberado no Firewall do Windows.\n\n" +
             "Se ainda assim não aparecer, use Sistema > Conectar por endereço IP, com o endereço mostrado no topo da janela do colega."));
         help.DropDownItems.Add("&Procurar atualização", null, (_, _) => CheckUpdate(true));
+        help.DropDownItems.Add("&Origem das atualizações...", null, (_, _) => ChangeUpdateSource());
         help.DropDownItems.Add("&Sobre", null, (_, _) => Dialogs.Notice(this,
             $"EzProtec {Application.ProductVersion.Split('+')[0]}\n\nMensagens cifradas de ponta a ponta, direto entre os computadores da rede interna, sem servidor.\n\n" +
             "As janelas ficam fora de capturas de tela, mas isso não impede uma foto da tela com o celular."));

@@ -50,6 +50,8 @@ public sealed partial class ChatStore
         // Até a 0.3.0 havia "Notifications", desligado por padrão; o nome novo faz todos voltarem ao padrão ligado.
         public bool NotificationsOff { get; set; }
         public bool BrowserPrivate { get; set; }
+        /// <summary>Null para o repositório padrão.</summary>
+        public string? UpdateSource { get; set; }
         public List<Contact> Contacts { get; set; } = [];
         public List<Group> Groups { get; set; } = [];
     }
@@ -136,6 +138,13 @@ public sealed partial class ChatStore
     {
         get { lock (_gate) return _state.BrowserPrivate; }
         set { lock (_gate) { _state.BrowserPrivate = value; SaveState(); } }
+    }
+
+    /// <summary>Repositório do GitHub de onde vêm as atualizações, como "dono/repositório".</summary>
+    public string UpdateSource
+    {
+        get { lock (_gate) return _state.UpdateSource ?? GitHubRelease.DefaultSource; }
+        set { lock (_gate) { _state.UpdateSource = value == GitHubRelease.DefaultSource ? null : value; SaveState(); } }
     }
 
     public List<Contact> Contacts { get { lock (_gate) return [.. _state.Contacts]; } }

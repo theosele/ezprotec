@@ -74,4 +74,34 @@ public sealed class UpdaterTests : IDisposable
         Assert.Null(GitHubRelease.Parse("""{"message":"Not Found"}"""));
         Assert.Null(GitHubRelease.Parse("isto não é json"));
     }
+
+    [Fact]
+    public void So_aceita_downloads_da_origem_escolhida()
+    {
+        var other = Json(url: "https://github.com/Outro/App/releases/download/v0.5.0/EzProtec.exe");
+        Assert.NotNull(GitHubRelease.Parse(other, "outro/app"));
+        Assert.Null(GitHubRelease.Parse(Json(), "outro/app"));
+    }
+
+    [Theory]
+    [InlineData("", "theosele/ezprotec")]
+    [InlineData(" outro/app ", "outro/app")]
+    [InlineData("https://github.com/outro/app.git", "outro/app")]
+    [InlineData("https://github.com/outro/app/", "outro/app")]
+    [InlineData("outro", null)]
+    [InlineData("outro/..", null)]
+    [InlineData("outro/app/mais", null)]
+    [InlineData("outro/app?x=1", null)]
+    [InlineData("https://exemplo.com/outro/app", null)]
+    public void Le_a_origem_das_atualizacoes(string text, string? expected) =>
+        Assert.Equal(expected, GitHubRelease.ParseSource(text));
+
+    [Fact]
+    public void Origem_escolhida_continua_depois_de_reabrir()
+    {
+        var store = Core.ChatStore.Open(At("dados"), "1234");
+        Assert.Equal(GitHubRelease.DefaultSource, store.UpdateSource);
+        store.UpdateSource = "outro/app";
+        Assert.Equal("outro/app", Core.ChatStore.Open(At("dados"), "1234").UpdateSource);
+    }
 }

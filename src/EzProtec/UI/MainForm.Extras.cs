@@ -85,23 +85,39 @@ internal sealed partial class MainForm
             && Application.OpenForms.Cast<Form>().All(f => f == this)) InstallUpdate(true);
     }
 
+    private void ChangeUpdateSource()
+    {
+        if (Dialogs.UpdateSource(this, _store.UpdateSource) is not { } source || source == _store.UpdateSource) return;
+        _store.UpdateSource = source;
+        _update = null; // o que já foi baixado veio da origem anterior
+        CheckUpdate(true);
+    }
+
     private async void CheckUpdate(bool asked)
     {
         if (_checking) return;
         _checking = true;
         _nextCheck = Environment.TickCount64 + CheckInterval;
         string? error = null;
-        try { _update ??= await GitHubRelease.DownloadNewerAsync(_store.Folder, Updater.Current, CancellationToken.None); }
+        var source = _store.UpdateSource;
+        var found = _update;
+        try { found ??= await GitHubRelease.DownloadNewerAsync(source, _store.Folder, Updater.Current, CancellationToken.None); }
         catch (Exception e) when (e is HttpRequestException or OperationCanceledException or IOException or InvalidDataException or UnauthorizedAccessException)
         {
             error = e.Message;
         }
         _checking = false;
         if (IsDisposed) return;
+        if (source != _store.UpdateSource)
+        {
+            CheckUpdate(true); // a origem mudou durante a procura
+            return;
+        }
+        _update = found;
         UpdateHeader();
         if (!asked) return;
         var owner = Visible ? this : null;
-        if (error is not null) Dialogs.Notice(owner, "Não foi possível procurar atualização. Confira a internet e tente de novo.\n\nDetalhe: " + error);
+        if (error is not null) Dialogs.Notice(owner, "Não foi possível procurar atualização. Confira a internet e a origem das atualizações e tente de novo.\n\nDetalhe: " + error);
         else if (_update is not { } update) Dialogs.Notice(owner, $"Você já tem a versão mais nova ({Updater.Current.ToString(3)}).");
         else if (Dialogs.Confirm(owner, $"A versão {update.Version.ToString(3)} está pronta. O EzProtec vai fechar e abrir de novo; contatos e conversas são mantidos.", "Atualizar"))
             InstallUpdate(false);
