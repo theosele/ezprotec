@@ -10,19 +10,19 @@ internal static class Pictures
 {
     /// <summary>Até aqui a imagem é baixada sozinha e aparece na conversa; acima, é tratada como arquivo.</summary>
     public const long MaxPreview = 10 * 1024 * 1024;
-    private const long MaxLocal = 50 * 1024 * 1024;
+    public const long MaxLocal = 50 * 1024 * 1024;
     private const long MaxPixels = 50_000_000;
 
     public static bool CanPreview(Attachment file) => file.IsImage && file.Size <= MaxPreview;
 
     /// <returns>Null se o conteúdo não for uma imagem aceitável.</returns>
-    public static Bitmap? Load(ChatStore store, Attachment file, Size max)
+    public static Bitmap? Load(ChatStore store, Attachment file, Size max, bool transparent = false)
     {
         try
         {
             using var data = new MemoryStream();
             foreach (var chunk in store.ReadFile(file)) data.Write(chunk);
-            return Decode(data, max);
+            return Decode(data, max, transparent: transparent);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or CryptographicException) { return null; }
     }
@@ -42,7 +42,7 @@ internal static class Pictures
     }
 
     /// <returns>Null se o conteúdo não for uma imagem aceitável.</returns>
-    public static Bitmap? Decode(MemoryStream data, Size max, long maxPixels = MaxPixels)
+    public static Bitmap? Decode(MemoryStream data, Size max, long maxPixels = MaxPixels, bool transparent = false)
     {
         try
         {
@@ -56,7 +56,7 @@ internal static class Pictures
             var bitmap = new Bitmap(Math.Max(1, (int)(image.Width * scale)), Math.Max(1, (int)(image.Height * scale)));
             using var g = Graphics.FromImage(bitmap);
             g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-            g.Clear(Color.White);
+            if (!transparent) g.Clear(Color.White);
             g.DrawImage(image, 0, 0, bitmap.Width, bitmap.Height);
             return bitmap;
         }
@@ -80,7 +80,8 @@ internal static class Pictures
 /// <summary>Imagem ampliada, em janela protegida.</summary>
 internal sealed class PictureForm : GuardedForm
 {
-    public PictureForm(Bitmap bitmap)
+    /// <param name="owner">O que soltar ao fechar, se não for só a imagem.</param>
+    public PictureForm(Image bitmap, IDisposable? owner = null)
     {
         Text = "EzProtec - Imagem";
         var screen = Screen.FromPoint(Cursor.Position).WorkingArea.Size;
@@ -89,7 +90,7 @@ internal sealed class PictureForm : GuardedForm
         KeyPreview = true;
         KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape) Close(); };
         Controls.Add(new PictureBox { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom, Image = bitmap, BackColor = Color.FromArgb(24, 26, 26) });
-        FormClosed += (_, _) => bitmap.Dispose();
+        Disposed += (_, _) => (owner ?? bitmap).Dispose(); // depois de a caixa parar de animar
     }
 
     protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Theme.Frame(this); }

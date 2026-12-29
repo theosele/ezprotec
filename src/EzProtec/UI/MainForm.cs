@@ -13,6 +13,7 @@ internal sealed partial class MainForm : GuardedForm, IThemed
     private readonly ChatNode _node;
     private readonly BrowserData _browser;
     private readonly Avatars _avatars;
+    private readonly Shelf _shelf;
     // Além da aberta, ficam aqui as conversas com texto não enviado ou arquivo a caminho.
     private readonly Dictionary<string, ChatPane> _chats = [];
     private readonly PongLobby _pong;
@@ -52,6 +53,8 @@ internal sealed partial class MainForm : GuardedForm, IThemed
         _store = store;
         _node = node;
         _avatars = new Avatars(store);
+        _shelf = new Shelf(store);
+        _search.ApplyTheme(); // criada antes de o tema escolhido ser lido
         _pong = new PongLobby(store, node);
         _clock = new ClockSwitch(store.Folder);
         _clockItem.Checked = _clock.IsOn;
@@ -478,11 +481,11 @@ internal sealed partial class MainForm : GuardedForm, IThemed
         if (LastOf(row.Id!) is not { } last) return row;
         var time = DateTimeOffset.FromUnixTimeMilliseconds(last.Ts).LocalDateTime;
         var who = group is null || last.Mine ? "" : _store.NameOf(last.From ?? "", group).Split(' ')[0] + ": ";
-        var text = last.File is { } file ? file.IsImage ? "Foto" : file.Name : last.Text.Length > 200 ? last.Text[..200] : last.Text;
+        var text = last.File is { } file ? Shelf.IsSticker(file) ? "Figurinha" : Shelf.IsGif(file) ? "GIF" : file.IsImage ? "Foto" : file.Name : last.Text.Length > 200 ? last.Text[..200] : last.Text;
         return row with
         {
             Preview = who + text.ReplaceLineEndings(" "), Delivered = last.Mine ? last.Delivered : null,
-            Icon = last.File is null || who != "" ? null : last.File.IsImage ? Theme.Icons.Camera : Theme.Icons.File,
+            Icon = last.File is null || who != "" ? null : Shelf.IsSticker(last.File) ? Theme.Icons.Sticker : last.File.IsImage ? Theme.Icons.Camera : Theme.Icons.File,
             Time = time.Date == DateTime.Today ? time.ToString("HH:mm") : time.Date == DateTime.Today.AddDays(-1) ? "Ontem" : time.ToString("dd/MM/yyyy"),
         };
     }
@@ -511,7 +514,7 @@ internal sealed partial class MainForm : GuardedForm, IThemed
             _open = id;
             if (!_chats.TryGetValue(id, out var chat))
             {
-                _chats[id] = chat = new ChatPane(_store, _node, _avatars, id) { Visible = false };
+                _chats[id] = chat = new ChatPane(_store, _node, _avatars, _shelf, id) { Visible = false };
                 chat.ContactEdited += () => RefreshContact(id);
                 chat.InfoRequested += () => ShowInfo(!_infoOpen);
                 chat.BackRequested += CloseChat;

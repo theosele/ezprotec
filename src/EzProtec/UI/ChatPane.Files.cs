@@ -71,9 +71,37 @@ internal sealed partial class ChatPane
     {
         var file = message.File!;
         if (!Pictures.CanPreview(file)) return null;
-        if (_store.HasFile(file)) return Pictures.Load(_store, file, LogicalToDeviceUnits(new Size(330, 330)));
+        if (_store.HasFile(file)) return Pictures.Load(_store, file, LogicalToDeviceUnits(new Size(330, 330)), Shelf.IsSticker(file));
         AutoDownload(_store, _node, _id, message);
         return null;
+    }
+
+    private void SendMedia(byte[] data, bool sticker)
+    {
+        ShowPanel(false);
+        FocusInput();
+        if (CanSend) _ = SendFile(() => new MemoryStream(data, false), Shelf.NameFor(sticker, data));
+    }
+
+    private byte[]? Content(ChatMessage message)
+    {
+        if (message.File is not { } file || !Pictures.CanPreview(file) || !_store.HasFile(file)) return null;
+        try
+        {
+            var data = new MemoryStream();
+            foreach (var chunk in _store.ReadFile(file)) data.Write(chunk);
+            return data.ToArray();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException) { return null; }
+    }
+
+    private Motion? OpenMotion(ChatMessage message) => Content(message) is { } data ? Motion.Open(data) : null;
+
+    private void KeepPicture(ChatMessage message, bool sticker)
+    {
+        var error = Content(message) is { } data ? _shelf.Add(data, sticker) : "O arquivo não está mais neste computador.";
+        if (error is null) WriteNote(sticker ? "Adicionada às suas figurinhas." : "Adicionado aos seus GIFs.");
+        else Dialogs.Notice(this, "Não foi possível adicionar.\n\n" + error);
     }
 
     /// <summary>Baixa sozinho só imagens pequenas de contatos ou grupos; o resto espera um clique.</summary>
@@ -87,7 +115,8 @@ internal sealed partial class ChatPane
     private async void ShowPicture(ChatMessage message)
     {
         if (!await Fetch(message)) return;
-        if (Pictures.Load(_store, message.File!, new Size(4000, 4000)) is { } bitmap) new PictureForm(bitmap).Show();
+        if (Shelf.IsGif(message.File!) && OpenMotion(message) is { } motion) new PictureForm(motion.Image, motion).Show();
+        else if (Pictures.Load(_store, message.File!, new Size(4000, 4000)) is { } bitmap) new PictureForm(bitmap).Show();
         else Dialogs.Notice(this, "Este arquivo não é uma imagem que o EzProtec consiga mostrar.");
     }
 

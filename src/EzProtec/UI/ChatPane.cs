@@ -10,6 +10,7 @@ internal sealed partial class ChatPane : UserControl, IThemed
     private readonly ChatStore _store;
     private readonly ChatNode _node;
     private readonly Avatars _avatars;
+    private readonly Shelf _shelf;
     private readonly string _id;
     private readonly HashSet<string> _shown = [];
 
@@ -22,6 +23,8 @@ internal sealed partial class ChatPane : UserControl, IThemed
     private readonly IconButton _back = new(Theme.Icons.Back, "Voltar para as conversas") { Visible = false };
     private readonly IconButton _more = new(Theme.Icons.More, "Mais opções");
     private readonly IconButton _attach = new(Theme.Icons.New, "Anexar arquivo") { Under = () => Theme.Composer };
+    private readonly IconButton _media = new(Theme.Icons.Sticker, "GIFs e figurinhas") { Under = () => Theme.Composer };
+    private readonly MediaPanel _panel;
     private readonly IconButton _send = new(Theme.Icons.Send, "Enviar") { Under = () => Theme.Composer, Filled = true };
     private readonly PillButton _play = new() { Text = "Jogar", Primary = true, Visible = false, Under = () => Theme.AccentSoft };
     private readonly PillButton _refuse = new() { Text = "Recusar", Visible = false, Under = () => Theme.AccentSoft };
@@ -39,11 +42,12 @@ internal sealed partial class ChatPane : UserControl, IThemed
     public event Action? PongRequested;
     public event Action<bool>? InviteAnswered;
 
-    public ChatPane(ChatStore store, ChatNode node, Avatars avatars, string id)
+    public ChatPane(ChatStore store, ChatNode node, Avatars avatars, Shelf shelf, string id)
     {
         _store = store;
         _node = node;
         _avatars = avatars;
+        _shelf = shelf;
         _id = id;
         _commands =
         [
@@ -63,6 +67,14 @@ internal sealed partial class ChatPane : UserControl, IThemed
         _view = new MessageView(avatars, IsGroup);
         _view.OpenPicture += ShowPicture;
         _view.SaveFile += SaveFile;
+        _view.KeepPicture += KeepPicture;
+        _view.OpenMotion = OpenMotion;
+        _panel = new MediaPanel(shelf) { Visible = false };
+        _panel.Chosen += SendMedia;
+        _panel.Closed += () => { ShowPanel(false); FocusInput(); };
+        _media.Click += (_, _) => { ShowPanel(!_panel.Visible); if (!_panel.Visible) FocusInput(); };
+        _view.MouseDown += (_, _) => ShowPanel(false); // não pelo foco, que volta sozinho ao reativar a janela
+        _input.MouseDown += (_, _) => ShowPanel(false);
         _view.SecurityClicked += () => { if (IsGroup) InfoRequested?.Invoke(); else Verify(); };
         _back.Click += (_, _) => BackRequested?.Invoke();
         _more.Click += (_, _) => MenuRequested?.Invoke(_more, new Point(0, _more.Height + 4));
@@ -88,7 +100,7 @@ internal sealed partial class ChatPane : UserControl, IThemed
             e.SuppressKeyPress = true;
             SendInput();
         };
-        Controls.AddRange([_input, _attach, _send, _view, _back, _more, _play, _refuse]);
+        Controls.AddRange([_panel, _input, _attach, _media, _send, _view, _back, _more, _play, _refuse]);
         ApplyTheme();
         UpdateSend();
     }
@@ -121,6 +133,13 @@ internal sealed partial class ChatPane : UserControl, IThemed
         Invalidate();
     }
 
+    private void ShowPanel(bool visible)
+    {
+        if (_panel.Visible == visible) return;
+        _media.Checked = _panel.Visible = visible;
+        _media.Invalidate();
+    }
+
     public void FocusInput() { if (_input.Enabled) _input.Focus(); }
 
     // ---------- Disposição e desenho ----------
@@ -147,13 +166,17 @@ internal sealed partial class ChatPane : UserControl, IThemed
         var text = line * lines + S(2);
         var pill = Math.Max(S(52), text + S(26));
         _composer = new Rectangle(S(14), Height - pill - S(12), Width - S(28), pill);
-        _attach.Visible = _send.Visible = _input.Visible = _active;
+        _attach.Visible = _media.Visible = _send.Visible = _input.Visible = _active;
         _attach.SetBounds(_composer.X + S(7), _composer.Bottom - S(46), S(40), S(40));
+        _media.SetBounds(_composer.X + S(46), _composer.Bottom - S(46), S(40), S(40));
         _send.SetBounds(_composer.Right - S(47), _composer.Bottom - S(46), S(40), S(40));
-        _input.SetBounds(_composer.X + S(56), _composer.Y + (pill - text) / 2, _composer.Width - S(116), text);
+        _input.SetBounds(_composer.X + S(94), _composer.Y + (pill - text) / 2, _composer.Width - S(154), text);
 
         var bottom = _composer.Y - (_status == "" ? S(4) : S(28));
         _view.SetBounds(0, _banner.Bottom, Width, Math.Max(0, bottom - _banner.Bottom));
+        var height = Math.Min(S(400), _composer.Y - _header.Bottom - S(16));
+        _panel.SetBounds(_composer.X, _composer.Y - S(8) - height, Math.Min(S(430), _composer.Width), Math.Max(S(60), height));
+        if (!_active) ShowPanel(false);
     }
 
     protected override void OnPaint(PaintEventArgs e)

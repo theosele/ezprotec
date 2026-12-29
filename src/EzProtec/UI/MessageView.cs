@@ -17,6 +17,8 @@ internal sealed class MessageView : ScrollView, IThemed
         /// <summary>Primeira de uma sequência da mesma pessoa: leva a ponta do balão.</summary>
         public bool First;
         public Bitmap? Picture;
+        /// <summary>Aparece solta, sem balão.</summary>
+        public bool Sticker;
         public string Time = "";
         // Medidas, refeitas quando a largura muda.
         public int MeasuredFor = -1, Top;
@@ -31,17 +33,23 @@ internal sealed class MessageView : ScrollView, IThemed
     private readonly bool _group;
     private readonly List<Item> _items = [];
     private readonly TextBox _selector = new() { Multiline = true, ReadOnly = true, BorderStyle = BorderStyle.None, Visible = false, TabStop = false };
+    private readonly MotionPlayer _player;
     private Item? _over;
     private bool _overSave, _overDown;
 
     public event Action<ChatMessage>? OpenPicture;
     public event Action<ChatMessage>? SaveFile;
+    /// <summary>Guardar entre os GIFs (false) ou as figurinhas (true) do usuário.</summary>
+    public event Action<ChatMessage, bool>? KeepPicture;
+    /// <summary>Abre um GIF para animar, enquanto ele está à vista.</summary>
+    public Func<ChatMessage, Motion?>? OpenMotion;
     public event Action? SecurityClicked;
 
     public MessageView(Avatars avatars, bool group)
     {
         _avatars = avatars;
         _group = group;
+        _player = new MotionPlayer(this);
         AccessibleName = "Mensagens";
         Controls.Add(_selector);
         _selector.LostFocus += (_, _) => _selector.Visible = false;
@@ -65,6 +73,7 @@ internal sealed class MessageView : ScrollView, IThemed
     public void Clear()
     {
         _selector.Visible = false;
+        _player.Clear();
         foreach (var item in _items) item.Picture?.Dispose();
         _items.Clear();
         _over = null;
@@ -84,6 +93,7 @@ internal sealed class MessageView : ScrollView, IThemed
         Add(new Item
         {
             Kind = Kind.Message, Message = message, Text = message.File is null ? message.Text.ReplaceLineEndings("\n") : "", Who = who, Picture = picture,
+            Sticker = picture is not null && Shelf.IsSticker(message.File!),
             Time = time.ToString("HH:mm"), First = previous is null || previous.Mine != message.Mine || previous.From != message.From,
         });
     }
@@ -147,7 +157,15 @@ internal sealed class MessageView : ScrollView, IThemed
         var max = Math.Min(Width - Side * 2, Width * (Width < S(560) ? 84 : 65) / 100);
         var stamp = Theme.Width(g, item.Time, SmallFont) + (message.Mine ? S(22) : 0) + S(10);
         int padX = S(10), padY = S(6), name = item.Who is not null && item.First ? S(21) : 0;
-        if (item.Picture is { } picture)
+        if (item.Sticker)
+        {
+            var side = Math.Min(max, S(170));
+            var scale = Math.Min((double)side / item.Picture!.Width, (double)side / item.Picture.Height);
+            var size = new Size(Math.Max(1, (int)(item.Picture.Width * scale)), Math.Max(1, (int)(item.Picture.Height * scale)));
+            item.Size = new Size(Math.Max(size.Width, stamp + S(12)), name + size.Height + S(24));
+            item.TextBox = new Rectangle(message.Mine ? item.Size.Width - size.Width : 0, name, size.Width, size.Height);
+        }
+        else if (item.Picture is { } picture)
         {
             var scale = Math.Min(1.0, Math.Min((double)Math.Min(max - S(8), S(330)) / picture.Width, (double)S(330) / picture.Height));
             var size = new Size(Math.Max(S(120), (int)(picture.Width * scale)), Math.Max(S(60), (int)(picture.Height * scale)));
@@ -195,6 +213,7 @@ internal sealed class MessageView : ScrollView, IThemed
     protected override void PaintContent(Graphics g)
     {
         Theme.PaintWall(g, ClientRectangle, Top, S(280));
+        _player.Begin();
         foreach (var item in _items)
         {
             var r = Place(item);
@@ -209,6 +228,7 @@ internal sealed class MessageView : ScrollView, IThemed
                     security ? Theme.OnNotice : Theme.Muted, Wrap | (item.Kind == Kind.Note ? 0 : TextFormatFlags.HorizontalCenter));
             }
         }
+        _player.End();
         if (AtBottom) return;
         var down = DownButton;
         Theme.Fill(g, new RectangleF(down.X, down.Y + 1, down.Width, down.Height), down.Width, Color.FromArgb(40, 0, 0, 0));
@@ -219,6 +239,7 @@ internal sealed class MessageView : ScrollView, IThemed
     private void PaintBubble(Graphics g, Item item, Rectangle r)
     {
         var message = item.Message!;
+        if (item.Sticker) { PaintSticker(g, item, r); return; }
         var color = message.Mine ? Theme.BubbleOut : Theme.BubbleIn;
         Theme.Fill(g, new RectangleF(r.X, r.Y + 1, r.Width, r.Height), S(8), Color.FromArgb(Theme.Dark ? 60 : 28, 0, 0, 0));
         Theme.Fill(g, r, S(8), color);
@@ -228,11 +249,8 @@ internal sealed class MessageView : ScrollView, IThemed
             var x = message.Mine ? r.Right : r.X;
             var way = message.Mine ? 1 : -1;
             g.FillPolygon(brush, (PointF[])[new(x - way * S(10), r.Y), new(x + way * S(7), r.Y), new(x + way * S(7), r.Y + S(1)), new(x - way * S(1), r.Y + S(11)), new(x - way * S(10), r.Y + S(11))]);
-            if (_group && !message.Mine && message.From is { } from)
-                _avatars.Draw(g, from, new Rectangle(r.X - FaceSize - S(14), r.Y, FaceSize, FaceSize));
         }
-        if (item.Who is not null && item.First)
-            Theme.Write(g, item.Who, Theme.Font(S(13), true), new Rectangle(r.X + S(10), r.Y + S(5), r.Width - S(20), S(20)), Theme.ColorOf(message.From ?? ""));
+        PaintSender(g, item, r);
 
         var box = Inside(r, item.TextBox);
         var stampColor = message.Mine ? Theme.Mix(color, Theme.Text, 0.6) : Theme.Muted;
@@ -244,7 +262,13 @@ internal sealed class MessageView : ScrollView, IThemed
             var scale = Math.Min((double)box.Width / picture.Width, (double)box.Height / picture.Height);
             int w = (int)Math.Round(picture.Width * scale), h = (int)Math.Round(picture.Height * scale);
             g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear;
-            g.DrawImage(picture, box.X + (box.Width - w) / 2, box.Y + (box.Height - h) / 2, w, h);
+            var place = new Rectangle(box.X + (box.Width - w) / 2, box.Y + (box.Height - h) / 2, w, h);
+            if (Frame(item, box) is { } frame)
+            {
+                g.FillRectangle(Brushes.White, place); // a imagem parada também tem fundo branco
+                g.DrawImage(frame, place);
+            }
+            else g.DrawImage(picture, place);
             var shade = new Rectangle(box.X, box.Bottom - S(36), box.Width, S(37));
             using (var fade = new System.Drawing.Drawing2D.LinearGradientBrush(shade, Color.Transparent, Color.FromArgb(130, 0, 0, 0), 90f))
                 g.FillRectangle(fade, shade.X, shade.Y + 1, shade.Width, shade.Height - 1);
@@ -279,6 +303,37 @@ internal sealed class MessageView : ScrollView, IThemed
         Theme.Write(g, item.Time, SmallFont, new Rectangle(right - S(60), line, S(60), S(17)), stampColor, TextFormatFlags.Right);
     }
 
+    private void PaintSender(Graphics g, Item item, Rectangle r)
+    {
+        if (!item.First || item.Message!.Mine) return;
+        if (_group && item.Message.From is { } from) _avatars.Draw(g, from, new Rectangle(r.X - FaceSize - S(14), r.Y, FaceSize, FaceSize));
+        if (item.Who is not null)
+            Theme.Write(g, item.Who, Theme.Font(S(13), true), new Rectangle(r.X + S(10), r.Y + S(5), r.Width - S(20), S(20)), Theme.ColorOf(item.Message.From ?? ""));
+    }
+
+    private Image? Frame(Item item, Rectangle box) =>
+        Shelf.IsGif(item.Message!.File!) ? _player.Frame(item, box, () => OpenMotion?.Invoke(item.Message)) : null;
+
+    private void PaintSticker(Graphics g, Item item, Rectangle r)
+    {
+        var message = item.Message!;
+        PaintSender(g, item, r);
+        var box = Inside(r, item.TextBox);
+        var state = g.Save();
+        g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear;
+        g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+        g.DrawImage(Frame(item, box) ?? item.Picture!, box);
+        g.Restore(state);
+        // Só a hora e o recebimento levam fundo.
+        var width = Theme.Width(g, item.Time, SmallFont) + S(14) + (message.Mine ? S(21) : 0);
+        var tag = new Rectangle(message.Mine ? r.Right - width : r.X, r.Bottom - S(20), width, S(20));
+        var color = message.Mine ? Theme.BubbleOut : Theme.BubbleIn;
+        var front = message.Mine ? Theme.Mix(color, Theme.Text, 0.6) : Theme.Muted;
+        Theme.Fill(g, tag, S(7), color);
+        Theme.Write(g, item.Time, SmallFont, new Rectangle(tag.X + S(7), tag.Y, tag.Width, tag.Height), front);
+        if (message.Mine) Theme.Ticks(g, new RectangleF(tag.Right - S(23), tag.Y + S(4), S(13), S(13)), message.Delivered, front);
+    }
+
     private void PaintSave(Graphics g, Rectangle r, Color back, Color front)
     {
         Theme.Fill(g, r, r.Width, back);
@@ -297,7 +352,7 @@ internal sealed class MessageView : ScrollView, IThemed
         if (Dragging) return;
         var down = !AtBottom && DownButton.Contains(e.Location);
         var over = down ? null : HitTest(e.Location);
-        var save = over?.Message?.File is not null && SaveButton(over, Place(over)).Contains(e.Location);
+        var save = over is { Sticker: false, Message.File: not null } && SaveButton(over, Place(over)).Contains(e.Location);
         Cursor = down || over is { Kind: Kind.Security } || over?.Message?.File is not null ? Cursors.Hand : Cursors.Default;
         if (over == _over && save == _overSave && down == _overDown) return;
         (_over, _overSave, _overDown) = (over, save, down);
@@ -321,6 +376,7 @@ internal sealed class MessageView : ScrollView, IThemed
         if (e.Button != MouseButtons.Left) return;
         if (item.Kind == Kind.Security) SecurityClicked?.Invoke();
         else if (item.Message!.File is null) { if (e.Clicks == 2) SelectText(item); }
+        else if (item.Sticker) ShowMenu(item, e.Location);
         else if (item.Picture is not null && !SaveButton(item, Place(item)).Contains(e.Location)) OpenPicture?.Invoke(item.Message);
         else SaveFile?.Invoke(item.Message);
     }
@@ -331,6 +387,11 @@ internal sealed class MessageView : ScrollView, IThemed
         var menu = Theme.Menu();
         if (message.File is { } file)
         {
+            if (item.Picture is not null)
+            {
+                if (Shelf.IsGif(file) && !item.Sticker) menu.Items.Add("Adicionar aos meus GIFs", null, (_, _) => KeepPicture?.Invoke(message, false));
+                menu.Items.Add("Adicionar às minhas figurinhas", null, (_, _) => KeepPicture?.Invoke(message, true));
+            }
             if (Pictures.CanPreview(file)) menu.Items.Add("Ampliar", null, (_, _) => OpenPicture?.Invoke(message));
             menu.Items.Add("Salvar como...", null, (_, _) => SaveFile?.Invoke(message));
         }
@@ -367,6 +428,7 @@ internal sealed class MessageView : ScrollView, IThemed
     {
         if (disposing)
         {
+            _player.Dispose();
             foreach (var item in _items) item.Picture?.Dispose();
             _selector.ContextMenuStrip?.Dispose();
         }
