@@ -39,13 +39,6 @@ public sealed partial class World
             // Sem moradia (uma cabana foi demolida) ou sem espaço em volta, espera.
             else if (p.Units < p.Room && Spawn(b)) { b.Queue--; b.Training = 0; }
         }
-        if (b.Advancing > 0 && ++b.Advancing > Rules.AdvanceTicks)
-        {
-            b.Advancing = 0;
-            p.Era++;
-            MapVersion++;
-            Notices.Add((b.Owner, $"Sua vila chegou à era {Rules.Eras[p.Era]}!"));
-        }
     }
 
     // ---------- Aldeões ----------
@@ -78,6 +71,7 @@ public sealed partial class World
             case Order.Mine when u.Returning: Deliver(u); break;
             case Order.Mine: Mine(u); break;
             case Order.Build: Build(u); break;
+            case Order.Study: Study(u); break;
         }
     }
 
@@ -125,7 +119,7 @@ public sealed partial class World
         var beside = Math.Max(Math.Abs(tx - u.X), Math.Abs(ty - u.Y)) <= 1;
         if (beside && Rules.Job(NodeAt(u.Target)) == u.Wants && u.Wants != NodeKind.None)
         {
-            Collect(u, Rules.Yields(u.Wants), Rules.GatherTicks(Rules.Yields(u.Wants), Players[u.Owner].Workshop), u.Target);
+            Collect(u, Rules.Yields(u.Wants), DutyOf(u) ?? Duty.Mine, Rules.GatherTicks(u.Wants), u.Target);
             return;
         }
         if (!beside && !u.Tried) { GoTo(u, new NearRect(tx, ty, 1, 1)); return; }
@@ -161,23 +155,23 @@ public sealed partial class World
         var resource = u.Amount > 0 && u.Carrying is (Resource.Stone or Resource.Metal) ? u.Carrying
             : MapGenerator.Hash(Seed, u.Id, Time) % 100 < MetalAt(mine.X, mine.Y) ? Resource.Metal : Resource.Stone;
         if (u.Amount == 0 && u.Work > 0) resource = u.Carrying; // já começou a tirar
-        Collect(u, resource, Rules.MineTicks(Players[u.Owner].Workshop), -1);
+        Collect(u, resource, Duty.Mine, Rules.MineTicks, -1);
     }
 
     /// <param name="node">Casa de onde sai o recurso, ou -1 se não acaba.</param>
-    private void Collect(Unit u, Resource resource, int ticks, int node)
+    private void Collect(Unit u, Resource resource, Duty duty, int ticks, int node)
     {
         u.Working = true;
         u.Tried = false;
         if (u.Carrying != resource || u.Amount == 0) { u.Carrying = resource; u.Amount = 0; }
-        if (u.Amount < Rules.Capacity)
+        if (u.Amount < Players[u.Owner].Capacity)
         {
-            if (!Toils(u) || ++u.Work < ticks) return;
+            if ((u.Work += Effort(u, duty)) < ticks) return;
             u.Work = 0;
             u.Amount++;
             if (node >= 0) Take(node);
         }
-        if (u.Amount >= Rules.Capacity) { u.Returning = true; u.ClearPath(); }
+        if (u.Amount >= Players[u.Owner].Capacity) { u.Returning = true; u.ClearPath(); }
     }
 
     private void Take(int tile)
@@ -229,7 +223,7 @@ public sealed partial class World
         }
         u.Working = true;
         u.Tried = false;
-        if (Toils(u)) site.Work++;
+        site.Work = Math.Min(site.Spec.Work, site.Work + Effort(u, Duty.Build));
         if (!site.Done) return;
         MapVersion++;
         Recount();

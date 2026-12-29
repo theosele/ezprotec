@@ -68,10 +68,14 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
             var (x, y) = Nearest(world, kinds[u.Id % kinds.Length], player);
             world.Apply(player, new RtsCommand(CommandKind.Order, [u.Id], x, y));
         }
+        if (p.Research is null)
+            foreach (var tech in Enum.GetValues<Tech>()) if (world.WhyNotResearch(player, tech) is null) { world.Apply(player, new RtsCommand(CommandKind.Research, Arg: (int)tech)); break; }
+        if (p.Research is not null && world.Buildings.Find(b => b.Owner == player && b.Done && b.Kind == BuildingKind.School) is { } school && world.WorkersOf(school) < 2)
+            world.Apply(player, new RtsCommand(CommandKind.Order, [mine.First(u => u.Order != Order.Study).Id], school.X, school.Y));
         if (world.Buildings.Exists(b => b.Owner == player && !b.Done)) return;
-        int[] builders = [.. mine.Where(u => u.Order != Order.Tend).Take(2).Select(u => u.Id)];
+        int[] builders = [.. mine.Where(u => u.Order is not (Order.Tend or Order.Study)).Take(2).Select(u => u.Id)];
         if (p.Units >= p.Room - 1) Place(world, BuildingKind.Hut, builders, player);
-        else if (p.Era == 0 && p.Units >= Rules.AdvanceUnits) world.Apply(player, new RtsCommand(CommandKind.Advance));
+        else if (p.Units >= 5 && !world.Buildings.Exists(b => b.Owner == player && b.Kind == BuildingKind.School)) Place(world, BuildingKind.School, builders, player);
         else if (p.Era == 1)
         {
             if (p.Zones[(int)ZoneKind.Grow].Count == 0) Mark(world, ZoneKind.Grow, 10, 9, player);
@@ -123,7 +127,7 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
         Assert.InRange(p.Units, Rules.AdvanceUnits, p.Room);
         Assert.NotEmpty(p.Zones[(int)ZoneKind.Grow]);
         Assert.False(p.Starving);
-        Assert.NotNull(world.Apply(0, new RtsCommand(CommandKind.Advance)));
+        Assert.True(p.Knows(Tech.Village));
         Assert.DoesNotContain(world.Units, u => u.Order == Order.Idle); // ninguém preso entre as construções
     }
 
@@ -215,15 +219,15 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
         p.Stock[0] = 500;
         for (var i = 0; i < 3; i++) world.Apply(0, new RtsCommand(CommandKind.Train, Arg: world.CenterOf(0)!.Id));
         Run(world, 500);
-        Assert.True(world.Units.Count > Rules.MineWorkers);
+        Assert.True(world.Units.Count > world.RoomFor(mine));
         world.Apply(0, new RtsCommand(CommandKind.Order, Ids(world), mine.X, mine.Y));
-        Assert.Equal(Rules.MineWorkers, world.WorkersOf(mine));
+        Assert.Equal(world.RoomFor(mine), world.WorkersOf(mine));
         var (stone, metal) = (p.Stock[2], p.Stock[3]);
         Run(world, 4000);
         Assert.True(p.Stock[2] > stone && p.Stock[3] > metal, string.Join(",", p.Stock));
-        Assert.Equal(Rules.MineWorkers, world.WorkersOf(mine));
+        Assert.Equal(world.RoomFor(mine), world.WorkersOf(mine));
         var copy = World.Load(world.Save());
-        Assert.Equal(Rules.MineWorkers, copy.WorkersOf(copy.FindBuilding(mine.Id)!));
+        Assert.Equal(world.RoomFor(mine), copy.WorkersOf(copy.FindBuilding(mine.Id)!));
         world.Apply(0, new RtsCommand(CommandKind.Demolish, Arg: mine.Id));
         Run(world, 200);
         Assert.DoesNotContain(world.Units, u => u.Order == Order.Mine);
@@ -261,6 +265,7 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
     {
         var world = Start();
         Play(world, 0, 5000);
+        foreach (var tech in (Tech[])[Tech.Axes, Tech.Baskets, Tech.Rods, Tech.Sowing, Tech.Village]) world.Learn(0, tech);
         Assert.Equal(1, world.Players[0].Era);
         world.Apply(0, new RtsCommand(CommandKind.Zone, X: 0, Y: 0, X2: World.Size - 1, Y2: World.Size - 1));
         world.Apply(0, new RtsCommand(CommandKind.Release, Ids(world)));
@@ -309,7 +314,7 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
     public void Plantacao_e_semeada_cresce_e_e_colhida()
     {
         var world = Start();
-        Assert.Contains("era", Mark(world, ZoneKind.Grow, 10, 9));
+        Assert.Contains("Semeadura", Mark(world, ZoneKind.Grow, 10, 9));
         world = Village();
         var p = world.Players[0];
         Prefer(world, Duty.Grow);
@@ -358,7 +363,7 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
         Prefer(world, Duty.Fish); // sem área de pesca, sobra ninguém trabalhando
         Run(world, 900);
         Assert.All(world.Units, u => Assert.Equal((Order.Idle, 0), (u.Order, u.Amount)));
-        Assert.NotNull(world.Apply(0, new RtsCommand(CommandKind.Priority, Ids(world), X: 6, Arg: 1)));
+        Assert.NotNull(world.Apply(0, new RtsCommand(CommandKind.Priority, Ids(world), X: Rules.DutyCount, Arg: 1)));
         Assert.NotNull(world.Apply(0, new RtsCommand(CommandKind.Priority, Ids(world), X: 0, Arg: 4)));
     }
 
@@ -373,7 +378,7 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
         var mine = world.Buildings.Single(b => b.Kind == BuildingKind.Mine);
         Assert.InRange(world.Units.Count(u => u.Order == Order.Build), 2, Rules.Builders);
         Run(world, 1000);
-        Assert.Equal(Rules.MineWorkers, world.WorkersOf(mine));
+        Assert.Equal(world.RoomFor(mine), world.WorkersOf(mine));
     }
 
     [Fact]
@@ -434,6 +439,23 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
     }
 
     [Fact]
+    public void Casa_isolada_nao_tira_o_resto_da_area()
+    {
+        var world = Start();
+        var p = world.Players[0];
+        // Uma clareira fechada no meio da mata, dentro da mesma área que a mata da borda.
+        var (x, y) = (from ty in Enumerable.Range(3, World.Size - 6) from tx in Enumerable.Range(3, World.Size - 6)
+                      where Enumerable.Range(0, 25).All(i => world.NodeAt(tx + i % 5 - 2, ty + i / 5 - 2) == NodeKind.Tree)
+                      orderby Math.Abs(tx - p.SpotX) + Math.Abs(ty - p.SpotY) select (tx, ty)).First();
+        world.Empty(x, y);
+        Assert.Null(world.Apply(0, new RtsCommand(CommandKind.Zone, X: x - 12, Y: y - 12, Arg: (int)ZoneKind.Chop, X2: x + 12, Y2: y + 12)));
+        world.Isolate(World.At(x + 1, y));
+        var lost = Enumerable.Range(0, World.Size * World.Size).Where(world.IsUnreachable).ToArray();
+        Assert.Equal(9, lost.Length); // a clareira e as árvores que só ela alcança
+        Assert.All(lost, t => Assert.True(Math.Abs(t % World.Size - x) <= 1 && Math.Abs(t / World.Size - y) <= 1));
+    }
+
+    [Fact]
     public void Pescar_demais_faz_os_peixes_demorarem_mais()
     {
         int Wait(bool emptyLake)
@@ -462,6 +484,104 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
         Assert.True(people.Select(p => p.Skin).Distinct().Count() > 2 && people.Select(p => p.Hair).Distinct().Count() > 2);
         var copy = World.Load(world.Save());
         Assert.Equal(people, copy.Units.Select(copy.PersonOf));
+    }
+
+    [Fact]
+    public void Pesquisa_exige_as_anteriores_e_leva_a_proxima_era()
+    {
+        var world = Start();
+        var p = world.Players[0];
+        Assert.Contains("Machados", world.Apply(0, new RtsCommand(CommandKind.Research, Arg: (int)Tech.Village)));
+        Assert.Null(world.Apply(0, new RtsCommand(CommandKind.Research, Arg: (int)Tech.Axes)));
+        Run(world, 200);
+        Assert.Equal(Tech.Axes, p.Research);
+        Assert.Equal(1, p.Progress[(int)Tech.Axes]); // sem a Casa do saber, não anda
+        Assert.Null(Place(world, BuildingKind.School, Ids(world)));
+        Run(world, 400);
+        Assert.Contains(world.Units, u => u.Order == Order.Study); // vão estudar por conta própria
+        Run(world, 1200);
+        Assert.True(p.Knows(Tech.Axes));
+        Assert.Null(p.Research);
+        Assert.DoesNotContain(world.Units, u => u.Order == Order.Study);
+        Assert.Contains(world.Units, u => u.SkillIn(Duty.Study) > 0);
+
+        // Trocar no meio guarda o que foi feito, e o save também.
+        world.Apply(0, new RtsCommand(CommandKind.Research, Arg: (int)Tech.Baskets));
+        Run(world, 150);
+        var done = p.Progress[(int)Tech.Baskets];
+        Assert.True(done > 1);
+        world.Apply(0, new RtsCommand(CommandKind.Research, Arg: (int)Tech.Rods));
+        Run(world, 100);
+        Assert.Equal(done, p.Progress[(int)Tech.Baskets]);
+        world = World.Load(world.Save());
+        p = world.Players[0];
+        Assert.Equal((Tech.Rods, done, true), (p.Research, p.Progress[(int)Tech.Baskets], p.Knows(Tech.Axes)));
+
+        world.Learn(0, Tech.Baskets);
+        world.Learn(0, Tech.Sowing);
+        Assert.Contains("8", world.Apply(0, new RtsCommand(CommandKind.Research, Arg: (int)Tech.Village)));
+        Assert.Equal(0, p.Era);
+        world.Learn(0, Tech.Village);
+        Assert.Equal(1, p.Era);
+    }
+
+    [Fact]
+    public void Tecnologia_e_experiencia_deixam_mais_rapido()
+    {
+        int Wood(Action<World> prepare)
+        {
+            var world = Start();
+            world.Players[0].Stock[0] = 1000;
+            prepare(world);
+            world.Apply(0, new RtsCommand(CommandKind.Work, Ids(world), Arg: (int)NodeKind.Tree));
+            Run(world, 3000);
+            return world.Players[0].Stock[1];
+        }
+        var plain = Wood(_ => { });
+        Assert.True(Wood(w => w.Learn(0, Tech.Axes)) > plain);
+        Assert.True(Wood(w => w.Learn(0, Tech.Carts)) > plain);
+        Assert.True(Wood(w => w.Units.ForEach(u => u.Experience[(int)Duty.Chop] = Unit.MaxExperience)) > plain * 11 / 10);
+    }
+
+    [Fact]
+    public void Gostos_aceleram_o_aprendizado_e_pesam_na_escolha()
+    {
+        var world = Start();
+        world.Players[0].Stock[0] = 1000;
+        Assert.All(world.Units, u => Assert.Contains(Enumerable.Range(0, Rules.DutyCount), d => u.InterestIn((Duty)d) > 0));
+        foreach (var u in world.Units) u.Interests = 0;
+        var (fan, other) = (world.Units[0], world.Units[1]);
+        fan.SetInterest(Duty.Chop, 2);
+        world.Apply(0, new RtsCommand(CommandKind.Work, Ids(world), Arg: (int)NodeKind.Tree));
+        Run(world, 2000);
+        Assert.True(fan.Experience[(int)Duty.Chop] > other.Experience[(int)Duty.Chop] * 3 / 2);
+        Assert.Equal(0, fan.SkillIn(Duty.Mine));
+
+        // Livres e com duas áreas à disposição, cada um pende para o que gosta.
+        other.SetInterest(Duty.Fruit, 2);
+        Mark(world, ZoneKind.Chop, 16, 13);
+        world.Apply(0, new RtsCommand(CommandKind.Zone, X: world.Players[0].SpotX - 10, Y: world.Players[0].SpotY - 9, Arg: (int)ZoneKind.Fruit, X2: world.Players[0].SpotX + 10, Y2: world.Players[0].SpotY + 9));
+        world.Apply(0, new RtsCommand(CommandKind.Stop, [world.Units[2].Id]));
+        world.Apply(0, new RtsCommand(CommandKind.Release, [fan.Id, other.Id]));
+        Run(world, 100);
+        Assert.Equal(Duty.Fruit, World.DutyOf(other));
+    }
+
+    /// <summary>Gravada antes da pesquisa, já na Aldeia e com uma área de cultivo.</summary>
+    private const string VillageWithoutTechs = "BAcAAADiEwAAEgAAAAEAAAACcDAJSm9nYWRvciAwAXgCAAC4AQAAbAIAABwCAAAAAAAAbgAAALoZAQAAAAC7GQEAAAAAvBkBAAAAAL0ZAQAAAAC+GQEAAAAAvxkBAAAAAMAZAQAAAADBGQEAAAAAwhkBAAAAAMMZAQAAAADEGQEAAAAAxRkBAAAAAHkaAQAAAAB6GgEAAAAAexoBAAAAAHwaAQAAAAB9GgEAAAAAfhoBAAAAAH8aAQAAAACAGgEAAAAAgRoBAAAAAIIaAQAAAACDGgEAAAAAhBoBAAAAAIUaAVgXAAA5GwEAAAAAOhsBAAAAADsbAQAAAAA8GwEAAAAAPRsBAAAAAD4bAQAAAAA/GwEAAAAAQBsBAAAAAEEbAQAAAABEGwEAAAAARRsBOxcAAPkbAQAAAAD6GwEAAAAA+xsBAAAAAPwbAQAAAAD9GwEAAAAA/hsBAAAAAP8bAQAAAAAAHAEAAAAAARwBZBcAAAQcATgXAAAFHAEiFwAAuRwBAAAAALocAQAAAAC7HAEAAAAAvBwBAAAAAL0cAQAAAADBHAFfFwAAwhwBXBcAAMMcAVEXAADEHAEfFwAAxRwBCRcAAHkdAQAAAAB6HQEAAAAAex0BAAAAAHwdAQAAAAB9HQEAAAAAgR0BRxcAAIQdAQYXAACFHQHwFgAAOR4BAAAAADoeAQAAAAA7HgEAAAAAPB4BAAAAAD0eAQAAAABBHgFEFwAARB4B8BYAAEUeAesWAAD5HgEAAAAA+h4BAAAAAPseAQAAAAD8HgEAAAAA/R4BAAAAAP4eAWUXAAD/HgFNFwAAAB8BQhcAAAEfATsXAAACHwEiFwAAAx8BCRcAAAQfAfAWAAAFHwHrFgAAuR8BAAAAALofAQAAAAC7HwEAAAAAvh8BZhcAAMIfASMXAADDHwEJFwAAxB8B8BYAAMUfAesWAAB5IAEAAAAAeiABAAAAAHsgAQAAAAB+IAEAAAAAgiABJBcAAIMgAQsXAACEIAEGFwAAhSABBBcAADkhAQAAAAA6IQEAAAAAOyEBAAAAADwhAQAAAAA9IQEAAAAAPiEBAAAAAEIhASYXAABDIQEjFwAABgAAAAEAAAAAAD4mAQAAAAAAAP////8FAAAAAAFCJHgAAAAAAAD/////BgAAAAABQid4AAAAAAAA/////w8AAAAAAzwqyAAAAAAAAP////8QAAAAAAQ/KiwBAAAAAAD/////EQAAAAAFRyf6AAAAAAAA/////wsAAAACAAAAAEEmQScEBAMAHAAAAAAAAAUBAKsJAQADAAAAAEUkRSUEBAOEGgAAAAAAAA4mAKsJAQAEAAAAAEElQSYABANBGwAAAAAAAABLAKsJAQAHAAAAAEYpRSkEBAURAAAAAAIHAAtVAKsJAAAIAAAAAEYpRSkEBAURAAAAAAIHAAvAAKsJAAAJAAAAAEYpRSkEBAURAAAAAAMHAAtjAKsJAAAKAAAAAD8pQCkEBAM9HgAAAAAAAAAGAKsJAQALAAAAAEYpRSkEBAURAAAAAAIHAApxAKsJAAAMAAAAAD8pQCkEBAP9HgAAAAAAAAAUAKsJAQANAAAAAEQlRCYEBANEGwAAAAAAABB/AKsJAQAOAAAAAEElQSYBBAP/GwAAAAAAAAAiAKsJAQA=";
+
+    [Fact]
+    public void Vila_sem_pesquisa_abre_sabendo_o_que_leva_a_era_dela()
+    {
+        var world = World.Load(Convert.FromBase64String(VillageWithoutTechs));
+        var p = world.Players[0];
+        Assert.True(p.Era == 1 && p.Knows(Tech.Village) && p.Knows(Tech.Sowing) && !p.Knows(Tech.Irrigation));
+        Assert.True(p.Zones[(int)ZoneKind.Grow].Count > 20);
+        Assert.All(world.Units, u => Assert.Equal((1, 2, 3), (u.PriorityOf(Duty.Chop), u.PriorityOf(Duty.Study), u.PriorityOf(Duty.Build))));
+        Assert.Contains(world.Units, u => u.Order == Order.Tend);
+        Assert.Equal(world.Save(), World.Load(world.Save()).Save());
+        Run(world, 1000);
+        Assert.Null(world.Apply(0, new RtsCommand(CommandKind.Research, Arg: (int)Tech.Irrigation)));
     }
 
     /// <summary>Gravada pela versão que tinha a construção Roça.</summary>
@@ -513,7 +633,8 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
         Assert.NotNull(world.Apply(0, new RtsCommand(CommandKind.Place, mine, -5, 9999, (int)BuildingKind.Hut)));
         Assert.NotNull(world.Apply(0, new RtsCommand(CommandKind.Place, mine, 5, 5, 99)));
         Assert.NotNull(world.Apply(0, new RtsCommand(CommandKind.Order, mine, -1, 0)));
-        Assert.NotNull(world.Apply(0, new RtsCommand(CommandKind.Advance)));
+        Assert.NotNull(world.Apply(0, new RtsCommand(CommandKind.Research, Arg: (int)Tech.Village)));
+        Assert.NotNull(world.Apply(0, new RtsCommand(CommandKind.Research, Arg: Techs.Count)));
         Assert.NotNull(world.Apply(0, new RtsCommand((CommandKind)77)));
         Assert.NotNull(world.Apply(9, new RtsCommand(CommandKind.Stop)));
         world.Apply(0, new RtsCommand(CommandKind.Order, Ids(world, 1), 10, 10)); // tropas de outra pessoa

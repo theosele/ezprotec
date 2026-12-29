@@ -5,9 +5,11 @@ namespace EzProtec.Core.Rts;
 
 public sealed partial class World
 {
-    public const byte FormatVersion = 4;
+    public const byte FormatVersion = 5;
     /// <summary>Mesmo mapa, mas com a construção Roça e sem áreas, fome e prioridades.</summary>
     private const byte WithFarms = 3;
+    /// <summary>Ainda sem pesquisa, habilidades e interesses; a era avançava por um botão.</summary>
+    private const byte WithoutTechs = 4;
 
     /// <summary>
     /// O estado completo, pequeno: o mapa sai da seed e aqui vai só o que mudou.
@@ -28,6 +30,9 @@ public sealed partial class World
             w.Write(p.Name);
             w.Write((byte)p.Era);
             foreach (var amount in p.Stock) w.Write(amount);
+            w.Write(p.Known);
+            w.Write((sbyte)(p.Research is { } tech ? (int)tech : -1));
+            foreach (var done in p.Progress) w.Write(done);
         }
         w.Write(_changed.Count);
         foreach (var (tile, when) in _changed) { w.Write((ushort)tile); w.Write(_amounts[tile]); w.Write(when); }
@@ -39,7 +44,7 @@ public sealed partial class World
         foreach (var b in Buildings)
         {
             w.Write(b.Id); w.Write((byte)b.Owner); w.Write((byte)b.Kind); w.Write((byte)b.X); w.Write((byte)b.Y);
-            w.Write((short)b.Work); w.Write((byte)b.Queue); w.Write((short)b.Training); w.Write((short)b.Advancing); w.Write(b.Rally);
+            w.Write((short)b.Work); w.Write((byte)b.Queue); w.Write((short)b.Training); w.Write(b.Rally);
         }
         w.Write(Units.Count);
         foreach (var u in Units)
@@ -48,6 +53,8 @@ public sealed partial class World
             w.Write((byte)u.Step); w.Write((byte)u.StepLength); w.Write((byte)u.Order); w.Write(u.Target); w.Write((byte)u.Wants);
             w.Write((byte)u.Carrying); w.Write((byte)u.Amount); w.Write(u.Returning); w.Write((byte)u.Work);
             w.Write((short)u.Hunger); w.Write((short)u.Priorities); w.Write(u.Auto); w.Write(u.Holding);
+            w.Write((byte)u.Spare); w.Write((short)u.Interests);
+            foreach (var done in u.Experience) w.Write(done);
         }
         w.Flush();
         return stream.ToArray();
@@ -62,7 +69,7 @@ public sealed partial class World
         {
             using var r = new BinaryReader(new MemoryStream(data), Encoding.UTF8);
             var version = r.ReadByte();
-            Check(version is FormatVersion or WithFarms);
+            Check(version is FormatVersion or WithoutTechs or WithFarms);
             var world = new World(r.ReadUInt32()) { Time = Range(r.ReadInt32(), 0, int.MaxValue) };
             world._nextId = Range(r.ReadInt32(), 1, int.MaxValue);
 
@@ -72,6 +79,13 @@ public sealed partial class World
                 var p = new Player(r.ReadString(), r.ReadString(), x, y) { Era = Range(r.ReadByte(), 0, Rules.Eras.Length - 1) };
                 for (var i = 0; i < p.Stock.Length; i++) p.Stock[i] = Range(r.ReadInt32(), 0, int.MaxValue);
                 Check(p.Key.Length <= 64 && p.Name.Length <= 64);
+                if (version == FormatVersion)
+                {
+                    p.Known = Range(r.ReadInt32(), 0, (1 << Techs.Count) - 1);
+                    p.Research = Range(r.ReadSByte(), -1, Techs.Count - 1) is >= 0 and var tech ? (Tech)tech : null;
+                    for (var i = 0; i < p.Progress.Length; i++) p.Progress[i] = Range(r.ReadInt32(), 0, Techs.Of((Tech)i).Work);
+                    Check(p.Research is not { } current || !p.Knows(current));
+                }
                 world.Players.Add(p);
             }
             for (var n = Range(r.ReadInt32(), 0, Size * Size); n > 0; n--)
@@ -96,8 +110,13 @@ public sealed partial class World
                     Id = Range(r.ReadInt32(), 1, world._nextId - 1), Owner = Range(r.ReadByte(), 0, world.Players.Count - 1),
                     Kind = (BuildingKind)Range(r.ReadByte() is var kind && version == WithFarms && kind > 3 ? kind - 1 : kind, 0, Rules.BuildingCount - 1), X = r.ReadByte(), Y = r.ReadByte(),
                     Work = r.ReadInt16(), Queue = Range(r.ReadByte(), 0, Rules.MaxQueue), Training = Range(r.ReadInt16(), 0, Rules.TrainTicks),
-                    Advancing = Range(r.ReadInt16(), 0, Rules.AdvanceTicks), Rally = Range(r.ReadInt32(), -1, Size * Size - 1),
+                    Rally = version == FormatVersion ? Range(r.ReadInt32(), -1, Size * Size - 1) : -1,
                 };
+                if (version != FormatVersion)
+                {
+                    if (r.ReadInt16() > 0) world.Players[b.Owner].Era = 1; // estava no meio da mudança
+                    b.Rally = Range(r.ReadInt32(), -1, Size * Size - 1);
+                }
                 Range(b.Work, 0, b.Spec.Work);
                 Check(!world._byId.ContainsKey(b.Id) && Inside(b.X + b.Spec.Size - 1, b.Y + b.Spec.Size - 1));
                 for (var y = b.Y; y < b.Y + b.Spec.Size; y++)
@@ -113,22 +132,36 @@ public sealed partial class World
                     X = Range(r.ReadByte(), 0, Size - 1), Y = Range(r.ReadByte(), 0, Size - 1),
                     FromX = Range(r.ReadByte(), 0, Size - 1), FromY = Range(r.ReadByte(), 0, Size - 1),
                     Step = r.ReadByte(), StepLength = Range(r.ReadByte(), 0, Rules.DiagonalStep),
-                    Order = (Order)Range(r.ReadByte(), 0, (int)Order.Mine), Target = r.ReadInt32(),
+                    Order = (Order)Range(r.ReadByte(), 0, (int)Order.Study), Target = r.ReadInt32(),
                     Wants = (NodeKind)Range(r.ReadByte(), 0, (int)NodeKind.Fish),
-                    Carrying = (Resource)Range(r.ReadByte(), 0, 3), Amount = Range(r.ReadByte(), 0, Rules.Capacity),
+                    Carrying = (Resource)Range(r.ReadByte(), 0, 3), Amount = Range(r.ReadByte(), 0, Rules.MaxCapacity),
                     Returning = r.ReadBoolean(), Work = r.ReadByte(),
                 };
                 if (version != WithFarms)
                 {
                     (u.Hunger, u.Priorities) = (Range(r.ReadInt16(), 0, Rules.HungryTicks), Range(r.ReadInt16(), 0, (1 << Rules.DutyCount * 2) - 1));
+                    if (version == WithoutTechs) u.Priorities |= 2 << (int)Duty.Study * 2;
                     (u.Auto, u.Holding) = (r.ReadBoolean(), r.ReadBoolean());
                 }
-                else if (u.Order == Order.Tend) (u.Order, u.Target, u.Returning) = (Order.Idle, -1, false);
+                if (version == FormatVersion)
+                {
+                    (u.Spare, u.Interests) = (Range(r.ReadByte(), 0, 99), Range(r.ReadInt16(), 0, (1 << Rules.DutyCount * 2) - 1));
+                    for (var i = 0; i < u.Experience.Length; i++) u.Experience[i] = Range(r.ReadInt32(), 0, Unit.MaxExperience);
+                }
+                else world.GiveInterests(u);
+                if (version == WithFarms && u.Order == Order.Tend) (u.Order, u.Target, u.Returning) = (Order.Idle, -1, false);
                 Check(ids.Add(u.Id) && Math.Abs(u.X - u.FromX) <= 1 && Math.Abs(u.Y - u.FromY) <= 1);
                 if (u.Order is Order.Move or Order.Gather or Order.Tend) Range(u.Target, u.Order == Order.Gather ? -1 : 0, Size * Size - 1);
                 world.Units.Add(u);
             }
             for (var i = 0; i < world.Players.Count; i++) Check(world.CenterOf(i) is not null);
+            if (version != FormatVersion)
+                foreach (var p in world.Players.Where(p => p.Era > 0))
+                    foreach (var tech in (Tech[])[Tech.Axes, Tech.Baskets, Tech.Rods, Tech.Sowing, Tech.Village])
+                    {
+                        p.Known |= 1 << (int)tech; // quem já era aldeia sabe o que hoje leva a ela
+                        p.Progress[(int)tech] = Techs.Of(tech).Work;
+                    }
             world.Recount();
             return world;
         }

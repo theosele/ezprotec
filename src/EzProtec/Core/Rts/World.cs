@@ -9,6 +9,16 @@ public sealed class Player(string key, string name, int spotX, int spotY)
     public int SpotY => spotY;
     public int[] Stock { get; } = new int[4];
     public int Era { get; internal set; }
+    /// <summary>Um bit por <see cref="Tech"/>.</summary>
+    public int Known { get; internal set; }
+    public bool Knows(Tech tech) => (Known >> (int)tech & 1) != 0;
+    /// <summary>O que está sendo estudado.</summary>
+    public Tech? Research { get; internal set; }
+    public int[] Progress { get; } = new int[Techs.Count];
+
+    public int Capacity => Rules.BaseCapacity + (Knows(Tech.Baskets) ? 5 : 0) + (Knows(Tech.Carts) ? 10 : 0);
+    public int MineWorkers => Knows(Tech.DeepMines) ? 6 : 4;
+    public int MealTicks => Knows(Tech.Granary) ? Rules.MealTicks * 3 / 2 : Rules.MealTicks;
 
     // Contados a partir das unidades e construções; não vão para o save.
     public int Units { get; internal set; }
@@ -39,8 +49,6 @@ public sealed class Building
     public int Work { get; internal set; }
     public int Queue { get; internal set; }
     public int Training { get; internal set; }
-    /// <summary>Passos já feitos da mudança de era; 0 se não há nenhuma.</summary>
-    public int Advancing { get; internal set; }
     /// <summary>Para onde vão os aldeões novos, ou -1.</summary>
     public int Rally { get; internal set; } = -1;
 
@@ -62,7 +70,7 @@ public sealed class Unit
     public int StepLength { get; internal set; }
 
     public Order Order { get; internal set; }
-    /// <summary>Casa (mover e coletar) ou id da construção (obra e mina).</summary>
+    /// <summary>Casa (mover e coletar) ou id da construção (obra, mina e estudo).</summary>
     public int Target { get; internal set; } = -1;
     /// <summary>O que estava coletando, para voltar a isso depois de uma obra.</summary>
     public NodeKind Wants { get; internal set; }
@@ -70,6 +78,23 @@ public sealed class Unit
     public int Amount { get; internal set; }
     public bool Returning { get; internal set; }
     public int Work { get; internal set; }
+    /// <summary>Centésimos de passo de trabalho que sobraram.</summary>
+    internal int Spare;
+
+    /// <summary>Por <see cref="Duty"/>; cresce trabalhando, mais depressa no que ele gosta.</summary>
+    internal readonly int[] Experience = new int[Rules.DutyCount];
+    public const int MaxSkill = 10, MaxExperience = 600 * MaxSkill * (MaxSkill + 1);
+    /// <summary>De 0 a <see cref="MaxSkill"/>; cada nível deixa 5% mais rápido.</summary>
+    public int SkillIn(Duty duty)
+    {
+        var level = 0;
+        while (level < MaxSkill && Experience[(int)duty] >= 600 * (level + 1) * (level + 2)) level++;
+        return level;
+    }
+    /// <summary>Dois bits por tarefa: 0 indiferente, 1 gosta, 2 é apaixonado.</summary>
+    internal int Interests;
+    public int InterestIn(Duty duty) => Interests >> (int)duty * 2 & 3;
+    internal void SetInterest(Duty duty, int level) => Interests = Interests & ~(3 << (int)duty * 2) | level << (int)duty * 2;
 
     /// <summary>Passos desde a última refeição.</summary>
     public int Hunger { get; internal set; }
@@ -80,7 +105,7 @@ public sealed class Unit
     public bool Holding { get; internal set; }
 
     /// <summary>Dois bits por <see cref="Duty"/>. De início, construir é alta e o resto, normal.</summary>
-    internal int Priorities = 0xAAB;
+    internal int Priorities = 0x2AAB;
     public int PriorityOf(Duty duty) => Priorities >> (int)duty * 2 & 3;
     internal int NextLook;
 
@@ -200,16 +225,6 @@ public sealed partial class World
         return true;
     }
 
-    /// <returns>Null se pode avançar; senão, o que falta.</returns>
-    public string? WhyNotAdvance(int player)
-    {
-        var p = Players[player];
-        if (p.Era + 1 >= Rules.Eras.Length) return "As próximas eras ainda não chegaram.";
-        if (CenterOf(player) is not { Advancing: 0 }) return "A vila já está avançando.";
-        if (p.Units < Rules.AdvanceUnits) return $"Precisa de {Rules.AdvanceUnits} aldeões.";
-        return p.CanPay(Rules.AdvanceCost) ? null : "Faltam recursos.";
-    }
-
     // ---------- Jogadores ----------
 
     /// <summary>Índice do jogador, criando a vila dele se for novo; -1 se o mundo está cheio.</summary>
@@ -257,7 +272,7 @@ public sealed partial class World
         {
             if (!b.Done) continue;
             var p = Players[b.Owner];
-            p.Room = Math.Min(Rules.MaxUnits, p.Room + b.Spec.Room);
+            p.Room = Math.Min(Rules.MaxUnits, p.Room + b.Spec.Room + (b.Kind == BuildingKind.House && p.Knows(Tech.Masonry) ? 4 : 0));
             if (b.Spec.DropOff) p.DropOffs.Add(b);
             p.Workshop |= b.Kind == BuildingKind.Workshop;
         }
@@ -273,6 +288,7 @@ public sealed partial class World
         if (free.Count == 0) return false;
         var (sx, sy) = free[Players[at.Owner].Units % Math.Min(free.Count, at.Spec.Size + 2)];
         var unit = new Unit { Id = _nextId++, Owner = at.Owner, X = sx, Y = sy, FromX = sx, FromY = sy, Hunger = _nextId * 37 % Rules.MealTicks };
+        GiveInterests(unit);
         Units.Add(unit);
         Players[at.Owner].Units++;
         if (at.Rally >= 0) OrderTo([unit], at.Rally % Size, at.Rally / Size);
@@ -343,11 +359,8 @@ public sealed partial class World
                 if (!building.Done) p.Pay(building.Spec.Cost, -1); // cancelar a obra devolve tudo
                 RemoveBuilding(building);
                 return null;
-            case CommandKind.Advance:
-                if (WhyNotAdvance(player) is { } reason) return reason;
-                p.Pay(Rules.AdvanceCost);
-                CenterOf(player)!.Advancing = 1;
-                return null;
+            case CommandKind.Research when c.Arg >= 0 && c.Arg < Techs.Count:
+                return Research(player, (Tech)c.Arg);
             default:
                 return "Comando inválido.";
         }
@@ -370,6 +383,11 @@ public sealed partial class World
             else if (building is { Kind: BuildingKind.Mine } && building.Owner == u.Owner && HasRoom(building, u))
             {
                 Give(u, Order.Mine, building.Id);
+                u.Wants = NodeKind.None;
+            }
+            else if (building is { Kind: BuildingKind.School } && building.Owner == u.Owner && Players[u.Owner].Research is not null && HasRoom(building, u))
+            {
+                Give(u, Order.Study, building.Id);
                 u.Wants = NodeKind.None;
             }
             else if (building is { Spec.DropOff: true } && building.Owner == u.Owner && u.Amount > 0)
@@ -411,9 +429,11 @@ public sealed partial class World
         return At(Math.Clamp(x, 0, Size - 1), Math.Clamp(y, 0, Size - 1));
     }
 
-    /// <summary>As minas têm um limite de trabalhadores.</summary>
+    /// <summary>As minas e a Casa do saber têm um limite de trabalhadores.</summary>
     private bool HasRoom(Building b, Unit worker) =>
-        Units.Count(u => u != worker && u.Order == Order.Mine && u.Target == b.Id) < Rules.MineWorkers;
+        Units.Count(u => u != worker && u.Order is (Order.Mine or Order.Study) && u.Target == b.Id) < RoomFor(b);
 
-    public int WorkersOf(Building b) => Units.Count(u => u.Order == Order.Mine && u.Target == b.Id);
+    public int RoomFor(Building b) => b.Kind == BuildingKind.Mine ? Players[b.Owner].MineWorkers : Rules.Students;
+
+    public int WorkersOf(Building b) => Units.Count(u => u.Order is (Order.Mine or Order.Study) && u.Target == b.Id);
 }

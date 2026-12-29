@@ -190,6 +190,9 @@ internal sealed class MapView : Control
     /// <summary>Sorteio fixo de cada casa, para variar os desenhos.</summary>
     private int LookOf(int x, int y) => (int)(MapGenerator.Hash(World.Seed, x, y) >> 8 & 0xFFFF);
 
+    /// <summary>Tira árvores, pedras e cardumes do alinhamento da grade. É só no desenho: a casa ocupada continua a mesma.</summary>
+    private static (int X, int Y) NudgeOf(int look) => ((look >> 2) % 9 - 4, (look >> 7) % 7 - 3);
+
     private void Collect(float between)
     {
         _pieces.Clear();
@@ -214,8 +217,10 @@ internal sealed class MapView : Control
                     _ => null,
                 };
                 if (World.CropAt(x, y) is >= 0 and var stage) Add(0, _sprites.CropOf(stage), x * tw, y * th);
-                if (sprite is not null) Add((y + 1) * th, sprite, x * tw, y * th);
-                else if (World.SproutAt(x, y) != NodeKind.None) Add((y + 1) * th, _sprites.Sprouts[0], x * tw, y * th);
+                if (sprite is null && World.SproutAt(x, y) != NodeKind.None) sprite = _sprites.Sprouts[0];
+                if (sprite is null) continue;
+                var (dx, dy) = NudgeOf(look);
+                Add((y + 1) * th + dy * Zoom, sprite, x * tw + dx * Zoom, y * th + dy * Zoom);
             }
 
         foreach (var b in World.Buildings)
@@ -328,7 +333,7 @@ internal sealed class MapView : Control
                 if (b.Rally >= 0) _frame.Draw(_sprites.Ring, b.Rally % World.Size * tw - ox, b.Rally / World.Size * th - oy);
             }
             if (!b.Done) Bar(x, y, w, (float)b.Work / b.Spec.Work, 0xFFF2B33D);
-            else if (b.Advancing > 0) Bar(x, y, w, (float)b.Advancing / Rules.AdvanceTicks, 0xFFC9A0FF);
+            else if (b.Kind == BuildingKind.School && World.Players[b.Owner].Research is { } tech) Bar(x, y, w, (float)World.Players[b.Owner].Progress[(int)tech] / Techs.Of(tech).Work, 0xFFC9A0FF);
             else if (b.Queue > 0) Bar(x, y, w, (float)b.Training / Rules.TrainTicks, 0xFF7FB8FF);
         }
         if (Placing is { } kind && ClientRectangle.Contains(_mouse))

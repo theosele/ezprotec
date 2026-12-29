@@ -173,8 +173,8 @@ internal sealed class VillagePanel : VillageControl
     private int TextWidth => Math.Min(S(290), Width * 2 / 5);
     private int Left0 => TextWidth + S(12);
 
-    private Rectangle TabAt(int index) => new(Left0 + index * S(110), S(8), S(105), S(28));
-    private Rectangle BackArea => _inside == "" ? Rectangle.Empty : new(Left0 + _tabs.Length * S(110) + S(2), S(8), Width - Left0 - _tabs.Length * S(110) - S(8), S(28));
+    private Rectangle TabAt(int index) => new(Left0 + index * S(98), S(8), S(94), S(28));
+    private Rectangle BackArea => _inside == "" ? Rectangle.Empty : new(Left0 + _tabs.Length * S(98) + S(2), S(8), Width - Left0 - _tabs.Length * S(98) - S(8), S(28));
 
     private Rectangle ButtonAt(int index)
     {

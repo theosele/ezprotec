@@ -22,9 +22,11 @@ public sealed partial class World
     public int CropAt(int x, int y)
     {
         if (!_crops.TryGetValue(At(x, y), out var ripe)) return -1;
-        var total = Rules.GrowTicks(Rules.Fertility(GroundAt(x, y)));
+        var total = GrowTicks(ZoneOwnerAt(x, y), At(x, y));
         return ripe <= Time ? 3 : Math.Max(0, 2 - (ripe - Time) * 3 / (total + 1));
     }
+
+    private int GrowTicks(int owner, int tile) => Rules.GrowTicks(Rules.Fertility(_ground[tile])) * 100 / (Players[owner].Knows(Tech.Irrigation) ? 130 : 100);
 
     private bool Suits(ZoneKind kind, int tile) => _occupied[tile] == 0 && kind switch
     {
@@ -46,7 +48,7 @@ public sealed partial class World
 
     private string? DrawZone(int player, ZoneKind kind, int x1, int y1, int x2, int y2)
     {
-        if (kind == ZoneKind.Grow && Players[player].Era < Rules.GrowEra) return $"Plantar precisa da era {Rules.Eras[Rules.GrowEra]}.";
+        if (kind == ZoneKind.Grow && !Players[player].Knows(Tech.Sowing)) return "Plantar precisa da pesquisa Semeadura.";
         if (x1 > x2) (x1, x2) = (x2, x1);
         if (y1 > y2) (y1, y2) = (y2, y1);
         int marked = Players[player].Zones.Sum(z => z.Count), fits = 0;
@@ -72,7 +74,7 @@ public sealed partial class World
 
     private void Eat(Unit u)
     {
-        if (++u.Hunger < Rules.MealTicks) return;
+        if (++u.Hunger < Players[u.Owner].MealTicks) return;
         var stock = Players[u.Owner].Stock;
         if (stock[(int)Resource.Food] > 0) { stock[(int)Resource.Food]--; u.Hunger = 0; }
         else u.Hunger = Math.Min(u.Hunger, Rules.HungryTicks);
@@ -88,31 +90,28 @@ public sealed partial class World
         }
     }
 
-    /// <summary>Se o trabalho rende neste passo: com fome, só metade deles.</summary>
-    private bool Toils(Unit u) => !u.Hungry || (Time + u.Id) % 2 == 0;
-
     // ---------- Escolha de trabalho ----------
 
     public static Duty? DutyOf(Unit u) => u.Order switch
     {
-        Order.Build => Duty.Build, Order.Tend => Duty.Grow, Order.Mine => Duty.Mine,
-        Order.Gather => u.Wants switch { NodeKind.Berry => Duty.Fruit, NodeKind.Fish => Duty.Fish, NodeKind.Tree => Duty.Chop, _ => null },
+        Order.Build => Duty.Build, Order.Tend => Duty.Grow, Order.Mine => Duty.Mine, Order.Study => Duty.Study,
+        Order.Gather => u.Wants switch { NodeKind.Berry => Duty.Fruit, NodeKind.Fish => Duty.Fish, NodeKind.Tree => Duty.Chop, NodeKind.Stone or NodeKind.Metal => Duty.Mine, _ => null },
         _ => null,
     };
 
     /// <summary>
-    /// Trabalho para quem está livre: primeiro a maior prioridade dele; entre iguais, a tarefa com menos gente.
+    /// Trabalho para quem está livre: primeiro a maior prioridade dele; entre iguais, a tarefa com menos gente, pendendo para o que ele gosta.
     /// </summary>
     private void LookForWork(Unit u)
     {
         if (u.Holding || Time < u.NextLook || _paths.Spent >= SearchBudget) return;
         u.NextLook = Time + LookEvery;
         _claimed.Clear();
-        Array.Clear(_onDuty);
+        for (var d = 0; d < Rules.DutyCount; d++) _onDuty[d] = -3 * u.InterestIn((Duty)d);
         foreach (var other in Units)
         {
             if (other == u || other.Owner != u.Owner) continue;
-            if (DutyOf(other) is { } duty) _onDuty[(int)duty]++;
+            if (DutyOf(other) is { } duty) _onDuty[(int)duty] += 2;
             if (other.Order is Order.Gather or Order.Tend && other.Target >= 0) _claimed.Add(other.Target);
         }
         for (var level = 3; level > 0; level--)
@@ -128,7 +127,7 @@ public sealed partial class World
                 var target = FindWork(u, (Duty)best);
                 if (target < 0) continue;
                 // O que carrega se perderia ao começar a juntar outra coisa: entrega antes.
-                var keeps = (Duty)best is Duty.Build || (u.Carrying == Resource.Food ? (Duty)best is Duty.Grow or Duty.Fruit or Duty.Fish : u.Carrying == Resource.Wood && (Duty)best is Duty.Chop);
+                var keeps = (Duty)best is Duty.Build or Duty.Study || (u.Carrying == Resource.Food ? (Duty)best is Duty.Grow or Duty.Fruit or Duty.Fish : u.Carrying == Resource.Wood && (Duty)best is Duty.Chop);
                 if (u.Amount > 0 && !keeps) BringHome(u); else Start(u, (Duty)best, target);
                 return;
             }
@@ -145,7 +144,7 @@ public sealed partial class World
 
     private static void Start(Unit u, Duty duty, int target)
     {
-        Give(u, duty switch { Duty.Build => Order.Build, Duty.Grow => Order.Tend, Duty.Mine => Order.Mine, _ => Order.Gather }, target);
+        Give(u, duty switch { Duty.Build => Order.Build, Duty.Grow => Order.Tend, Duty.Mine => Order.Mine, Duty.Study => Order.Study, _ => Order.Gather }, target);
         u.Wants = duty switch { Duty.Fruit => NodeKind.Berry, Duty.Fish => NodeKind.Fish, Duty.Chop => NodeKind.Tree, _ => NodeKind.None };
         u.Auto = true;
     }
@@ -154,12 +153,13 @@ public sealed partial class World
     private int FindWork(Unit u, Duty duty)
     {
         int best = -1, nearest = int.MaxValue;
-        if (duty is Duty.Build or Duty.Mine)
+        if (duty is Duty.Build or Duty.Mine or Duty.Study)
         {
+            if (duty == Duty.Study && Players[u.Owner].Research is null) return -1;
             foreach (var b in Buildings)
             {
                 if (b.Owner != u.Owner || _unreachable.Contains(-b.Id) || PathFinder.Distance(b.X - u.X, b.Y - u.Y) is var d && d >= nearest) continue;
-                if (duty == Duty.Build ? b.Done || Units.Count(o => o.Order == Order.Build && o.Target == b.Id) >= Rules.Builders : b.Kind != BuildingKind.Mine || !b.Done || !HasRoom(b, u)) continue;
+                if (duty == Duty.Build ? b.Done || Units.Count(o => o.Order == Order.Build && o.Target == b.Id) >= Rules.Builders : b.Kind != (duty == Duty.Mine ? BuildingKind.Mine : BuildingKind.School) || !b.Done || !HasRoom(b, u)) continue;
                 (best, nearest) = (b.Id, d);
             }
             return best;
@@ -184,15 +184,39 @@ public sealed partial class World
         return false;
     }
 
-    /// <summary>Não há caminho: ninguém tenta de novo por um tempo, nem os vizinhos, que devem estar igualmente isolados.</summary>
+    /// <summary>Não há caminho: ninguém tenta de novo por um tempo, nem o resto do mesmo pedaço isolado.</summary>
     private void GiveUp(Unit u)
     {
-        if (u.Order is Order.Build or Order.Mine) _unreachable.Add(-u.Target);
-        else if (u.Target >= 0)
-            for (var dy = -6; dy <= 6; dy++)
-                for (var dx = -6; dx <= 6; dx++)
-                    if (Inside(u.Target % Size + dx, u.Target / Size + dy) && At(u.Target % Size + dx, u.Target / Size + dy) is var tile && _zone[tile] == _zone[u.Target]) _unreachable.Add(tile);
+        if (u.Order is Order.Build or Order.Mine or Order.Study) _unreachable.Add(-u.Target);
+        else if (u.Target >= 0) Isolate(u.Target);
         Rest(u);
+    }
+
+    /// <summary>Espalha-se a partir da casa por onde dá para andar e descarta as casas de área que encostam nesse pedaço.</summary>
+    internal bool IsUnreachable(int tile) => _unreachable.Contains(tile);
+
+    internal void Isolate(int target)
+    {
+        const int most = 200;
+        _unreachable.Add(target);
+        var zone = _zone[target];
+        var seen = new HashSet<int>();
+        var open = new Queue<int>();
+        Around(target, diagonals: true);
+        while (open.Count > 0 && seen.Count < most) Around(open.Dequeue(), diagonals: false);
+        foreach (var tile in seen)
+            for (var i = 0; i < 9; i++)
+                if (Inside(tile % Size + i % 3 - 1, tile / Size + i / 3 - 1) && At(tile % Size + i % 3 - 1, tile / Size + i / 3 - 1) is var near && _zone[near] == zone) _unreachable.Add(near);
+
+        void Around(int tile, bool diagonals)
+        {
+            for (var i = 0; i < 9; i++)
+            {
+                if (!diagonals && i % 2 == 0) continue;
+                int x = tile % Size + i % 3 - 1, y = tile / Size + i / 3 - 1;
+                if (CanWalk(x, y) && seen.Add(At(x, y))) open.Enqueue(At(x, y));
+            }
+        }
     }
 
     // ---------- Plantação ----------
@@ -210,17 +234,17 @@ public sealed partial class World
             if (u.Tried) GiveUp(u); else GoTo(u, goal);
             return;
         }
-        if (planted && u.Amount > Rules.Capacity - Rules.CropYield) { BringHome(u); return; }
+        if (planted && u.Amount > Players[u.Owner].Capacity - Rules.CropYield) { BringHome(u); return; }
         u.Working = true;
         u.Tried = false;
-        if (!Toils(u) || ++u.Work < (planted ? Rules.HarvestTicks : Rules.SowTicks)) return;
+        if ((u.Work += Effort(u, Duty.Grow)) < (planted ? Rules.HarvestTicks : Rules.SowTicks)) return;
         if (planted)
         {
             u.Amount = (u.Carrying == Resource.Food ? u.Amount : 0) + Rules.CropYield;
             u.Carrying = Resource.Food;
             _crops.Remove(tile);
         }
-        else _crops[tile] = Time + Rules.GrowTicks(Rules.Fertility(_ground[tile]));
+        else _crops[tile] = Time + GrowTicks(u.Owner, tile);
         Rest(u);
     }
 

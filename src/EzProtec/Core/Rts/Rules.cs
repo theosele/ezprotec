@@ -4,17 +4,17 @@ public enum Resource : byte { Food, Wood, Stone, Metal }
 public enum NodeKind : byte { None, Tree, Berry, Stone, Metal, Fruit, Fish }
 /// <summary>Os três últimos são água; no vau dá para andar, mas não construir.</summary>
 public enum Ground : byte { Common, Fertile, Sand, Rock, Ford, Shallow, Deep }
-public enum Order : byte { Idle, Move, Gather, Tend, Build, Mine }
-public enum BuildingKind : byte { Center, Hut, Storage, House, Workshop, Mine }
-public enum CommandKind : byte { Order, Stop, Place, Train, CancelTrain, Rally, Demolish, Advance, Work, Zone, Priority, Release }
+public enum Order : byte { Idle, Move, Gather, Tend, Build, Mine, Study }
+public enum BuildingKind : byte { Center, Hut, Storage, House, Workshop, Mine, School }
+public enum CommandKind : byte { Order, Stop, Place, Train, CancelTrain, Rally, Demolish, Research, Work, Zone, Priority, Release }
 public enum ZoneKind : byte { None, Grow, Fruit, Chop, Fish }
 /// <summary>Tarefas que um aldeão livre escolhe sozinho.</summary>
-public enum Duty : byte { Build, Grow, Fruit, Fish, Chop, Mine }
-public enum BuildingGroup : byte { None, Housing, Production, Storage }
+public enum Duty : byte { Build, Grow, Fruit, Fish, Chop, Mine, Study }
+public enum BuildingGroup : byte { None, Housing, Production, Storage, Knowledge }
 
 /// <summary>
 /// Tudo o que um jogador pode fazer passa por aqui; a tela nunca altera o mundo diretamente.
-/// <paramref name="Arg"/> é o id da construção; em <see cref="CommandKind.Place"/>, o tipo dela; em <see cref="CommandKind.Work"/>, o <see cref="NodeKind"/>.
+/// <paramref name="Arg"/> é o id da construção; em <see cref="CommandKind.Place"/>, o tipo dela; em <see cref="CommandKind.Work"/>, o <see cref="NodeKind"/>; em <see cref="CommandKind.Research"/>, a <see cref="Tech"/>.
 /// Em <see cref="CommandKind.Zone"/>, o <see cref="ZoneKind"/>, com None para apagar, e a área vai até <paramref name="X2"/>, <paramref name="Y2"/>.
 /// Em <see cref="CommandKind.Priority"/>, o nível, de 0 (nunca) a 3 (alta), e <paramref name="X"/> é a <see cref="Duty"/>.
 /// </summary>
@@ -26,13 +26,12 @@ public sealed record BuildingSpec(BuildingGroup Group, string Name, string Help,
 public static class Rules
 {
     public const int TicksPerSecond = 10;
-    public const int Capacity = 10, StraightStep = 4, DiagonalStep = 6;
+    public const int BaseCapacity = 10, MaxCapacity = 25, StraightStep = 4, DiagonalStep = 6;
     public const int TrainTicks = 100, MaxQueue = 5, MaxUnits = 60, StartUnits = 3;
-    public const int AdvanceTicks = 300, AdvanceUnits = 8;
+    public const int AdvanceUnits = 8;
 
     public static readonly int[] StartStock = [60, 60, 0, 0];
     public static readonly int[] VillagerCost = [25, 0, 0, 0];
-    public static readonly int[] AdvanceCost = [120, 120, 40, 0];
     public static readonly string[] Eras = ["Fogueira", "Aldeia"];
     public static readonly string[] ResourceNames = ["Comida", "Madeira", "Pedra", "Metal"];
 
@@ -45,6 +44,7 @@ public static class Rules
         new(BuildingGroup.Housing, "Casa", "Abriga mais 8 aldeões.", 2, 200, 8, 1, false, 0, 50, 30, 0),
         new(BuildingGroup.Production, "Oficina", "Todos os aldeões coletam mais rápido.", 3, 300, 0, 1, false, 0, 80, 60, 20),
         new(BuildingGroup.Production, "Mina", "Pedra e metal que não acabam, até 4 aldeões. Só em solo rochoso.", 2, 250, 0, 0, false, 0, 60, 0, 0),
+        new(BuildingGroup.Knowledge, "Casa do saber", "Onde até 3 aldeões estudam a pesquisa escolhida.", 2, 150, 0, 0, false, 0, 40, 0, 0),
     ];
 
     public static BuildingSpec Of(BuildingKind kind) => Buildings[(int)kind];
@@ -67,26 +67,24 @@ public static class Rules
     };
 
     /// <summary>Passos para colher uma unidade.</summary>
-    public static int GatherTicks(Resource resource, bool workshop) =>
-        (resource switch { Resource.Food => 10, Resource.Wood => 10, Resource.Stone => 13, _ => 15 }) * (workshop ? 7 : 10) / 10;
+    public static int GatherTicks(NodeKind kind) => kind switch { NodeKind.Stone => 13, NodeKind.Metal => 15, NodeKind.Fish => 14, _ => 10 };
 
     /// <summary>Arbustos e árvores de fruta são a mesma tarefa: quem termina um segue para o outro.</summary>
     public static NodeKind Job(NodeKind kind) => kind == NodeKind.Fruit ? NodeKind.Berry : kind;
 
-    public const int MineWorkers = 4;
-    public static int MineTicks(bool workshop) => workshop ? 13 : 18;
+    public const int MineTicks = 18, Students = 3;
 
     public static readonly string[] GroundNames = ["Solo comum", "Solo fértil", "Areia", "Rocha", "Vau: dá para atravessar", "Água rasa", "Água funda"];
 
     /// <summary>Quanto a terra rende para plantar, em porcentagem.</summary>
     public static int Fertility(Ground ground) => ground switch { Ground.Fertile => 150, Ground.Common => 100, Ground.Sand => 50, _ => 0 };
     public static int GrowTicks(int fertility) => 90_000 / Math.Max(25, fertility);
-    public const int SowTicks = 20, HarvestTicks = 20, CropYield = 5, GrowEra = 1, MaxZoneTiles = 1500;
+    public const int SowTicks = 20, HarvestTicks = 20, CropYield = 5, MaxZoneTiles = 1500;
 
     /// <summary>Uma refeição (1 de comida) a cada tanto; sem ela, a fome começa a pesar um pouco depois.</summary>
-    public const int MealTicks = 200, HungryTicks = 400;
+    public const int MealTicks = 200, HungryTicks = 450;
 
-    public const int Builders = 3, DutyCount = 6;
+    public const int Builders = 3, DutyCount = 7;
 
     public static readonly string[] MenNames = ["Bento", "Caio", "Davi", "Elias", "Fábio", "Gil", "Heitor", "Ivo", "João", "Leo", "Mauro", "Nilo", "Otto", "Pedro", "Raul", "Saulo", "Tomás", "Ubirajara", "Vitor", "Zeca"];
     public static readonly string[] WomenNames = ["Alice", "Bia", "Clara", "Dora", "Elisa", "Flora", "Gabi", "Helena", "Iara", "Júlia", "Lia", "Marta", "Nina", "Olívia", "Paula", "Rita", "Sara", "Teresa", "Vera", "Zilda"];

@@ -44,7 +44,7 @@ O recorde é a maior troca de bola com cada contato. Os dois precisam da versão
 ### Vila
 
 `/vila` em qualquer conversa, ou Configurações > Jogar Vila, abre um jogo de estratégia: comece com uma fogueira e três aldeões, colete recursos,
-construa e avance para a Aldeia. O mapa tem rios, lagos com peixes, pomares e tipos de solo, que a aba Visualizador mostra: plantar rende mais em solo fértil, e a mina só fica em rocha. Marque áreas de cultivo, frutas, derrubada e pesca, e os aldeões livres trabalham nelas conforme as prioridades. Eles comem: sem comida, trabalham na metade da velocidade. Por enquanto é para uma pessoa; F1 mostra os controles e Esc fecha.
+construa e estude: a árvore de tecnologias melhora o trabalho aos poucos e leva à próxima era. Cada aldeão tem gostos e fica melhor no que faz. O mapa tem rios, lagos com peixes, pomares e tipos de solo, que a aba Visualizador mostra: plantar rende mais em solo fértil, e a mina só fica em rocha. Marque áreas de cultivo, frutas, derrubada e pesca, e os aldeões livres trabalham nelas conforme as prioridades. Eles comem: sem comida, trabalham na metade da velocidade. Por enquanto é para uma pessoa; F1 mostra os controles e Esc fecha.
 Ele ocupa a tela inteira, e o fundo é um print dela tirado ao abrir, que fica só na memória; F5 tira outro.
 Se o jogo mudar de monitor (F6 ou Win+Shift+seta), o fundo passa a ser o do monitor novo. A barra de cima tem um controle de transparência. As janelas do EzProtec não aparecem nele.
 A vila é salva cifrada a cada minuto e ao fechar. Com a janela fechada, o tempo não passa.

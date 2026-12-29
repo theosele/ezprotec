@@ -1,7 +1,7 @@
 namespace EzProtec.UI.Rts;
 
 /// <summary>Os quatro primeiros na ordem de <see cref="Core.Rts.Resource"/>.</summary>
-internal enum GameIcon { Food, Wood, Stone, Metal, People, Idle, Everyone, Stop, Demolish, NewPerson, LessPerson, NextEra, Fish, Mine, Soil, Ore, Grow, Chop, Build, Erase, Areas, Priority }
+internal enum GameIcon { Food, Wood, Stone, Metal, People, Idle, Everyone, Stop, Demolish, NewPerson, LessPerson, NextEra, Fish, Mine, Soil, Ore, Grow, Chop, Build, Erase, Areas, Priority, Study, Basket, Water, Cart, House }
 
 /// <summary>Ícones das barras, desenhados por código como o resto.</summary>
 internal static class GameIcons
@@ -92,6 +92,24 @@ internal static class GameIcons
                 c.Box(2, 3, 12, 10, 0x63B03E); c.Box(3, 4, 10, 8, 0x9BD655);
                 for (var i = 0; i < 12; i += 4) { c.Box(2 + i, 3, 2, 1, 0xFFFFFF); c.Box(2 + i, 12, 2, 1, 0xFFFFFF); }
                 for (var i = 0; i < 10; i += 4) { c.Box(2, 3 + i, 1, 2, 0xFFFFFF); c.Box(13, 3 + i, 1, 2, 0xFFFFFF); }
+                break;
+            case GameIcon.Study:
+                c.Box(1, 4, 14, 9, 0x8E5A36); c.Box(2, 3, 6, 9, 0xFFFFFF); c.Box(8, 3, 6, 9, 0xE6E2D6); c.Box(8, 3, 1, 9, 0xA9AFB8);
+                for (var i = 0; i < 3; i++) { c.Box(3, 5 + i * 2, 4, 1, 0x7B828F); c.Box(10, 5 + i * 2, 3, 1, 0x7B828F); }
+                break;
+            case GameIcon.Basket:
+                c.Box(4, 2, 8, 1, 0x8E5A36); c.Box(3, 3, 1, 4, 0x8E5A36); c.Box(12, 3, 1, 4, 0x8E5A36);
+                c.Taper(8, 7, 7, 6.5, 5, (x, j) => (x + j) % 2 == 0 ? 0xD9A94Cu : 0xB5823Au); c.Box(2, 7, 12, 1, 0xF0CE7A);
+                break;
+            case GameIcon.Water:
+                c.Taper(8, 1, 7, 0.6, 4.5, (x, _) => x < 8 ? 0x9AD0E4u : 0x4C98C4u); c.Ball(8, 9.5, 4.6, 4.5, 0x9AD0E4, 0x4C98C4, 0x2F6C9F);
+                break;
+            case GameIcon.Cart:
+                c.Box(2, 5, 9, 5, 0xB98050); c.Box(2, 5, 9, 1, 0xE5C08E); c.Box(11, 6, 4, 1, 0x8E5A36); c.Box(2, 9, 9, 1, 0x643C28);
+                c.Ball(6, 11.5, 2.6, 2.6, 0xA9AFB8, 0x565C6B); c.Dot(6, 11, 0xFFFFFF);
+                break;
+            case GameIcon.House:
+                c.Box(3, 7, 10, 7, 0xEFE3C8); c.Box(7, 10, 3, 4, 0x8E5A36); c.Taper(8, 2, 6, 1, 7, (x, j) => j == 5 ? 0x8E2520u : x < 8 ? 0xFF9A8Au : 0xD9463Au);
                 break;
             case GameIcon.Priority:
                 for (var i = 0; i < 3; i++) c.Box(3 + i * 4, 10 - i * 4, 3, 4 + i * 4, i == 0 ? 0xD9463Au : i == 1 ? 0xF2B33Du : 0x8CE36Bu);

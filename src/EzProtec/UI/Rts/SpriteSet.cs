@@ -258,6 +258,7 @@ internal sealed class SpriteSet
         BuildingKind.House => House(team),
         BuildingKind.Workshop => Workshop(team),
         BuildingKind.Mine => Mine(team),
+        BuildingKind.School => School(team),
         _ => throw new ArgumentOutOfRangeException(nameof(kind)),
     };
 
@@ -361,6 +362,20 @@ internal sealed class SpriteSet
         c.Box(13, 27, 9, 4, Grey[2]); c.Box(13, 27, 9, 1, Grey[0]); c.Ball(17.5, 26, 3.6, 2, 0xF2C86B, 0xC08428);
         c.Box(14, 31, 2, 2, 0x35242A); c.Box(19, 31, 2, 2, 0x35242A);
         return c.Outline().Shadow(17, 32, 15.5, 3).Done(1, 11);
+    }
+
+    /// <summary>Casa do saber: pequena torre redonda, com um livro na placa e uma lanterna acesa no alto.</summary>
+    private static Sprite School(uint[] team)
+    {
+        var c = new PixelCanvas(34, 42);
+        for (var x = 7; x < 27; x++) c.Box(x, 17, 1, 20 - (Math.Abs(x - 17) > 8 ? 1 : 0), x < 11 ? 0xF4EAD2u : x < 21 ? 0xE2D2B0u : 0xBBA685u);
+        for (var y = 20; y < 36; y += 5) for (var x = 8 + y % 2 * 3; x < 26; x += 6) c.Box(x, y, 3, 1, 0xC9B48E);
+        c.Box(14, 28, 6, 9, Wood[1]); c.Box(14, 28, 1, 9, Wood[0]); c.Box(19, 28, 1, 9, Wood[2]); c.Dot(18, 33, 0xF2B33D);
+        c.Box(9, 21, 3, 5, 0xFFD979); c.Box(22, 21, 3, 5, 0xFFD979);
+        c.Box(12, 20, 10, 6, Wood[2]); c.Box(13, 21, 4, 4, 0xFFFFFF); c.Box(17, 21, 4, 4, 0xE6E2D6); c.Box(17, 21, 1, 4, 0xA9AFB8); c.Box(14, 22, 2, 1, 0x7B828F); c.Box(18, 22, 2, 1, 0x7B828F);
+        c.Taper(17, 6, 12, 2, 12.5, (x, j) => j % 4 == 3 ? team[2] : (x + j / 4 * 2) % 5 == 0 ? team[2] : x < 14 ? team[0] : team[1]);
+        c.Box(15, 2, 4, 4, 0xFFE98A); c.Box(15, 1, 4, 1, Wood[2]); c.Box(16, 0, 2, 1, Wood[1]);
+        return c.Outline().Shadow(17, 37, 13, 3).Done(1, 16);
     }
 
     private static Sprite Workshop(uint[] team)
