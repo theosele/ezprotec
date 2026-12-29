@@ -7,7 +7,7 @@ public sealed class Player(string key, string name, int spotX, int spotY)
     public string Name { get; set; } = name;
     public int SpotX => spotX;
     public int SpotY => spotY;
-    public int[] Stock { get; } = new int[5];
+    public Stock Stock { get; } = new();
     public int Era { get; internal set; }
     /// <summary>Um bit por <see cref="Tech"/>.</summary>
     public int Known { get; internal set; }
@@ -85,7 +85,8 @@ public sealed class Unit
     public int Target { get; internal set; } = -1;
     /// <summary>O que estava coletando, para voltar a isso depois de uma obra.</summary>
     public NodeKind Wants { get; internal set; }
-    public Resource Carrying { get; internal set; }
+    public Item Carries { get; internal set; }
+    public Resource Carrying => Items.Of(Carries);
     public int Amount { get; internal set; }
     public bool Returning { get; internal set; }
     public int Work { get; internal set; }
@@ -161,7 +162,7 @@ public sealed partial class World
     private readonly Ground[] _ground;
     private readonly short[] _amounts;
     private readonly int[] _occupied = new int[Size * Size]; // id da construção, ou 0
-    private readonly (int X, int Y)[] _spots;
+    private readonly (int X, int Y) _home;
     /// <summary>Só o que difere da seed: casa -> passo em que renasce (0 se ainda tem algo ou não volta).</summary>
     private readonly Dictionary<int, int> _changed = [];
     private readonly Dictionary<int, Building> _byId = [];
@@ -181,6 +182,8 @@ public sealed partial class World
     public static uint SeedOf(uint realm, int x, int y) => (x | y) == 0 ? realm : MapGenerator.Hash(realm + 90, x, y);
 
     public uint Seed { get; }
+    /// <summary>Posição da casa 0, 0 no relevo do mundo.</summary>
+    private readonly int _worldX, _worldY;
     public int Time { get; private set; }
     public List<Player> Players { get; } = [];
     public List<Unit> Units { get; } = [];
@@ -195,8 +198,10 @@ public sealed partial class World
         (Realm, RegionX, RegionY, Kind) = (realm, regionX, regionY, kind);
         Info = InfoOf(realm, kind, regionX, regionY);
         var seed = Seed = SeedOf(realm, regionX, regionY);
-        var map = new MapGenerator(seed, Info.Sea, Info.Ruins);
-        (_kinds, _ground, _spots) = (map.Nodes, map.Ground, map.Spots);
+        var land = Geography.Of(realm, kind);
+        var map = new MapGenerator(land, realm, regionX, regionY, seed, Info.Ruins);
+        (_worldX, _worldY) = (land.OriginX + regionX * Size, land.OriginY + regionY * Size);
+        (_kinds, _ground, _home) = (map.Nodes, map.Ground, map.Home);
         _amounts = new short[_kinds.Length];
         for (var i = 0; i < _kinds.Length; i++) _amounts[i] = (short)Rules.FullAmount(_kinds[i]);
         _paths = new PathFinder(this);
@@ -210,7 +215,7 @@ public sealed partial class World
     public Ground GroundAt(int x, int y) => _ground[At(x, y)];
 
     /// <summary>Quanto do que a mina tira daqui é metal, em porcentagem; o resto é pedra.</summary>
-    public int MetalAt(int x, int y) => 15 + MapGenerator.Noise(Seed + 9, x, y, 9) * 60 / 255;
+    public int MetalAt(int x, int y) => 15 + MapGenerator.Noise(Realm + 9, _worldX + x, _worldY + y, 9) * 60 / 255;
 
     /// <summary>Árvore de fruta já colhida: continua ali, esperando dar de novo.</summary>
     public bool IsBareFruitTree(int x, int y) => _kinds[At(x, y)] == NodeKind.Fruit && _amounts[At(x, y)] == 0;
@@ -238,6 +243,9 @@ public sealed partial class World
     /// <summary>Água rasa sem ponte: quem está a pé anda devagar.</summary>
     internal bool IsWading(int tile) => !_afloat && _ground[tile] == Ground.Shallow && (_fence[tile] & 3) != 2;
     public bool IsWading(Unit u) => u.Boat == 0 && IsWading(u.Tile);
+
+    /// <summary>Velocidade de quem anda a pé por este chão, em porcentagem; 0 se não dá para passar.</summary>
+    public int WalkSpeedAt(int x, int y) => _ground[At(x, y)] < Ground.Shallow || BridgeAt(x, y) == 2 ? 100 : _ground[At(x, y)] == Ground.Shallow ? 100 / Rules.WadeSlowdown : 0;
 
     /// <param name="leaving">Casa de partida: quem ficou dentro de uma obra pode sair dela.</param>
     internal bool CanWalk(int x, int y, int leaving = -1)
@@ -275,16 +283,16 @@ public sealed partial class World
 
     // ---------- Jogadores ----------
 
-    /// <summary>Índice do jogador, criando a vila dele se for novo; -1 se o mundo está cheio.</summary>
+    /// <summary>Índice do jogador, criando a vila dele se for novo; -1 se a região já tem uma vila ou gente demais.</summary>
     public int Join(string key, string name)
     {
         var index = Players.FindIndex(p => p.Key == key);
         if (index >= 0) { Players[index].Name = name; return index; }
-        if (Players.Count >= MaxPlayers) return -1;
+        if (Players.Count >= MaxPlayers || Buildings.Exists(b => b.Kind == BuildingKind.Center)) return -1;
         index = Players.Count;
-        var (x, y) = _spots[index];
+        var (x, y) = _home;
         var player = new Player(key, name, x, y);
-        Rules.StartStock.CopyTo(player.Stock, 0);
+        for (var i = 0; i < Rules.StartStock.Length; i++) player.Stock[i] = Rules.StartStock[i];
         Players.Add(player);
         var center = AddBuilding(new Building { Id = _nextId++, Owner = index, Kind = BuildingKind.Center, X = x - 1, Y = y - 1, Work = 1 });
         for (var i = 0; i < Rules.StartUnits; i++) Spawn(center);

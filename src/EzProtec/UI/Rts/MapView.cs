@@ -126,6 +126,9 @@ internal sealed class MapView : Control
 
     private (int X, int Y) Origin => ((int)MathF.Round(_cameraX * Zoom), (int)MathF.Round(_cameraY * Zoom));
 
+    /// <summary>Onde está o mouse e a casa embaixo dele.</summary>
+    public (Point Mouse, int X, int Y) Pointed { get { var (x, y) = TileAt(_mouse); return (_mouse, x, y); } }
+
     private (int X, int Y) TileAt(Point p)
     {
         var (ox, oy) = Origin;
@@ -545,8 +548,8 @@ internal sealed class MapView : Control
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
-        base.OnMouseMove(e);
         _mouse = e.Location;
+        base.OnMouseMove(e);
         if (_drag is not { } from) return;
         Pan(from.X - e.X, from.Y - e.Y);
         _drag = e.Location;

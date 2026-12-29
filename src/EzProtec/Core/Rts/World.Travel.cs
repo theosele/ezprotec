@@ -47,7 +47,10 @@ public sealed class Party
     public int Owner { get; init; }
     public int ToX { get; init; }
     public int ToY { get; init; }
-    public int[] Cargo { get; } = new int[5];
+    public Stock Cargo { get; } = new();
+    /// <summary>Por onde o último saiu: é ali que se entra na região vizinha.</summary>
+    public int ExitX { get; internal set; } = World.Size / 2;
+    public int ExitY { get; internal set; } = World.Size / 2;
     public List<Traveler> People { get; } = [];
     public List<AnimalKind> Herd { get; } = [];
     /// <summary>Sem caminho até a borda, saíram de jangada, que demora o dobro.</summary>
@@ -55,8 +58,8 @@ public sealed class Party
 
     internal void Write(BinaryWriter w)
     {
-        w.Write((sbyte)ToX); w.Write((sbyte)ToY); w.Write(Rafts);
-        foreach (var amount in Cargo) w.Write(amount);
+        w.Write((sbyte)ToX); w.Write((sbyte)ToY); w.Write(Rafts); w.Write((byte)ExitX); w.Write((byte)ExitY);
+        Cargo.Write(w);
         w.Write((byte)People.Count);
         foreach (var t in People) t.Write(w);
         w.Write((byte)Herd.Count);
@@ -66,7 +69,8 @@ public sealed class Party
     internal static Party Read(BinaryReader r, int id, int owner)
     {
         var p = new Party { Id = id, Owner = owner, ToX = World.Range(r.ReadSByte(), -Planet.ReachX, Planet.ReachX), ToY = World.Range(r.ReadSByte(), -Planet.ReachY, Planet.ReachY), Rafts = r.ReadBoolean() };
-        for (var i = 0; i < p.Cargo.Length; i++) p.Cargo[i] = World.Range(r.ReadInt32(), 0, int.MaxValue);
+        (p.ExitX, p.ExitY) = (World.Range(r.ReadByte(), 0, World.Size - 1), World.Range(r.ReadByte(), 0, World.Size - 1));
+        p.Cargo.Read(r);
         for (var n = World.Range(r.ReadByte(), 0, 250); n > 0; n--) p.People.Add(Traveler.Read(r));
         for (var n = World.Range(r.ReadByte(), 0, 250); n > 0; n--) p.Herd.Add((AnimalKind)World.Range(r.ReadByte(), 0, AnimalSpec.Count - 1));
         return p;
@@ -83,19 +87,19 @@ public sealed partial class World
 
     // ---------- Regiões ----------
 
-    private static readonly string[] LandNames = ["Vale", "Serra", "Campo", "Mata", "Várzea", "Morro", "Chapada"], CoastNames = ["Baía", "Costa", "Praia", "Enseada"], IsleNames = ["Ilhas", "Arquipélago", "Recifes"];
+    private static readonly string[] LandNames = ["Vale", "Serra", "Campo", "Mata", "Várzea", "Morro", "Chapada"], CoastNames = ["Baía", "Costa", "Praia", "Enseada"], IsleNames = ["Ilhas", "Arquipélago", "Recifes"], SeaNames = ["Mar", "Golfo", "Estreito"];
     private static readonly string[] Endings = ["do Sol", "da Garça", "do Vento", "da Pedra", "do Lobo", "das Flores", "do Trovão", "da Neblina", "do Ipê", "da Lua", "do Falcão", "das Cinzas", "do Orvalho", "da Onça", "do Silêncio", "das Abelhas"];
 
     public static RegionInfo InfoOf(uint realm, WorldKind kind, int x, int y)
     {
         var start = (x | y) == 0;
         uint dice = MapGenerator.Hash(realm + 91, x, y), more = MapGenerator.Hash(realm + 92, x, y);
-        var part = (int)(dice % 100);
-        var sea = kind == WorldKind.Oceans ? start ? 1 : part < 40 ? 2 : part < 80 ? 1 : 0 : start ? 0 : part < 3 ? 2 : part < 13 ? 1 : 0;
-        var names = sea == 0 ? LandNames : sea == 1 ? CoastNames : IsleNames;
-        // Nas proximidades do início não há cavalos de sobra: é um motivo para viajar.
+        var share = Geography.Of(realm, kind).SeaShare(x, y);
+        var sea = share < 6 ? 0 : share < 55 ? 1 : 2;
+        var names = share > 90 ? SeaNames : sea == 0 ? LandNames : sea == 1 ? CoastNames : IsleNames;
+        // Na primeira região não há cavalos de sobra: é um motivo para viajar.
         var likes = (AnimalKind)((dice >> 8) % (uint)(start ? AnimalSpec.Count - 1 : AnimalSpec.Count));
-        return new RegionInfo($"{names[more % names.Length]} {Endings[(more >> 8) % Endings.Length]}", sea, start ? 0 : (int)((dice >> 16) % 3), likes);
+        return new RegionInfo($"{names[more % names.Length]} {Endings[(more >> 8) % Endings.Length]}", sea, start || share > 80 ? 0 : (int)((dice >> 16) % 3), likes);
     }
 
     public WorldKind Kind { get; }
@@ -105,7 +109,7 @@ public sealed partial class World
     public Building? HomeOf(int player) => CenterOf(player) ?? Buildings.Find(b => b.Owner == player && b.Kind == BuildingKind.Camp);
 
     /// <summary>Ruínas dão o que sobrou em cada canto delas.</summary>
-    internal Resource RuinYield(int tile) => (MapGenerator.Hash(Seed + 28, tile % Size, tile / Size) % 10) switch { < 3 => Resource.Wood, < 5 => Resource.Stone, < 8 => Resource.Metal, _ => Resource.Hide };
+    internal Item RuinYield(int tile) => (MapGenerator.Hash(Seed + 28, tile % Size, tile / Size) % 10) switch { < 3 => Item.Wood, < 5 => Item.Stone, < 8 => Item.Metal, _ => Item.Leather };
 
     // ---------- Montaria ----------
 
@@ -174,14 +178,14 @@ public sealed partial class World
         if (animals < 0 || animals > units.Count * Rules.HerdPerTraveler) return $"Cada pessoa guia até {Rules.HerdPerTraveler} animais.";
         if (animals > HerdToTake(player)) return "Não há tantos animais na vila.";
         var party = new Party { Id = _nextId++, Owner = player, ToX = toX, ToY = toY };
-        for (var i = 0; i < 5; i++) { p.Stock[i] -= cargo[i]; party.Cargo[i] = cargo[i]; }
+        for (var i = 0; i < 5; i++) p.Stock.Take(i, cargo[i], party.Cargo);
         // Cavalos primeiro: são os que mais servem em viagem.
         foreach (var a in Animals.Where(a => a.Owner == player && a is { Dead: false, LedBy: 0 }).OrderBy(a => a.Kind == AnimalKind.Horse ? 0 : 1).ThenBy(a => a.Id).Take(animals).ToArray()) { party.Herd.Add(a.Kind); Animals.Remove(a); }
         Parties.Add(party);
         foreach (var u in units)
         {
             Obey(u);
-            if (u.Amount > 0) { party.Cargo[(int)u.Carrying] += u.Amount; u.Amount = 0; }
+            if (u.Amount > 0) { party.Cargo.Add(u.Carries, u.Amount); u.Amount = 0; }
             Give(u, Order.Leave, party.Id);
             u.Wants = NodeKind.None;
         }
@@ -204,6 +208,7 @@ public sealed partial class World
         var t = new Traveler { Face = u.Face, Interests = u.Interests, Priorities = u.Priorities, Growth = u.Growth, Hunger = Math.Min(u.Hunger, Rules.HungryTicks), Mounted = u.Mounted };
         u.Experience.CopyTo(t.Experience, 0);
         party.People.Add(t);
+        (party.ExitX, party.ExitY) = (u.X, u.Y);
         _left.Add(u);
     }
 
@@ -223,7 +228,7 @@ public sealed partial class World
             Parties.RemoveAt(i);
             if (party.People.Count > 0) { Departed.Add(party); continue; }
             var p = Players[party.Owner];
-            for (var r = 0; r < 5; r++) p.Stock[r] += party.Cargo[r];
+            p.Stock.AddAll(party.Cargo);
             Unload(party.Owner, party.Herd);
         }
     }
@@ -265,8 +270,8 @@ public sealed partial class World
     /// <summary>Recebe um grupo vindo daquele lado. Quem chega pela primeira vez a uma região monta um acampamento.</summary>
     internal void Welcome(string key, string name, Party group, int fromX, int fromY)
     {
-        int Side(int d) => d < 0 ? 3 : d > 0 ? Size - 4 : Size / 2;
-        int ex = Side(Math.Sign(fromX - RegionX)), ey = Side(Math.Sign(fromY - RegionY));
+        int Side(int d, int exit) => d < 0 ? 3 : d > 0 ? Size - 4 : exit; // na mesma altura por onde saíram
+        int ex = Side(Math.Sign(fromX - RegionX), group.ExitX), ey = Side(Math.Sign(fromY - RegionY), group.ExitY);
         var byDistance = Enumerable.Range(0, Size * Size).Where(t => CanWalk(t % Size, t / Size) && _ground[t] < Ground.Ford).OrderBy(t => PathFinder.Distance(t % Size - ex, t / Size - ey)).ThenBy(t => t).ToArray();
         var index = Players.FindIndex(p => p.Key == key);
         var seen = new bool[Size * Size];
@@ -288,7 +293,7 @@ public sealed partial class World
                 (best, camp) = (piece, place);
                 if (piece.Count >= 400) break;
             }
-            if (camp < 0) camp = At(_spots[0].X, _spots[0].Y); // todo mapa tem este lugar livre
+            if (camp < 0) camp = At(_home.X, _home.Y); // todo mapa tem este lugar livre
             land = best ?? [camp];
             index = Players.Count;
             Players.Add(new Player(key, name, camp % Size, camp / Size + 2));
@@ -308,7 +313,7 @@ public sealed partial class World
             Units.Add(u);
             Give(u, Order.Move, FreeNear(player.SpotX, player.SpotY + 1, i));
         }
-        for (var i = 0; i < 5; i++) player.Stock[i] += group.Cargo[i];
+        player.Stock.AddAll(group.Cargo);
         Recount();
         CheckPens();
         Unload(index, group.Herd);

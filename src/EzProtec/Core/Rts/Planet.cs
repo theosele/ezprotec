@@ -24,7 +24,7 @@ public sealed class Planet(uint realm, WorldKind kind)
     public const int ReachX = 6, ReachY = 4;
     /// <summary>Distância máxima entre duas vilas quaisquer.</summary>
     public const int HomeRange = 3;
-    private const byte Marker = 0xC0, FormatVersion = 1;
+    private const byte Marker = 0xC0, FormatVersion = 2;
 
     private readonly Dictionary<(int X, int Y), World> _live = [];
     private readonly Dictionary<(int X, int Y), byte[]> _stored = [];
@@ -52,6 +52,7 @@ public sealed class Planet(uint realm, WorldKind kind)
     {
         if (_live.TryGetValue((x, y), out var world)) return world;
         world = _stored.Remove((x, y), out var data) ? World.Load(data) : new World(realm, x, y, kind);
+        _left.Remove((x, y));
         return _live[(x, y)] = world;
     }
 
@@ -90,7 +91,7 @@ public sealed class Planet(uint realm, WorldKind kind)
         return best;
     }
 
-    public static int TravelTicks(int cells, bool mounted, bool rafts) => cells * (mounted ? Rules.RideTicks : Rules.WalkTicks) * (rafts ? 2 : 1);
+    public static int TravelTicks(int cells, bool mounted, bool rafts) => (Rules.BorderTicks + (cells - 1) * (mounted ? Rules.RideTicks : Rules.WalkTicks)) * (rafts ? 2 : 1);
 
     public void Tick()
     {
@@ -149,7 +150,28 @@ public sealed class Planet(uint realm, WorldKind kind)
     private void StoreEmpty()
     {
         foreach (var (place, world) in _live.ToArray())
-            if (world.Units.Count == 0 && world.Parties.Count == 0 && place != Viewed && !_homes.ContainsValue(place)) { _stored[place] = world.Save(); _live.Remove(place); }
+            if (world.Units.Count == 0 && world.Parties.Count == 0 && place != Viewed && !_homes.ContainsValue(place)) Store(place, world, world.Save());
+    }
+
+    // O que ficou guardado nas regiões paradas, para dizer sem ter de abri-las.
+    private readonly Dictionary<(int X, int Y), (string Key, int[] Stock)[]> _left = [];
+
+    private void Store((int X, int Y) place, World world, byte[] data)
+    {
+        _stored[place] = data;
+        _live.Remove(place);
+        _left[place] = [.. world.Players.Select(p => (p.Key, p.Stock.ToArray()))];
+    }
+
+    /// <summary>Onde mais a pessoa tem um recurso, fora da região dada: outras regiões e caravanas.</summary>
+    public IEnumerable<(string Where, int Amount)> Elsewhere(string key, int x, int y, int resource)
+    {
+        foreach (var world in _live.Values)
+            if ((world.RegionX, world.RegionY) != (x, y) && world.Players.Find(p => p.Key == key) is { } me && me.Stock[resource] is > 0 and var amount) yield return (world.Info.Name, amount);
+        foreach (var (place, left) in _left)
+            foreach (var (owner, stock) in left) if (owner == key && stock[resource] > 0) yield return (InfoOf(place.X, place.Y).Name, stock[resource]);
+        var moving = Caravans.Where(c => c.Key == key).Sum(c => c.Group.Cargo[resource]);
+        if (moving > 0) yield return ("Em viagem", moving);
     }
 
     // ---------- Save ----------
@@ -169,18 +191,9 @@ public sealed class Planet(uint realm, WorldKind kind)
         return stream.ToArray();
     }
 
-    /// <summary>Também abre as vilas de antes do mapa-múndi: elas viram a primeira região. Lança <see cref="InvalidDataException"/> se algo não fizer sentido.</summary>
+    /// <summary>Lança <see cref="InvalidDataException"/> se algo não fizer sentido.</summary>
     public static Planet Load(byte[] data)
     {
-        if (data.Length > 0 && data[0] != Marker)
-        {
-            var only = World.Load(data);
-            World.Check((only.RegionX | only.RegionY) == 0);
-            var old = new Planet(only.Realm, only.Kind) { Time = only.Time };
-            old._live[(0, 0)] = only;
-            foreach (var p in only.Players) old._homes[p.Key] = (0, 0);
-            return old;
-        }
         try
         {
             using var r = new BinaryReader(new MemoryStream(data), Encoding.UTF8);
@@ -195,7 +208,7 @@ public sealed class Planet(uint realm, WorldKind kind)
                 var bytes = r.ReadBytes(World.Range(r.ReadInt32(), 1, 1 << 24));
                 var world = World.Load(bytes);
                 World.Check(world.Realm == planet.Realm && world.Kind == planet.Kind && (world.RegionX, world.RegionY) == place && !planet.Visited(place.X, place.Y));
-                if (world.Units.Count + world.Parties.Count > 0 || planet._homes.ContainsValue(place)) planet._live[place] = world; else planet._stored[place] = bytes;
+                if (world.Units.Count + world.Parties.Count > 0 || planet._homes.ContainsValue(place)) planet._live[place] = world; else planet.Store(place, world, bytes);
             }
             foreach (var (key, home) in planet._homes) World.Check(planet._live[home].Players.FindIndex(p => p.Key == key) is >= 0 and var i && planet._live[home].CenterOf(i) is not null);
             for (var n = World.Range(r.ReadInt16(), 0, 500); n > 0; n--)

@@ -154,10 +154,7 @@ public sealed partial class World
         var beside = Math.Max(Math.Abs(tx - u.X), Math.Abs(ty - u.Y)) <= 1;
         if (beside && Rules.Job(NodeAt(u.Target)) == u.Wants && u.Wants != NodeKind.None)
         {
-            var found = u.Wants == NodeKind.Ruin ? RuinYield(u.Target) : Rules.Yields(u.Wants);
-            // Nas ruínas cada canto tem uma coisa: entrega a que carrega antes de juntar outra.
-            if (u.Wants == NodeKind.Ruin && u.Amount > 0 && u.Carrying != found) { u.Returning = true; u.ClearPath(); return; }
-            Collect(u, found, DutyOf(u) ?? Duty.Mine, Rules.GatherTicks(u.Wants), u.Target);
+            Collect(u, u.Wants == NodeKind.Ruin ? RuinYield(u.Target) : Items.From(NodeAt(u.Target)), DutyOf(u) ?? Duty.Mine, Rules.GatherTicks(u.Wants), u.Target);
             return;
         }
         if (!beside && !u.Tried) { GoTo(u, new NearRect(tx, ty, 1, 1)); return; }
@@ -190,18 +187,20 @@ public sealed partial class World
             return;
         }
         // Cada viagem traz uma coisa só, sorteada conforme o veio.
-        var resource = u.Amount > 0 && u.Carrying is (Resource.Stone or Resource.Metal) ? u.Carrying
-            : MapGenerator.Hash(Seed, u.Id, Time) % 100 < MetalAt(mine.X, mine.Y) ? Resource.Metal : Resource.Stone;
-        if (u.Amount == 0 && u.Work > 0) resource = u.Carrying; // já começou a tirar
-        Collect(u, resource, Duty.Mine, Rules.MineTicks, -1);
+        var item = u.Amount > 0 && u.Carries is (Item.Stone or Item.Metal) ? u.Carries
+            : MapGenerator.Hash(Seed, u.Id, Time) % 100 < MetalAt(mine.X, mine.Y) ? Item.Metal : Item.Stone;
+        if (u.Amount == 0 && u.Work > 0 && u.Carries is Item.Stone or Item.Metal) item = u.Carries; // já começou a tirar
+        Collect(u, item, Duty.Mine, Rules.MineTicks, -1);
     }
 
     /// <param name="node">Casa de onde sai o recurso, ou -1 se não acaba.</param>
-    private void Collect(Unit u, Resource resource, Duty duty, int ticks, int node)
+    private void Collect(Unit u, Item item, Duty duty, int ticks, int node)
     {
+        // Cada um carrega uma coisa por vez: entrega a que tem antes de juntar outra.
+        if (u.Amount > 0 && u.Carries != item) { u.Returning = true; u.ClearPath(); return; }
         u.Working = true;
         u.Tried = false;
-        if (u.Carrying != resource || u.Amount == 0) { u.Carrying = resource; u.Amount = 0; }
+        u.Carries = item;
         if (u.Amount < CapacityOf(u))
         {
             if ((u.Work += Effort(u, duty)) < ticks) return;
@@ -238,7 +237,7 @@ public sealed partial class World
         var goal = new NearAny(Players[u.Owner].DropOffs);
         if (goal.Reached(u.X, u.Y))
         {
-            Players[u.Owner].Stock[(int)u.Carrying] += u.Amount;
+            Players[u.Owner].Stock.Add(u.Carries, u.Amount);
             u.Amount = 0;
             u.Returning = false;
             u.ClearPath();

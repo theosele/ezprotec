@@ -81,7 +81,7 @@ public static class Rules
 
     public const int MineTicks = 18, Students = 3;
 
-    public static readonly string[] GroundNames = ["Solo comum", "Solo fértil", "Areia", "Rocha", "Vau: seco, sem atrasar", "Água rasa: dá para atravessar, devagar", "Água funda: só de barco ou ponte"];
+    public static readonly string[] GroundNames = ["Solo comum", "Solo fértil", "Areia", "Rocha", "Vau", "Água rasa", "Água funda"];
 
     /// <summary>Quanto a terra rende para plantar, em porcentagem.</summary>
     public static int Fertility(Ground ground) => ground switch { Ground.Fertile => 150, Ground.Common => 100, Ground.Sand => 50, _ => 0 };
@@ -96,8 +96,8 @@ public static class Rules
     public const int FenceWork = 15, MaxFences = 800, TameWork = 30, HitWork = 12, ButcherWork = 5, CareWork = 25;
     public const int BridgeWood = 2, BridgeWork = 25, BoatsPerDock = 3, BoatLoad = 10;
     public static readonly int[] BoatCost = [0, 40, 0, 0];
-    /// <summary>Passos por região de viagem e quanto cada um leva.</summary>
-    public const int WalkTicks = 600, RideTicks = 250, TravelLoad = 30, HorseLoad = 60, HerdPerTraveler = 2;
+    /// <summary>Passos para cruzar a fronteira e para atravessar cada região no meio do caminho, a pé e a cavalo; e quanto cada um leva.</summary>
+    public const int BorderTicks = 50, WalkTicks = 600, RideTicks = 250, TravelLoad = 30, HorseLoad = 60, HerdPerTraveler = 2;
     public const int ChildTicks = 4800, BirthEvery = 1800, BirthFood = 20;
 
     /// <summary>Na ordem de <see cref="Duty"/>.</summary>

@@ -9,7 +9,15 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
     private static World Start(uint seed = 7, int players = 1)
     {
         var world = new World(seed);
-        for (var i = 0; i < players; i++) Assert.Equal(i, world.Join("p" + i, "Jogador " + i));
+        Assert.Equal(0, world.Join("p0", "Jogador 0"));
+        // Cada região tem uma vila só; os outros chegam de viagem.
+        for (var i = 1; i < players; i++)
+        {
+            var group = new Party();
+            for (var n = 0; n < 3; n++) group.People.Add(new Traveler { Face = (uint)(i * 10 + n) });
+            group.Cargo[0] = group.Cargo[1] = 60;
+            world.Welcome("p" + i, "Jogador " + i, group, i, 0);
+        }
         return world;
     }
 
@@ -89,12 +97,12 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
     {
         for (uint seed = 0; seed < 25; seed++)
         {
-            World a = Start(seed, World.MaxPlayers), b = new(seed);
+            World a = Start(seed), b = new(seed);
             for (var y = 0; y < World.Size; y++)
                 for (var x = 0; x < World.Size; x++)
                     if (a.NodeAt(x, y) != b.NodeAt(x, y) || a.GroundAt(x, y) != b.GroundAt(x, y)) Assert.Fail($"Seed {seed} diferente em {x},{y}");
             Assert.Equal(-1, a.Join("outro", "Sem vaga"));
-            for (var i = 0; i < World.MaxPlayers; i++)
+            for (var i = 0; i < 1; i++)
             {
                 var p = a.Players[i];
                 bool Near(Func<int, int, bool> what) => Enumerable.Range(p.SpotX - 17, 35).Any(x => Enumerable.Range(p.SpotY - 14, 29).Any(y => World.Inside(x, y) && what(x, y)));
@@ -103,7 +111,7 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
                 Assert.True(Near((x, y) => a.GroundAt(x, y) == Ground.Fertile), $"Seed {seed}: sem solo fértil");
             }
             // Um aldeão de cada jogador para cada recurso, e todos têm de conseguir entregar.
-            for (var p = 0; p < World.MaxPlayers; p++)
+            for (var p = 0; p < 1; p++)
                 foreach (var (id, kind) in Ids(a, p).Zip((NodeKind[])[NodeKind.Berry, NodeKind.Tree, NodeKind.Stone]))
                 {
                     var (x, y) = Nearest(a, kind, p);
@@ -137,31 +145,31 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
     [Fact]
     public void Mundo_cheio_simula_com_folga()
     {
-        var world = Start(11, World.MaxPlayers);
-        for (var p = 0; p < World.MaxPlayers; p++)
+        // Seis vilas, cada uma na sua região, como em uma partida cheia.
+        World[] worlds = [.. Enumerable.Range(0, World.MaxPlayers).Select(i => Start(11 + (uint)i))];
+        foreach (var world in worlds)
         {
-            for (var i = 0; i < 14; i++) { world.Players[p].Stock[1] = 1000; Place(world, BuildingKind.Hut, Ids(world, p), p); Run(world, 60); }
-            for (var i = 0; i < 60; i++) { world.Players[p].Stock[0] = 1000; world.Apply(p, new RtsCommand(CommandKind.Train, Arg: world.CenterOf(p)!.Id)); }
-        }
-        for (var i = 0; i < 6000; i++)
-        {
-            if (i % 100 == 0)
-                for (var p = 0; p < World.MaxPlayers; p++)
+            for (var i = 0; i < 14; i++) { world.Players[0].Stock[1] = 1000; Place(world, BuildingKind.Hut, Ids(world)); Run(world, 60); }
+            for (var i = 0; i < 6000; i++)
+            {
+                if (i % 100 == 0)
                 {
-                    world.Players[p].Stock[0] = 1000;
-                    for (var n = 0; n < 5; n++) world.Apply(p, new RtsCommand(CommandKind.Train, Arg: world.CenterOf(p)!.Id));
-                    var (x, y) = Nearest(world, (NodeKind)(1 + i / 100 % 4), p);
-                    world.Apply(p, new RtsCommand(CommandKind.Order, [.. world.Units.Where(u => u.Owner == p && u.Order == Order.Idle).Select(u => u.Id)], x, y));
+                    world.Players[0].Stock[0] = 1000;
+                    for (var n = 0; n < 5; n++) world.Apply(0, new RtsCommand(CommandKind.Train, Arg: world.CenterOf(0)!.Id));
+                    var (x, y) = Nearest(world, (NodeKind)(1 + i / 100 % 4));
+                    world.Apply(0, new RtsCommand(CommandKind.Order, [.. world.Units.Where(u => u.Order == Order.Idle).Select(u => u.Id)], x, y));
                 }
-            world.Tick();
+                world.Tick();
+            }
         }
-        Assert.True(world.Units.Count > 300, $"{world.Units.Count} aldeões");
+        var people = worlds.Sum(w => w.Units.Count);
+        Assert.True(people > 300, $"{people} aldeões");
         var memory = GC.GetAllocatedBytesForCurrentThread();
         var clock = System.Diagnostics.Stopwatch.StartNew();
-        Run(world, 1000);
+        for (var i = 0; i < 1000; i++) foreach (var world in worlds) world.Tick();
         var perTick = clock.Elapsed.TotalMilliseconds / 1000;
         memory = (GC.GetAllocatedBytesForCurrentThread() - memory) / 1000;
-        output.WriteLine($"{world.Units.Count} aldeões: {perTick:n3} ms e {memory} bytes por passo");
+        output.WriteLine($"{people} aldeões: {perTick:n3} ms e {memory} bytes por passo");
         Assert.True(perTick < 20, $"{perTick:n2} ms por passo"); // há 100 ms para cada um
         Assert.True(memory < 20_000, $"{memory} bytes por passo");
     }
@@ -185,11 +193,11 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
     }
 
     [Fact]
-    public void Todos_os_inicios_se_alcancam_a_pe()
+    public void Do_inicio_se_alcanca_a_pe_boa_parte_da_regiao()
     {
         for (uint seed = 0; seed < 60; seed++)
         {
-            var world = Start(seed, World.MaxPlayers);
+            var world = Start(seed);
             var seen = new bool[World.Size, World.Size];
             Queue<(int X, int Y)> open = new([(world.Units[0].X, world.Units[0].Y)]);
             while (open.TryDequeue(out var t))
@@ -201,7 +209,7 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
                     seen[x, y] = true;
                     open.Enqueue((x, y));
                 }
-            Assert.All(world.Units, u => Assert.True(seen[u.X, u.Y], $"Seed {seed}: jogador {u.Owner} ilhado"));
+            Assert.True(seen.Cast<bool>().Count(t => t) > World.Size * World.Size / 3, $"Seed {seed}: ilhado");
         }
     }
 
@@ -446,12 +454,10 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
     [Fact]
     public void Casa_isolada_nao_tira_o_resto_da_area()
     {
-        var world = Start();
-        var p = world.Players[0];
         // Uma clareira fechada no meio da mata, dentro da mesma área que a mata da borda.
-        var (x, y) = (from ty in Enumerable.Range(3, World.Size - 6) from tx in Enumerable.Range(3, World.Size - 6)
-                      where Enumerable.Range(0, 25).All(i => world.NodeAt(tx + i % 5 - 2, ty + i / 5 - 2) == NodeKind.Tree)
-                      orderby Math.Abs(tx - p.SpotX) + Math.Abs(ty - p.SpotY) select (tx, ty)).First();
+        var (world, x, y) = (from seed in Enumerable.Range(7, 40) let place = Start((uint)seed) from ty in Enumerable.Range(3, World.Size - 6) from tx in Enumerable.Range(3, World.Size - 6)
+                      where Enumerable.Range(0, 25).All(i => place.NodeAt(tx + i % 5 - 2, ty + i / 5 - 2) == NodeKind.Tree)
+                      select (place, tx, ty)).First();
         world.Empty(x, y);
         Assert.Null(world.Apply(0, new RtsCommand(CommandKind.Zone, X: x - 12, Y: y - 12, Arg: (int)ZoneKind.Chop, X2: x + 12, Y2: y + 12)));
         world.Isolate(World.At(x + 1, y));
@@ -572,39 +578,6 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
         Assert.Equal(Duty.Fruit, World.DutyOf(other));
     }
 
-    /// <summary>Gravada antes da pesquisa, já na Aldeia e com uma área de cultivo.</summary>
-    private const string VillageWithoutTechs = "BAcAAADiEwAAEgAAAAEAAAACcDAJSm9nYWRvciAwAXgCAAC4AQAAbAIAABwCAAAAAAAAbgAAALoZAQAAAAC7GQEAAAAAvBkBAAAAAL0ZAQAAAAC+GQEAAAAAvxkBAAAAAMAZAQAAAADBGQEAAAAAwhkBAAAAAMMZAQAAAADEGQEAAAAAxRkBAAAAAHkaAQAAAAB6GgEAAAAAexoBAAAAAHwaAQAAAAB9GgEAAAAAfhoBAAAAAH8aAQAAAACAGgEAAAAAgRoBAAAAAIIaAQAAAACDGgEAAAAAhBoBAAAAAIUaAVgXAAA5GwEAAAAAOhsBAAAAADsbAQAAAAA8GwEAAAAAPRsBAAAAAD4bAQAAAAA/GwEAAAAAQBsBAAAAAEEbAQAAAABEGwEAAAAARRsBOxcAAPkbAQAAAAD6GwEAAAAA+xsBAAAAAPwbAQAAAAD9GwEAAAAA/hsBAAAAAP8bAQAAAAAAHAEAAAAAARwBZBcAAAQcATgXAAAFHAEiFwAAuRwBAAAAALocAQAAAAC7HAEAAAAAvBwBAAAAAL0cAQAAAADBHAFfFwAAwhwBXBcAAMMcAVEXAADEHAEfFwAAxRwBCRcAAHkdAQAAAAB6HQEAAAAAex0BAAAAAHwdAQAAAAB9HQEAAAAAgR0BRxcAAIQdAQYXAACFHQHwFgAAOR4BAAAAADoeAQAAAAA7HgEAAAAAPB4BAAAAAD0eAQAAAABBHgFEFwAARB4B8BYAAEUeAesWAAD5HgEAAAAA+h4BAAAAAPseAQAAAAD8HgEAAAAA/R4BAAAAAP4eAWUXAAD/HgFNFwAAAB8BQhcAAAEfATsXAAACHwEiFwAAAx8BCRcAAAQfAfAWAAAFHwHrFgAAuR8BAAAAALofAQAAAAC7HwEAAAAAvh8BZhcAAMIfASMXAADDHwEJFwAAxB8B8BYAAMUfAesWAAB5IAEAAAAAeiABAAAAAHsgAQAAAAB+IAEAAAAAgiABJBcAAIMgAQsXAACEIAEGFwAAhSABBBcAADkhAQAAAAA6IQEAAAAAOyEBAAAAADwhAQAAAAA9IQEAAAAAPiEBAAAAAEIhASYXAABDIQEjFwAABgAAAAEAAAAAAD4mAQAAAAAAAP////8FAAAAAAFCJHgAAAAAAAD/////BgAAAAABQid4AAAAAAAA/////w8AAAAAAzwqyAAAAAAAAP////8QAAAAAAQ/KiwBAAAAAAD/////EQAAAAAFRyf6AAAAAAAA/////wsAAAACAAAAAEEmQScEBAMAHAAAAAAAAAUBAKsJAQADAAAAAEUkRSUEBAOEGgAAAAAAAA4mAKsJAQAEAAAAAEElQSYABANBGwAAAAAAAABLAKsJAQAHAAAAAEYpRSkEBAURAAAAAAIHAAtVAKsJAAAIAAAAAEYpRSkEBAURAAAAAAIHAAvAAKsJAAAJAAAAAEYpRSkEBAURAAAAAAMHAAtjAKsJAAAKAAAAAD8pQCkEBAM9HgAAAAAAAAAGAKsJAQALAAAAAEYpRSkEBAURAAAAAAIHAApxAKsJAAAMAAAAAD8pQCkEBAP9HgAAAAAAAAAUAKsJAQANAAAAAEQlRCYEBANEGwAAAAAAABB/AKsJAQAOAAAAAEElQSYBBAP/GwAAAAAAAAAiAKsJAQA=";
-
-    [Fact]
-    public void Vila_sem_pesquisa_abre_sabendo_o_que_leva_a_era_dela()
-    {
-        var world = World.Load(Convert.FromBase64String(VillageWithoutTechs));
-        var p = world.Players[0];
-        Assert.True(p.Era == 1 && p.Knows(Tech.Village) && p.Knows(Tech.Sowing) && !p.Knows(Tech.Irrigation));
-        Assert.True(p.Zones[(int)ZoneKind.Grow].Count > 20);
-        Assert.All(world.Units, u => Assert.Equal((1, 2, 3), (u.PriorityOf(Duty.Chop), u.PriorityOf(Duty.Study), u.PriorityOf(Duty.Build))));
-        Assert.Contains(world.Units, u => u.Order == Order.Tend);
-        Assert.Equal(world.Save(), World.Load(world.Save()).Save());
-        Run(world, 1000);
-        Assert.Null(world.Apply(0, new RtsCommand(CommandKind.Research, Arg: (int)Tech.Irrigation)));
-    }
-
-    /// <summary>Gravada pela versão que tinha a construção Roça.</summary>
-    private const string OldVillage = "AwcAAABsFgAAEwAAAAEAAAACcDAJSm9nYWRvciAwAT4DAADCAQAA9AEAAPQBAAAAAAAABwAAAAEAAAAAAD4mAQAAAAAAAP////8FAAAAAAFCJHgAAAAAAAD/////BgAAAAABQid4AAAAAAAA/////w8AAAAABDwqyAAAAAAAAP////8QAAAAAAU/KiwBAAAAAAD/////EQAAAAAGRyf6AAAAAAAA/////xIAAAAAAzsjZAAAAAAAAP////8LAAAAAgAAAAA9JT4lBAQA/////wAAAAAAAwAAAAA9JT4lBAQA/////wAAAAAABAAAAAA9JT4lBAQA/////wAAAAAABwAAAAA9JT4lBAQA/////wACCQAACAAAAAA9JT4lBAQA/////wACCQAACQAAAAA9JT4lBAQA/////wADCQAACgAAAAA8JDskBAQDEgAAAAAACAADCwAAAAA9JT4lBAQA/////wADCQAADAAAAAA9JT4lBAQA/////wAAAAAADQAAAAA9JT4lBAQA/////wAAAAAADgAAAAA9JT4lBAQA/////wAAAAAA";
-
-    [Fact]
-    public void Vila_da_versao_anterior_abre_e_a_roca_vira_area_de_cultivo()
-    {
-        var world = World.Load(Convert.FromBase64String(OldVillage));
-        Assert.Equal([BuildingKind.Center, BuildingKind.Hut, BuildingKind.Hut, BuildingKind.House, BuildingKind.Workshop, BuildingKind.Mine], world.Buildings.Select(b => b.Kind));
-        Assert.Equal(4, world.Players[0].Zones[(int)ZoneKind.Grow].Count);
-        Assert.Equal(11, world.Units.Count);
-        Assert.Equal(3, world.Units[0].PriorityOf(Duty.Build));
-        Assert.Equal(world.Save(), World.Load(world.Save()).Save());
-        Run(world, 300);
-        Assert.Contains(world.Units, u => u.Order == Order.Tend || u.Order == Order.Mine);
-    }
-
     [Fact]
     public void Tarefa_acha_o_recurso_mais_proximo_e_avisa_quando_acaba()
     {
@@ -631,7 +604,7 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
     {
         var world = Start(players: 2);
         var before = world.Save();
-        var (hers, mine) = (world.CenterOf(1)!, Ids(world));
+        var (hers, mine) = (world.Buildings.First(b => b.Owner == 1), Ids(world));
         Assert.NotNull(world.Apply(0, new RtsCommand(CommandKind.Train, Arg: hers.Id)));
         Assert.NotNull(world.Apply(0, new RtsCommand(CommandKind.Demolish, Arg: world.CenterOf(0)!.Id)));
         Assert.NotNull(world.Apply(0, new RtsCommand(CommandKind.Place, mine, hers.X, hers.Y, (int)BuildingKind.Hut)));
@@ -695,15 +668,15 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
     public void Save_guarda_tudo_e_a_partida_continua_em_outro_computador()
     {
         var world = Start(3, 3);
-        Play(world, 1, 4000);
+        Play(world, 0, 4000);
         var saved = world.Save();
         var copy = World.Load(saved);
         Assert.Equal(saved, copy.Save());
         Assert.InRange(saved.Length, 100, 60_000);
-        var stock = copy.Players[1].Stock.Sum();
+        var stock = copy.Players[0].Stock.Sum();
         var buildings = copy.Buildings.Count;
-        Play(copy, 1, 3000);
-        Assert.True(copy.Buildings.Count > buildings || copy.Players[1].Stock.Sum() > stock);
+        Play(copy, 0, 3000);
+        Assert.True(copy.Buildings.Count > buildings || copy.Players[0].Stock.Sum() > stock);
         Assert.Equal(1, copy.Join("p1", "Nome novo"));
         Assert.Equal("Nome novo", copy.Players[1].Name);
     }
@@ -886,7 +859,7 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
         var world = Start();
         var p = world.Players[0];
         var cow = world.Put(AnimalKind.Cow, p.SpotX + 3, p.SpotY + 4);
-        Array.Clear(p.Stock);
+        p.Stock.Clear();
         world.Units[0].Growth = 100_000;
         Assert.NotNull(world.Apply(0, new RtsCommand(CommandKind.Animal, [world.Units[0].Id], X: (int)AnimalTask.Hunt, Arg: cow.Id)));
         Assert.Null(world.Apply(0, new RtsCommand(CommandKind.Animal, X: (int)AnimalTask.Hunt, Arg: cow.Id)));
@@ -970,24 +943,6 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
         var copy = World.Load(near.Save());
         Assert.Equal((7u, 3, -2, near.Seed), (copy.Realm, copy.RegionX, copy.RegionY, copy.Seed));
         Assert.Equal(near.Units.Select(near.PersonOf), copy.Units.Select(other.PersonOf)); // iguais mesmo vistas de outra região
-    }
-
-    /// <summary>Gravada antes dos animais, estudando e com uma área de cultivo.</summary>
-    private const string VillageWithoutAnimals = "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";
-
-    [Fact]
-    public void Vila_sem_animais_abre_e_eles_aparecem()
-    {
-        var world = World.Load(Convert.FromBase64String(VillageWithoutAnimals));
-        var p = world.Players[0];
-        Assert.True(p.Knows(Tech.Sowing) && !p.Knows(Tech.Ropes) && p.Research == Tech.Rods);
-        Assert.Equal(119, p.Zones[(int)ZoneKind.Grow].Count);
-        Assert.All(world.Units, u => Assert.Equal((1, 2, 2, 3), (u.PriorityOf(Duty.Chop), u.PriorityOf(Duty.Animals), u.PriorityOf(Duty.Hunt), u.PriorityOf(Duty.Build))));
-        Assert.Contains(world.Units, u => u.SkillIn(Duty.Study) > 0);
-        Assert.Empty(world.Animals);
-        Assert.Equal(world.Save(), World.Load(world.Save()).Save());
-        Run(world, 200);
-        Assert.NotEmpty(world.Animals);
     }
 
     // ---------- Água ----------
@@ -1129,21 +1084,6 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
         Assert.Equal(0, world.BridgeAt(x + 1, y));
     }
 
-    /// <summary>Gravada antes dos barcos, com cercado, animais e uma pesquisa em curso.</summary>
-    private const string VillageWithoutBoats = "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";
-
-    [Fact]
-    public void Vila_sem_barcos_abre_com_cercado_e_animais()
-    {
-        var world = World.Load(Convert.FromBase64String(VillageWithoutBoats));
-        var p = world.Players[0];
-        Assert.True(p.Knows(Tech.Ropes) && !p.Knows(Tech.Boats) && p.Research == Tech.Bows);
-        Assert.Equal((26, 24, 3), (p.Fences.Count, world.Animals.Count, world.Units.Count));
-        Assert.Empty(world.Boats);
-        Assert.Equal(world.Save(), World.Load(world.Save()).Save());
-        Run(world, 500);
-    }
-
     // ---------- Trajeto ----------
 
     [Fact]
@@ -1208,6 +1148,7 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
         world.Apply(0, new RtsCommand(CommandKind.Order, [u.Id], x + 1, y));
         for (var i = 0; i < 40 && u.X == x; i++) world.Tick();
         Assert.Equal((x + 1, 3 * Rules.StraightStep), (u.X, u.StepLength));
+        Assert.Equal((33, 100), (world.WalkSpeedAt(x, y), world.WalkSpeedAt(p.SpotX, p.SpotY + 4)));
         Assert.Equal(world.Save(), World.Load(world.Save()).Save());
         for (var tile = 0; tile < World.Size * World.Size; tile++)
             if (world.GroundAt(tile % World.Size, tile / World.Size) == Ground.Deep) Assert.False(world.CanWalk(tile % World.Size, tile / World.Size));

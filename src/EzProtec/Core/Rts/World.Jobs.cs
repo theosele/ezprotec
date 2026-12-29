@@ -121,7 +121,7 @@ public sealed partial class World
         if (u.Boat != 0)
         {
             // Quem já está no barco segue pescando; quando não há mais o que pescar, volta para casa.
-            if (u.PriorityOf(Duty.Fish) > 0 && ShoalFor(u, u.Tile) is >= 0 and var shoal && (u.Amount == 0 || u.Carrying == Resource.Food)) Start(u, Duty.Fish, shoal);
+            if (u.PriorityOf(Duty.Fish) > 0 && ShoalFor(u, u.Tile) is >= 0 and var shoal && (u.Amount == 0 || u.Carries == Item.Fish)) Start(u, Duty.Fish, shoal);
             else if (u.Amount > 0) BringHome(u);
             else Give(u, Order.Move, FreeNear(Players[u.Owner].SpotX, Players[u.Owner].SpotY + 2, 0));
             return;
@@ -139,7 +139,7 @@ public sealed partial class World
                 var target = FindWork(u, (Duty)best);
                 if (target < 0) continue;
                 // O que carrega se perderia ao começar a juntar outra coisa: entrega antes.
-                var keeps = (Duty)best is Duty.Build or Duty.Study or Duty.Animals or Duty.Hunt || (u.Carrying == Resource.Food ? (Duty)best is Duty.Grow or Duty.Fruit or Duty.Fish : u.Carrying == Resource.Wood && (Duty)best is Duty.Chop);
+                var keeps = (Duty)best switch { Duty.Build or Duty.Study or Duty.Animals or Duty.Hunt => true, Duty.Grow => u.Carries == Item.Crops, Duty.Fruit => u.Carries is Item.Berries or Item.Fruit, Duty.Fish => u.Carries == Item.Fish, Duty.Chop => u.Carries == Item.Wood, _ => false };
                 if (u.Amount > 0 && !keeps) BringHome(u); else Start(u, (Duty)best, target);
                 return;
             }
@@ -261,14 +261,14 @@ public sealed partial class World
             if (u.Tried) GiveUp(u); else GoTo(u, goal);
             return;
         }
-        if (planted && u.Amount > 0 && u.Amount > CapacityOf(u) - Rules.CropYield) { BringHome(u); return; }
+        if (planted && u.Amount > 0 && (u.Carries != Item.Crops || u.Amount > CapacityOf(u) - Rules.CropYield)) { BringHome(u); return; }
         u.Working = true;
         u.Tried = false;
         if ((u.Work += Effort(u, Duty.Grow)) < (planted ? Rules.HarvestTicks : Rules.SowTicks)) return;
         if (planted)
         {
-            u.Amount = (u.Carrying == Resource.Food ? u.Amount : 0) + Rules.CropYield;
-            u.Carrying = Resource.Food;
+            u.Amount += Rules.CropYield;
+            u.Carries = Item.Crops;
             _crops.Remove(tile);
         }
         else _crops[tile] = Time + GrowTicks(u.Owner, tile);

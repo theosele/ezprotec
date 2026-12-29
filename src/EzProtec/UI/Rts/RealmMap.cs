@@ -5,8 +5,8 @@ namespace EzProtec.UI.Rts;
 /// <summary>Mapa-múndi, aberto sobre o mapa com a aba Mundo: as regiões, onde há gente e quem está viajando. Clicar escolhe um destino.</summary>
 internal sealed class RealmMap : VillageControl
 {
-    private const int Columns = 2 * Planet.ReachX + 1, Rows = 2 * Planet.ReachY + 1, CellW = 16, CellH = 12;
-    private static readonly string[] Seas = ["Terra firme", "Litoral", "Ilhas"];
+    private const int Columns = 2 * Planet.ReachX + 1, Rows = 2 * Planet.ReachY + 1, CellW = 24, CellH = 18;
+    private static readonly string[] Seas = ["Terra firme", "Litoral", "Mar e ilhas"];
 
     private Bitmap? _land;
     private Planet? _planet;
@@ -40,21 +40,19 @@ internal sealed class RealmMap : VillageControl
         return string.Join("\n", lines);
     }
 
+    /// <summary>O mesmo relevo de que as regiões são recortes, visto de longe.</summary>
     private static Bitmap DrawLand(Planet planet)
     {
+        var geography = Geography.Of(planet.Realm, planet.Kind);
         var land = new Bitmap(Columns * CellW, Rows * CellH);
+        const int step = World.Size / CellW, down = World.Size / CellH;
         for (var y = 0; y < land.Height; y++)
             for (var x = 0; x < land.Width; x++)
             {
-                int rx = x / CellW - Planet.ReachX, ry = y / CellH - Planet.ReachY, px = x % CellW, py = y % CellH;
-                var sea = planet.InfoOf(rx, ry).Sea;
-                var seed = World.SeedOf(planet.Realm, rx, ry);
-                var dice = MapGenerator.Hash(planet.Realm + 95, x, y) % 100;
-                // Do mesmo lado em que o mar entra na região de verdade.
-                var shore = (seed >> 3 & 3) switch { 0 => px * 3, 1 => (CellW - 1 - px) * 3, 2 => py * 4, _ => (CellH - 1 - py) * 4 } + (int)(dice % 5);
-                var wet = sea == 1 ? shore < 16 : sea == 2 && MapGenerator.Noise(planet.Realm + 96, x, y, 4) + dice / 3 < 165;
-                var forest = MapGenerator.Noise(planet.Realm + 97, x, y, 7);
-                var color = wet ? dice < 5 ? 0x6FB0D0u : 0x4C98C4u : dice < (forest > 140 ? 45 : 8) ? 0x2F6B3Au : dice > 96 ? 0x8C8F98u : forest > 140 ? 0x6C8E52u : 0x7C9A5Eu;
+                var color = geography.At(x * step + step / 2 - Planet.ReachX * World.Size, y * down + down / 2 - Planet.ReachY * World.Size, step) switch
+                {
+                    Relief.Sea => 0x2F6C9Fu, Relief.Water => 0x4C98C4u, Relief.Rock => 0x8C8F98u, Relief.Forest => MapGenerator.Hash(planet.Realm, x, y) % 3 == 0 ? 0x2F6B3Au : 0x3F7A44u, Relief.Fertile => 0x5F8F45u, _ => 0x7C9A5Eu,
+                };
                 land.SetPixel(x, y, Color.FromArgb(unchecked((int)PixelCanvas.Soften(0xFF000000 | color))));
             }
         return land;

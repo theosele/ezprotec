@@ -553,15 +553,15 @@ public sealed partial class World
     private void Butcher(Unit u, Animal a)
     {
         if (a.Meat + a.Hide == 0) { Animals.Remove(a); Rest(u); return; }
-        var resource = a.Meat > 0 ? Resource.Food : Resource.Hide;
-        if (u.Amount > 0 && u.Carrying != resource || u.Amount >= CapacityOf(u)) { u.Returning = true; u.ClearPath(); return; }
+        var item = a.Meat > 0 ? Item.Meat : Item.Leather;
+        if (u.Amount > 0 && u.Carries != item || u.Amount >= CapacityOf(u)) { u.Returning = true; u.ClearPath(); return; }
         if (!Approach(u, a, 1)) return;
         u.Working = true;
         if ((u.Work += Effort(u, Duty.Hunt)) < Rules.ButcherWork) return;
         u.Work = 0;
-        u.Carrying = resource;
+        u.Carries = item;
         u.Amount++;
-        if (resource == Resource.Food) a.Meat--; else a.Hide--;
+        if (item == Item.Meat) a.Meat--; else a.Hide--;
         if (a.Meat + a.Hide == 0) { Animals.Remove(a); u.Returning = true; u.ClearPath(); }
     }
 
@@ -569,13 +569,13 @@ public sealed partial class World
     private void Care(Unit u)
     {
         if (FindAnimal(u.Target) is not { Ready: true } a || a.Owner != u.Owner) { Rest(u); return; }
-        if (u.Amount > 0 && (u.Carrying != a.Spec.Gives || u.Amount + a.Spec.Amount > CapacityOf(u))) { BringHome(u); return; }
+        if (u.Amount > 0 && (u.Carries != Items.From(a.Kind) || u.Amount + a.Spec.Amount > CapacityOf(u))) { BringHome(u); return; }
         if (!Approach(u, a, 1)) return;
         a.NextMove = Time + 20;
         u.Working = true;
         if ((u.Work += Effort(u, Duty.Animals)) < Rules.CareWork) return;
         a.Product = 0;
-        u.Carrying = a.Spec.Gives;
+        u.Carries = Items.From(a.Kind);
         u.Amount = Math.Min(CapacityOf(u), u.Amount + a.Spec.Amount);
         if (u.Auto) Rest(u); else BringHome(u);
     }

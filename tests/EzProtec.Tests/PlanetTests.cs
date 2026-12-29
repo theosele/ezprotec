@@ -233,20 +233,79 @@ public sealed class PlanetTests(Xunit.Abstractions.ITestOutputHelper output)
         Until(planet, () => planet.Region(0, 0).Animals.Count(a => a.Owner == 0) >= before, 6000);
     }
 
-    /// <summary>Gravada antes do mapa-múndi, com pontes e barcos já conhecidos.</summary>
-    private const string VillageAlone = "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";
+    [Fact]
+    public void O_terreno_continua_de_uma_regiao_para_a_outra()
+    {
+        // As duas beiradas de cada divisa seguem o mesmo relevo, que não sabe onde uma região acaba; fora dele, só um laguinho ou outro.
+        foreach (var kind in Enum.GetValues<WorldKind>())
+            for (uint seed = 1; seed < 6; seed++)
+            {
+                World a = new(seed, 0, 0, kind), right = new(seed, 1, 0, kind), below = new(seed, 0, 1, kind);
+                var land = Geography.Of(seed, kind);
+                var ponds = 0;
+                void Same(World world, int x, int y)
+                {
+                    int gx = land.OriginX + world.RegionX * World.Size + x, gy = land.OriginY + world.RegionY * World.Size + y;
+                    var bank = land.Bank(gx, gy);
+                    var water = land.IsSea(gx, gy) || land.IsPond(gx, gy) || bank != land.Bank(gx + 1, gy) || bank != land.Bank(gx - 1, gy) || bank != land.Bank(gx, gy + 1) || bank != land.Bank(gx, gy - 1);
+                    if (water) Assert.True(world.GroundAt(x, y) >= Ground.Ford, $"{kind} {seed}: secou em {gx},{gy}"); else if (world.GroundAt(x, y) >= Ground.Ford) ponds++;
+                }
+                for (var i = 0; i < World.Size; i++)
+                {
+                    foreach (var c in (int[])[0, 1]) { Same(a, World.Size - 1 - c, i); Same(right, c, i); Same(a, i, World.Size - 1 - c); Same(below, i, c); }
+                    // Fundo só longe da margem, inclusive da margem que está do outro lado.
+                    if (a.GroundAt(World.Size - 1, i) == Ground.Deep) Assert.True(right.GroundAt(0, i) >= Ground.Shallow && right.GroundAt(1, i) >= Ground.Shallow);
+                    if (below.GroundAt(i, 0) == Ground.Deep) Assert.True(a.GroundAt(i, World.Size - 1) >= Ground.Shallow && a.GroundAt(i, World.Size - 2) >= Ground.Shallow);
+                }
+                Assert.InRange(ponds, 0, 150);
+            }
+    }
 
     [Fact]
-    public void Vila_de_antes_do_mapa_mundi_vira_a_primeira_regiao()
+    public void Quem_sai_por_um_lado_entra_na_vizinha_na_mesma_altura()
     {
-        var planet = Planet.Load(Convert.FromBase64String(VillageAlone));
-        Assert.Equal((0, 0), planet.HomeOf("p0"));
-        var world = planet.Region(0, 0);
-        Assert.Equal((26, 24, 3), (world.Players[0].Fences.Count, world.Animals.Count, world.Units.Count));
-        Assert.True(world.Players[0].Knows(Tech.Boats));
-        Assert.Same(world, planet.Join("p0", "Ana"));
-        Assert.Equal(planet.Save(), Planet.Load(planet.Save()).Save());
-        for (var i = 0; i < 300; i++) planet.Tick();
+        var planet = Start(3);
+        var home = planet.Region(0, 0);
+        var u = home.Units[0];
+        Assert.Null(home.Apply(0, new RtsCommand(CommandKind.Travel, [u.Id], 1, 0)));
+        Until(planet, () => planet.Caravans.Count == 1);
+        var group = planet.Caravans[0].Group;
+        Assert.Equal(World.Size - 1, group.ExitX);
+        Assert.Equal(Rules.BorderTicks, planet.Caravans[0].Total); // vizinha: é só cruzar
+        Until(planet, () => planet.Caravans.Count == 0);
+        var there = planet.Region(1, 0).Units[0];
+        Assert.InRange(there.X, 0, 40);
+        Assert.InRange(Math.Abs(there.Y - group.ExitY), 0, 40);
+    }
+
+    [Fact]
+    public void Itens_contam_por_categoria_e_seguem_na_viagem()
+    {
+        var stock = new Stock();
+        stock.Add(Item.Fish, 5); stock.Add(Item.Berries, 7); stock[0] += 10; stock.Add(Item.Wool, 3); stock.Add(Item.Leather, 2);
+        Assert.Equal([22, 0, 0, 0, 5], stock);
+        stock[0] -= 6; // o que estraga primeiro
+        Assert.Equal((0, 6, 10), (stock[Item.Fish], stock[Item.Berries], stock[Item.Provisions]));
+        var cargo = new Stock();
+        stock.Take(4, 4, cargo);
+        Assert.Equal((2, 2, 1), (cargo[Item.Leather], cargo[Item.Wool], stock[Item.Wool]));
+
+        var planet = Start();
+        var home = planet.Region(0, 0);
+        home.Players[0].Stock.Clear();
+        home.Players[0].Stock.Add(Item.Meat, 20);
+        Assert.Null(home.Apply(0, new RtsCommand(CommandKind.Travel, [home.Units[0].Id], 1, 0, Cargo: [15, 0, 0, 0, 0])));
+        Until(planet, () => planet.Caravans.Count == 1);
+        Assert.Equal(("Em viagem", 15), Assert.Single(planet.Elsewhere("p0", 0, 0, 0)));
+        Until(planet, () => planet.Caravans.Count == 0);
+        var away = planet.Region(1, 0);
+        Assert.InRange(away.Players[0].Stock[Item.Meat], 13, 15);
+        Assert.Equal(away.Info.Name, Assert.Single(planet.Elsewhere("p0", 0, 0, 0)).Where);
+        // Continua sabendo depois que todos saem e a região para.
+        away.Apply(0, new RtsCommand(CommandKind.Travel, Ids(away), 0, 0));
+        Until(planet, () => !planet.Live.Contains(away));
+        Assert.Equal(away.Info.Name, Assert.Single(planet.Elsewhere("p0", 0, 0, 0)).Where);
+        Assert.Equal(away.Info.Name, Assert.Single(Planet.Load(planet.Save()).Elsewhere("p0", 0, 0, 0)).Where);
     }
 
     [Fact]

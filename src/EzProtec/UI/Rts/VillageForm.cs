@@ -23,6 +23,10 @@ internal sealed class VillageForm : GuardedForm
     private readonly Minimap _minimap = new();
     private readonly TechTree _tree = new() { Visible = false };
     private readonly RealmMap _realm = new() { Visible = false };
+    private readonly SoilTip _soil = new() { Visible = false };
+    private readonly ItemList _items = new() { Visible = false };
+    private int _itemsOf = -1;
+    private bool _onMap;
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 30 };
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly HashSet<Keys> _held = [];
@@ -69,7 +73,7 @@ internal sealed class VillageForm : GuardedForm
         _fade = Math.Clamp(store.VillageFade, 0, MapView.MaxFade);
         BackColor = Color.Black;
         KeyPreview = true;
-        Controls.AddRange([_bar, _panel, _minimap, _tree, _realm, _map]); // o mapa por último, embaixo das barras
+        Controls.AddRange([_soil, _items, _bar, _panel, _minimap, _tree, _realm, _map]); // o mapa por último, embaixo das barras
 
         PlaceWindow();
         _map.SelectionChanged += () => { _moved = true; ShowPanels(); };
@@ -81,13 +85,16 @@ internal sealed class VillageForm : GuardedForm
         _map.ZoneDrawn += (kind, from, to) => Do(new RtsCommand(CommandKind.Zone, X: from.X, Y: from.Y, Arg: (int)kind, X2: to.X, Y2: to.Y));
         _panel.BackChosen += () => { _group = BuildingGroup.None; _page = 0; ShowPanels(); };
         _map.MouseMove += (_, _) => _moved |= _map.HasTool || MouseButtons != MouseButtons.None;
+        _map.MouseMove += (_, _) => { _onMap = true; ShowSoil(); };
+        _map.MouseLeave += (_, _) => { _onMap = false; ShowSoil(); };
+        _bar.ResourceHovered += (resource, x) => { _itemsOf = resource; _items.Location = new Point(_bar.Left + x, _bar.Bottom + LogicalToDeviceUnits(2)); ShowItems(); };
         _minimap.Chosen += (x, y) => { _map.LookAt(x, y); _moved = true; };
         _timer.Tick += (_, _) => Beat();
         _bar.CloseRequested += Close;
         _bar.FadeChosen += SetFade;
         _bar.ModeRequested += () => SetWindowed(!_windowed);
         _tree.Chosen += Study;
-        _bar.Under = _panel.Under = _minimap.Under = _tree.Under = _realm.Under = _map;
+        _bar.Under = _panel.Under = _minimap.Under = _tree.Under = _realm.Under = _soil.Under = _items.Under = _map;
         _realm.Chosen += (x, y) => { _destination = (x, y); ShowPanels(); };
         _realm.Opened += (x, y) => { if (WhyNotView(x, y) is { } problem) Tell(problem); else View(x, y); };
         _map.BackgroundChanged += RepaintPanels;
@@ -234,7 +241,7 @@ internal sealed class VillageForm : GuardedForm
         RepaintPanels();
     }
 
-    private void RepaintPanels() { _bar.Invalidate(); _panel.Invalidate(); _minimap.Invalidate(); _tree.Invalidate(); }
+    private void RepaintPanels() { _bar.Invalidate(); _panel.Invalidate(); _minimap.Invalidate(); _tree.Invalidate(); _soil.Invalidate(); _items.Invalidate(); }
 
     /// <summary>O Windows (Win+Shift+seta, escala, resolução) ou o F6 mudou a janela: ocupa a tela nova e usa o print dela.</summary>
     private void FollowScreen()
@@ -429,8 +436,30 @@ internal sealed class VillageForm : GuardedForm
 
     // ---------- Painéis ----------
 
+    private void ShowItems()
+    {
+        if (_itemsOf >= 0) _items.Show(_planet, _world, _me, _itemsOf);
+        if (_items.Visible != _itemsOf >= 0) _items.Visible = _itemsOf >= 0;
+    }
+
+    /// <summary>Só com o solo à mostra; perto das bordas o quadro passa para o outro lado do ponteiro.</summary>
+    private void ShowSoil()
+    {
+        var (mouse, x, y) = _map.Pointed;
+        var show = _onMap && _map.ShownLens == Lens.Soil && World.Inside(x, y) && MouseButtons == MouseButtons.None;
+        if (show)
+        {
+            _soil.Show(_world, x, y);
+            int gap = LogicalToDeviceUnits(18), left = mouse.X + gap, top = mouse.Y + gap;
+            _soil.Location = new Point(left + _soil.Width > ClientSize.Width ? mouse.X - gap - _soil.Width : left, top + _soil.Height > ClientSize.Height ? mouse.Y - gap - _soil.Height : top);
+        }
+        if (_soil.Visible != show) _soil.Visible = show;
+    }
+
     private void ShowPanels()
     {
+        ShowItems();
+        ShowSoil();
         _map.Selected.RemoveWhere(id => !_world.Units.Exists(u => u.Id == id));
         var building = _world.FindBuilding(_map.SelectedBuilding);
         if (building is null) _map.SelectedBuilding = 0;
@@ -809,7 +838,7 @@ internal sealed class VillageForm : GuardedForm
         if (u.Boat != 0) doing += ", de barco";
         if (u.Mounted) doing += ", a cavalo";
         if (u.Child) doing = $"Criança, cresce em {(u.Growth + 599) / 600} min\n" + doing;
-        if (u.Amount > 0) doing += $"\nCarrega {u.Amount} de {Rules.ResourceNames[(int)u.Carrying].ToLowerInvariant()}";
+        if (u.Amount > 0) doing += $"\nCarrega {u.Amount} de {Items.Names[(int)u.Carries].ToLowerInvariant()}";
         return u.Hungry ? doing + "\nCom fome: trabalha na metade da velocidade" : doing;
     }
 

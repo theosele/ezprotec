@@ -79,8 +79,24 @@ internal sealed class ResourceBar : VillageControl
     {
         base.OnMouseMove(e);
         if (_sliding) Slide(e.X);
+        Hover(e.X >= S(6) && (e.X - S(6)) / Step is < 5 and var i ? i : -1);
         Cursor = CloseArea.Contains(e.Location) || ModeArea.Contains(e.Location) || Track.Contains(e.Location) ? Cursors.Hand : Cursors.Default;
     }
+
+    /// <summary>Recurso sob o mouse e onde ele começa na barra; -1 se nenhum.</summary>
+    public event Action<int, int>? ResourceHovered;
+    private int _hovered = -1;
+
+    private int Step => GameIcons.Fit(_icons[0], S(24)) + S(6) + S(52);
+
+    private void Hover(int resource)
+    {
+        if (resource == _hovered) return;
+        _hovered = resource;
+        ResourceHovered?.Invoke(resource, S(12) + Math.Max(0, resource) * Step - S(6));
+    }
+
+    protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); Hover(-1); }
 
     private int DrawTrack(Graphics g)
     {
@@ -107,7 +123,7 @@ internal sealed class ResourceBar : VillageControl
 
     public void Show(Player p, int idle, string note, bool paused)
     {
-        p.Stock.CopyTo(_values, 0);
+        for (var i = 0; i < _values.Length; i++) _values[i] = p.Stock[i];
         _state = (p.Units, p.Room, p.Era, idle, note, paused, p.Starving);
         ShowIfChanged(HashCode.Combine(_values[0], _values[1], _values[2], _values[3], _values[4], _state));
     }
