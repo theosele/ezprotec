@@ -12,15 +12,18 @@ internal sealed class MapGenerator
     private static readonly (int X, int Y)[] Ring = [(66, 0), (33, 57), (-33, 57), (-66, 0), (-33, -57), (33, -57)];
 
     private readonly uint _seed;
+    private readonly int _sea;
     private readonly Dice _dice;
 
     public readonly NodeKind[] Nodes = new NodeKind[Size * Size];
     public readonly Ground[] Ground = new Ground[Size * Size];
     public readonly (int X, int Y)[] Spots;
 
-    public MapGenerator(uint seed)
+    /// <param name="sea">0 terra; 1 litoral; 2 ilhas.</param>
+    /// <param name="ruins">Assentamentos abandonados.</param>
+    public MapGenerator(uint seed, int sea = 0, int ruins = 0)
     {
-        _seed = seed;
+        (_seed, _sea) = (seed, sea);
         _dice = new Dice(seed);
         Spots = [.. Ring.Select(p => (Size / 2 + p.X, Size / 2 + p.Y))];
         for (var i = Spots.Length - 1; i > 0; i--)
@@ -28,13 +31,22 @@ internal sealed class MapGenerator
             var other = _dice.Next(i + 1);
             (Spots[i], Spots[other]) = (Spots[other], Spots[i]);
         }
+        if (sea == 1)
+        {
+            // O primeiro lugar fica longe do mar, em terra firme.
+            var inland = Array.FindIndex(Spots, s => Offshore(s.X, s.Y) == Spots.Max(o => Offshore(o.X, o.Y)));
+            (Spots[0], Spots[inland]) = (Spots[inland], Spots[0]);
+        }
         Soils();
+        if (sea > 0) Ocean();
         Water();
+        if (sea == 2) Patch(Spots[0].X, Spots[0].Y, 30, 24, Rts.Ground.Common);
         foreach (var spot in Spots) StartGround(spot.X, spot.Y);
-        Connect();
+        if (sea == 0) Connect();
         Shores();
         Plants();
         foreach (var spot in Spots) StartNodes(spot.X, spot.Y);
+        for (var i = 0; i < ruins; i++) Settlement();
         Fish();
         DropFords();
     }
@@ -55,6 +67,40 @@ internal sealed class MapGenerator
             }
     }
 
+    /// <summary>Distância até a borda por onde entra o mar.</summary>
+    private int Offshore(int x, int y) => (_seed >> 3 & 3) switch { 0 => x, 1 => Size - 1 - x, 2 => y, _ => Size - 1 - y };
+
+    private void Ocean()
+    {
+        for (var y = 0; y < Size; y++)
+            for (var x = 0; x < Size; x++)
+                if (_sea == 1 ? Offshore(x, y) + (Noise(_seed + 26, x, y, 17) - 128) * 28 / 128 < 62 : (Noise(_seed + 26, x, y, 23) * 3 + Noise(_seed + 27, x, y, 9)) / 4 < 150) Ground[y * Size + x] = Rts.Ground.Shallow;
+    }
+
+    /// <summary>Casas de um povo que foi embora: paredes quebradas de onde ainda se tira alguma coisa.</summary>
+    private void Settlement()
+    {
+        for (var attempt = 0; attempt < 60; attempt++)
+        {
+            int cx = 16 + _dice.Next(Size - 32), cy = 14 + _dice.Next(Size - 28), dry = 0;
+            if (Spots.Any(s => Math.Abs(s.X - cx) + Math.Abs(s.Y - cy) < 34)) continue;
+            for (var y = cy - 7; y <= cy + 7; y++) for (var x = cx - 10; x <= cx + 10; x++) if (At(x, y) < Rts.Ground.Ford) dry++;
+            if (dry < 260 && attempt < 50) continue;
+            for (var y = cy - 7; y <= cy + 7; y++)
+                for (var x = cx - 10; x <= cx + 10; x++)
+                    if (At(x, y) < Rts.Ground.Ford && Hash(_seed + 29, x, y) % 10 < 8) Nodes[y * Size + x] = NodeKind.None;
+            foreach (var (dx, dy) in ((int, int)[])[(-9, -6), (3, -6), (-8, 2), (4, 3)])
+            {
+                int left = cx + dx + _dice.Next(2), top = cy + dy + _dice.Next(2), w = 4 + _dice.Next(2), h = 3 + _dice.Next(2);
+                for (var y = top; y < top + h; y++)
+                    for (var x = left; x < left + w; x++)
+                        if (World.Inside(x, y) && At(x, y) < Rts.Ground.Ford)
+                            Nodes[y * Size + x] = (y == top || y == top + h - 1 || x == left || x == left + w - 1) && Hash(_seed + 30, x, y) % 3 > 0 ? NodeKind.Ruin : NodeKind.None;
+            }
+            return;
+        }
+    }
+
     private void Water()
     {
         for (var y = 0; y < Size; y++)
@@ -64,6 +110,7 @@ internal sealed class MapGenerator
 
         // Um rio de cima a baixo e um afluente de cada lado, em alturas opostas.
         const int middle = Size / 2;
+        if (_sea == 2) return;
         for (var y = 0; y < Size; y++) River(middle + Bend(30, y, 14), y, true, y);
         var side = _dice.Next(2) == 0 ? 28 : -28;
         for (var x = middle; x < Size; x++) River(x, middle + side + Bend(31, x, 7), false, x);

@@ -282,13 +282,14 @@ internal sealed class MapView : Control
                     NodeKind.Metal => _sprites.Metals[look % 2],
                     NodeKind.Fruit => _sprites.Fruits[1],
                     NodeKind.Fish => _sprites.Fish[(World.Time / 6 + look) % 2],
+                    NodeKind.Ruin => _sprites.Ruins[look % 4],
                     NodeKind.None when World.IsBareFruitTree(x, y) => _sprites.Fruits[0],
                     _ => null,
                 };
                 if (World.CropAt(x, y) is >= 0 and var stage) Add(0, _sprites.CropOf(stage), x * tw, y * th);
                 if (sprite is null && World.SproutAt(x, y) != NodeKind.None) sprite = _sprites.Sprouts[0];
                 if (sprite is null) continue;
-                var (dx, dy) = NudgeOf(look);
+                var (dx, dy) = World.NodeAt(x, y) == NodeKind.Ruin ? (0, 0) : NudgeOf(look); // paredes ficam alinhadas
                 Add((y + 1) * th + dy * Zoom, sprite, x * tw + dx * Zoom, y * th + dy * Zoom);
             }
 
@@ -328,7 +329,7 @@ internal sealed class MapView : Control
             int x = tile % World.Size, y = tile / World.Size;
             if (x < left || x > right || y < top || y > bottom) continue;
             // Acompanha o recurso, que é desenhado um pouco fora da casa.
-            var (dx, dy) = World.NodeAt(x, y) != NodeKind.None ? NudgeOf(LookOf(x, y)) : (0, 0);
+            var (dx, dy) = World.NodeAt(x, y) is not (NodeKind.None or NodeKind.Ruin) ? NudgeOf(LookOf(x, y)) : (0, 0);
             Add((y + 1) * th + dy * Zoom - 1, _goals.Contains(tile) ? _sprites.AimRing : _sprites.SoftRing, x * tw + dx * Zoom, y * th + dy * Zoom);
         }
 
@@ -348,7 +349,8 @@ internal sealed class MapView : Control
             if (Math.Max(u.X, u.FromX) < left || Math.Min(u.X, u.FromX) > right || Math.Max(u.Y, u.FromY) < top || Math.Min(u.Y, u.FromY) > bottom) continue;
             var (x, y) = PlaceOf(u, between);
             if (Selected.Contains(u.Id)) Add(y + th - 1, _sprites.Ring, x, y);
-            Add(y + th, _sprites.Villager(u.Owner, World.PersonOf(u), PoseOf(u), FacesLeft(u), u.Child), x, y, 1);
+            if (u.Mounted) Add(y + th, _sprites.AnimalOf(AnimalKind.Horse, true, u.Walking ? 1 + World.Time / 2 % 2 : 0, FacesLeft(u), false), x, y, 1);
+            Add(y + th, _sprites.Villager(u.Owner, World.PersonOf(u), u.Mounted && !u.Working ? SpriteSet.Pose.Stand : PoseOf(u), FacesLeft(u), u.Child), x, u.Mounted ? y - 6 * Zoom : y, u.Mounted ? 0 : 1);
             if (World.IsWading(u)) Add(y + th, _sprites.Ripple, x, y, 2);
             if (u.Boat != 0) Add(y + th, _sprites.BoatOf(FacesLeft(u)), x, y + 5 * Zoom, 2); // por cima das pernas
             if (u.Hungry && u.Owner == Me) Add(y + th, _sprites.Hungry, x, y, 1);
@@ -469,7 +471,7 @@ internal sealed class MapView : Control
             _frame.Fill(x * tw - ox, y * th - oy, size * tw, size * th, ok ? 0x6040FF60u : 0x60FF3030u);
             _frame.Draw(_sprites.Building(Me, kind, 0), x * tw - ox, y * th - oy, ok ? 0x60FF80u : 0xFF4040u);
         }
-        if (Demolishing && ClientRectangle.Contains(_mouse) && BuildingUnder(_mouse) is { } doomed && doomed.Owner == Me && doomed.Kind != BuildingKind.Center)
+        if (Demolishing && ClientRectangle.Contains(_mouse) && BuildingUnder(_mouse) is { } doomed && doomed.Owner == Me && doomed.Kind is not (BuildingKind.Center or BuildingKind.Camp))
             _frame.Fill(doomed.X * tw - ox, doomed.Y * th - oy, doomed.Spec.Size * tw, doomed.Spec.Size * th, 0x80FF3030);
         if (Zoning is { } zone && ClientRectangle.Contains(_mouse))
         {

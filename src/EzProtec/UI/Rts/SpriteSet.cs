@@ -20,6 +20,8 @@ internal sealed class SpriteSet
     public readonly int Scale;
     public readonly Sprite[] Trees, Sprouts, Berries, Stones, Metals, Fire, Tufts, Fruits, Fish;
     private readonly Sprite[] _soils, _water, _bases = [], _fringes = [];
+    /// <summary>Paredes quebradas dos assentamentos abandonados.</summary>
+    public readonly Sprite[] Ruins;
     public readonly Sprite Bush, Ring, AimRing, SoftRing, Ripple;
     /// <summary>[jogador][tipo]; a fogueira é o tipo 0 e o centro da aldeia, o último.</summary>
     private readonly Sprite?[,] _buildings;
@@ -53,6 +55,7 @@ internal sealed class SpriteSet
             _fringes = Big([.. from ground in Enumerable.Range(0, 3) from side in Enumerable.Range(0, 4) from i in Enumerable.Range(0, 4) select Fringe((Ground)ground, side, i)]);
         }
         Ring = SelectionRing().Enlarge(scale);
+        Ruins = Big([.. from i in Enumerable.Range(0, 4) select Ruin(i)]);
         Ripple = Faint(Wake(), 0xC8).Enlarge(scale);
         AimRing = Target(0x8CFF6B).Enlarge(scale);
         SoftRing = Faint(Target(0xC8F59A), 0xD0).Enlarge(scale);
@@ -347,6 +350,7 @@ internal sealed class SpriteSet
         BuildingKind.Mine => Mine(team),
         BuildingKind.School => School(team),
         BuildingKind.Dock => Dock(team),
+        BuildingKind.Camp => Tent(team),
         _ => throw new ArgumentOutOfRangeException(nameof(kind)),
     };
 
@@ -643,6 +647,13 @@ internal sealed class SpriteSet
                 c.Ball(8.5, 8 - up, 5.6, 4.2, Wool); c.Ball(5, 7 - up, 2.6, 2.6, Wool); c.Ball(11, 6.5 - up, 2.8, 2.8, Wool);
                 c.Ball(15, 7 - up, 2, 2.4, 0x85736C, 0x6B5A55); c.Box(13, 4 - up, 3, 1, 0xEFE8D8); c.Dot(15, 6 - up, 0xFFFFFF);
                 break;
+            case AnimalKind.Horse:
+                Legs(4, 11, 10, 6, 0x6B4226, 0x4E2F1C);
+                c.Box(1, 6 - up, 2, 6, 0x3E2618); c.Box(2, 5 - up, 2, 2, 0x3E2618);
+                c.Box(3, 6 - up, 11, 4, 0x94602F); c.Box(4, 5 - up, 9, 2, 0xB5793F); c.Box(4, 10 - up, 9, 1, 0x6B4226);
+                c.Box(11, 4 - up, 4, 3, 0x94602F); c.Box(12, 2 - up, 4, 3, 0xB5793F); c.Box(13, 1 - up, 5, 2, 0xB5793F); c.Box(16, 2 - up, 3, 2, 0x94602F); c.Box(18, 3 - up, 1, 1, 0x6B4226);
+                c.Box(12, 1 - up, 1, 2, 0x3E2618); c.Box(11, 2 - up, 1, 2, 0x3E2618); c.Box(10, 4 - up, 1, 1, 0x3E2618); c.Dot(14, 1 - up, 0x6B4226); c.Dot(15, 2 - up, eye);
+                break;
             default:
                 Legs(5, 10, 10, 4, 0x7A5232, 0x5C3D26);
                 c.Ball(8.5, 8 - up, 5, 3, Coat); c.Box(3, 5 - up, 1, 2, 0xC79A6B); c.Box(7, 6 - up, 3, 1, 0xEDE6DA);
@@ -688,6 +699,30 @@ internal sealed class SpriteSet
         for (var j = 0; j < 5; j++) c.Box(2 + j, 4 + j, 22 - 2 * j, 1, j < 2 ? Wood[0] : j < 4 ? Wood[1] : Wood[2]);
         c.Box(4, 5, 18, 1, Wood[2]);
         return c.Outline().Shadow(13, 9.5, 11, 1.8).Done(5, 0);
+    }
+
+    /// <summary>Barraca de viagem, com a bandeira e a carga ao lado.</summary>
+    private static Sprite Tent(uint[] team)
+    {
+        var c = new PixelCanvas(34, 34);
+        c.Taper(15, 9, 20, 1, 13, (x, j) => x < 15 ? (j + x) % 6 == 0 ? 0xD9B88Au : 0xE8CFA0u : (j + x) % 6 == 0 ? 0xA87C54u : 0xBE9468u);
+        c.Taper(15, 17, 12, 0.6, 4, (_, _) => 0x3A2630);
+        c.Box(13, 6, 1, 4, Wood[2]); c.Box(17, 6, 1, 4, Wood[2]); c.Box(4, 25, 7, 2, team[1]); c.Box(19, 25, 7, 2, team[2]);
+        Flag(c, 27, 4, team);
+        c.Box(26, 22, 6, 6, Wood[1]); c.Box(26, 22, 6, 1, Wood[0]); c.Box(28, 22, 1, 6, Wood[2]); c.Ball(24, 28, 2.4, 2.2, 0xE8CFA0, 0xBE9468);
+        return c.Outline().Shadow(17, 30, 14, 3).Done(1, 9);
+    }
+
+    private static Sprite Ruin(int look)
+    {
+        var c = new PixelCanvas(18, 20);
+        int tall = 4 + look * 3 % 7;
+        for (var y = 16 - tall; y < 17; y++)
+            for (var x = 2; x < 16; x++)
+                if (y > 16 - tall + (x * 5 + look * 3) % 4) c.Dot(x, y, y % 4 == 0 || (x + y / 4 * 3) % 6 == 0 ? 0x6E6470u : x < 7 ? 0xB9AEA6u : 0x988D8Au);
+        c.Ball(4 + look * 3, 16.5, 2, 1.4, 0xB9AEA6, 0x8A7F80); c.Box(3 + look * 2, 15 - tall / 2, 3, 1, 0x6F9A4E); c.Dot(12 - look, 16, 0x86B45E);
+        if (look == 2) { c.Box(11, 5, 2, 11, Wood[2]); c.Box(11, 5, 1, 11, Wood[1]); }
+        return c.Outline().Shadow(9, 17, 7, 1.8).Done(1, 7);
     }
 
     /// <summary>Casa de barcos: telhado de tábuas, rede secando e um barco virado.</summary>

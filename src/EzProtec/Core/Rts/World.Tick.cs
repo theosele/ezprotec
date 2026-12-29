@@ -9,6 +9,7 @@ public sealed partial class World
         _paths.Spent = 0;
         // Cada passo começa por uma unidade diferente, para o limite de buscas não prejudicar sempre as mesmas.
         for (int i = 0, n = Units.Count; i < n; i++) Advance(Units[(i + Time) % n]);
+        CheckParties();
         for (var i = 0; i < Buildings.Count; i++) Advance(Buildings[i]);
         AdvanceAnimals();
         if (Time % Rules.BirthEvery == 0) CheckFamilies();
@@ -70,6 +71,8 @@ public sealed partial class World
         switch (u.Order)
         {
             case Order.Board: Board(u); break;
+            case Order.Mount: Mount(u); break;
+            case Order.Leave: Leave(u); break;
             case Order.Idle: LookForWork(u); break;
             case Order.Move:
                 // Depois de andar, espera um pouco antes de procurar o que fazer: pode vir outra ordem.
@@ -98,6 +101,7 @@ public sealed partial class World
         u.Step = 0;
         u.StepLength = u.X != u.FromX && u.Y != u.FromY ? Rules.DiagonalStep : Rules.StraightStep;
         if (IsWading(u)) u.StepLength *= Rules.WadeSlowdown;
+        if (u.Mounted) u.StepLength /= 2;
     }
 
     private void Sail(Unit u)
@@ -150,7 +154,10 @@ public sealed partial class World
         var beside = Math.Max(Math.Abs(tx - u.X), Math.Abs(ty - u.Y)) <= 1;
         if (beside && Rules.Job(NodeAt(u.Target)) == u.Wants && u.Wants != NodeKind.None)
         {
-            Collect(u, Rules.Yields(u.Wants), DutyOf(u) ?? Duty.Mine, Rules.GatherTicks(u.Wants), u.Target);
+            var found = u.Wants == NodeKind.Ruin ? RuinYield(u.Target) : Rules.Yields(u.Wants);
+            // Nas ruínas cada canto tem uma coisa: entrega a que carrega antes de juntar outra.
+            if (u.Wants == NodeKind.Ruin && u.Amount > 0 && u.Carrying != found) { u.Returning = true; u.ClearPath(); return; }
+            Collect(u, found, DutyOf(u) ?? Duty.Mine, Rules.GatherTicks(u.Wants), u.Target);
             return;
         }
         if (!beside && !u.Tried) { GoTo(u, new NearRect(tx, ty, 1, 1)); return; }
@@ -166,7 +173,7 @@ public sealed partial class World
             u.Work = 0;
             return;
         }
-        if (u.Wants != NodeKind.None) Notices.Add((u.Owner, $"{(u.Wants == NodeKind.Fish ? "Peixe" : Rules.ResourceNames[(int)Rules.Yields(u.Wants)])}: não há mais por perto."));
+        if (u.Wants != NodeKind.None) Notices.Add((u.Owner, $"{(u.Wants == NodeKind.Fish ? "Peixe" : u.Wants == NodeKind.Ruin ? "Ruínas" : Rules.ResourceNames[(int)Rules.Yields(u.Wants)])}: não há mais por perto."));
         u.ClearPath();
         u.Target = -1;
         u.Wants = NodeKind.None;

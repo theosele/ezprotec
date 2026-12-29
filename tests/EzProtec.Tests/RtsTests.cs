@@ -360,12 +360,14 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
         int On(Duty duty) => world.Units.Count(u => World.DutyOf(u) == duty);
         Assert.True(On(Duty.Grow) >= 2 && On(Duty.Chop) >= 2, $"{On(Duty.Grow)} plantando, {On(Duty.Chop)} cortando");
         Prefer(world, Duty.Chop);
+        var told = Ids(world); // quem nascer depois vem com as prioridades de sempre
         Run(world, 600);
-        Assert.Equal(0, On(Duty.Grow));
+        Assert.DoesNotContain(world.Units, u => told.Contains(u.Id) && World.DutyOf(u) == Duty.Grow);
         Assert.True(On(Duty.Chop) >= 2);
         Prefer(world, Duty.Fish); // sem área de pesca, sobra ninguém trabalhando
+        told = Ids(world);
         Run(world, 900);
-        Assert.All(world.Units, u => Assert.Equal((Order.Idle, 0), (u.Order, u.Amount)));
+        Assert.All(world.Units.Where(u => told.Contains(u.Id)), u => Assert.Equal((Order.Idle, 0), (u.Order, u.Amount)));
         Assert.NotNull(world.Apply(0, new RtsCommand(CommandKind.Priority, Ids(world), X: Rules.DutyCount, Arg: 1)));
         Assert.NotNull(world.Apply(0, new RtsCommand(CommandKind.Priority, Ids(world), X: 0, Arg: 4)));
     }

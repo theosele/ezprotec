@@ -50,6 +50,7 @@ public sealed partial class World
     {
         var p = Players[player];
         var spec = Techs.Of(tech);
+        if (CenterOf(player) is null) return p.Knows(tech) ? "Já pesquisada." : "A pesquisa é feita na sua vila.";
         if (p.Knows(tech)) return "Já pesquisada.";
         var missing = spec.Needs.Where(n => !p.Knows(n)).Select(n => Techs.Of(n).Name).ToArray();
         if (missing.Length > 0) return "Falta: " + string.Join(", ", missing) + ".";

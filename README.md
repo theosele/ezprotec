@@ -47,7 +47,7 @@ A aba **Jogos**, no menu lateral, ou `/conquistadores` em qualquer conversa, abr
 construa e estude: a árvore de tecnologias melhora o trabalho aos poucos e leva à próxima era. Cada aldeão tem gostos e fica melhor no que faz. O mapa tem rios, lagos com peixes, pomares e tipos de solo, que a aba Visualizador mostra: plantar rende mais em solo fértil, e a mina só fica em rocha. Marque áreas de cultivo, frutas, derrubada e pesca, e os aldeões livres trabalham nelas conforme as prioridades. Eles comem: sem comida, trabalham na metade da velocidade. Por enquanto é para uma pessoa; F1 mostra os controles e Esc fecha.
 Galinhas, vacas, ovelhas e bodes andam soltos em bandos que variam. Na aba Animais, faça um cercado e marque quem capturar: um aldeão atrai o animal com comida e o traz pela corda.
 As pessoas pulam a cerca, os animais não; se ela abrir, eles podem fugir. Com casa e comida sobrando nascem crianças, que crescem gostando do que mais fizeram.
-Na água rasa se anda a um terço da velocidade; a funda só se cruza de barco ou ponte. Com as pesquisas certas, pontes atravessam rios e lagos, e o cais faz barcos: eles pescam no fundo e levam uma pessoa à outra margem.
+Um grupo pode viajar para outras regiões do mapa-múndi, com carga e animais, monta acampamento e revira assentamentos abandonados; cavalos domados servem de montaria. Ao criar a vila se escolhe a seed e o tipo de mundo: normal ou com vários oceanos. Na água rasa se anda a um terço da velocidade; a funda só se cruza de barco ou ponte. Com as pesquisas certas, pontes atravessam rios e lagos, e o cais faz barcos: eles pescam no fundo e levam uma pessoa à outra margem.
 
 Há dois modos, escolhidos na aba Jogos, na barra de cima ou com F11:
 

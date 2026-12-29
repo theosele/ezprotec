@@ -121,6 +121,33 @@ internal static class Dialogs
         return form.ShowDialog(owner) == DialogResult.OK && box.Text.Trim() != "" ? box.Text.Trim() : null;
     }
 
+    /// <summary>Seed e tipo do mundo novo; null se cancelado. Texto que não é número também serve de seed.</summary>
+    public static (uint Seed, Core.Rts.WorldKind Kind)? NewVillage(IWin32Window? owner, string text)
+    {
+        using var form = new DialogForm("Nova vila", owner);
+        form.Label(text + "Seed do mundo. A mesma seed gera sempre o mesmo mundo; deixe vazia para sortear.");
+        var box = form.Put(Field(new TextBox { Width = 320, MaxLength = 40, AccessibleName = "Seed do mundo" }));
+        form.Label("Tipo de mundo");
+        RadioButton Choice(string name) => form.Put(new RadioButton { Text = name, AutoSize = true, ForeColor = Theme.Text, Margin = new Padding(6, 0, 3, 6) });
+        var normal = Choice("Normal: terra firme, rios e lagos");
+        var oceans = Choice("Vários oceanos: litorais e ilhas");
+        normal.Checked = true;
+        form.Button("Cancelar", DialogResult.Cancel);
+        form.Button("Criar vila", DialogResult.OK);
+        form.Shown += (_, _) => box.Focus();
+        return form.ShowDialog(owner) == DialogResult.OK ? (SeedFrom(box.Text), oceans.Checked ? Core.Rts.WorldKind.Oceans : Core.Rts.WorldKind.Normal) : null;
+    }
+
+    internal static uint SeedFrom(string text)
+    {
+        text = text.Trim();
+        if (text == "") return (uint)Random.Shared.NextInt64(uint.MaxValue);
+        if (uint.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var seed)) return seed;
+        var hash = 2166136261u; // sempre o mesmo resultado em qualquer computador, ao contrário de GetHashCode
+        foreach (var c in text.ToLowerInvariant()) hash = unchecked((hash ^ c) * 16777619);
+        return hash;
+    }
+
     /// <summary>Repositório das atualizações; null se cancelado.</summary>
     public static string? UpdateSource(IWin32Window owner, string current)
     {

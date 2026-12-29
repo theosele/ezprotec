@@ -1,6 +1,6 @@
 namespace EzProtec.Core.Rts;
 
-public enum AnimalKind : byte { Chicken, Cow, Sheep, Goat }
+public enum AnimalKind : byte { Chicken, Cow, Sheep, Goat, Horse }
 public enum AnimalTask : byte { None, Capture, Hunt }
 
 /// <param name="Price">Comida para atrair um selvagem.</param>
@@ -17,6 +17,7 @@ public sealed record AnimalSpec(string Name, string Plural, string Help, int Hea
         new("Vaca", "vacas", "Dá leite e muita carne e couro, mas precisa de muito pasto bom.", 12, 15, 45, 60, 8, 12, Resource.Food, 10, 900, 6000, 6000, 3),
         new("Ovelha", "ovelhas", "Dá lã sempre, sem abater.", 6, 10, 65, 20, 4, 6, Resource.Hide, 4, 1200, 4800, 4800, 4),
         new("Bode", "bodes", "Dá leite, pasta até em areia e rocha e ajuda a vila a carregar peso.", 6, 8, 55, 18, 3, 4, Resource.Food, 5, 900, 4800, 4800, 4),
+        new("Cavalo", "cavalos", "Muito veloz: a pé é difícil de laçar. Domado, serve de montaria e anda o dobro.", 8, 12, 12, 30, 5, 10, Resource.Food, 0, 30000, 6000, 6000, 4),
     ];
     public static AnimalSpec Of(AnimalKind kind) => All[(int)kind];
     public static int Count => All.Length;
@@ -52,7 +53,7 @@ public sealed class Animal
     public bool Adult => Age >= Spec.Grow;
     /// <summary>Passos bem alimentado desde a última colheita.</summary>
     public int Product { get; internal set; }
-    public bool Ready => !Dead && Owner >= 0 && Product >= Spec.Every;
+    public bool Ready => !Dead && Owner >= 0 && Spec.Amount > 0 && Product >= Spec.Every;
     /// <summary>Passos fora de um cercado fechado; passando do limite, vai embora.</summary>
     public int Loose { get; internal set; }
 
@@ -224,6 +225,8 @@ public sealed partial class World
                 var pasture = _flood.FindAll(t => _zone[t] == (i << 3 | (int)ZoneKind.Pasture));
                 if (pasture.Count > most) (most, p.Pen) = (pasture.Count, pasture[pasture.Count / 2]);
             }
+            // Sem cercado em um acampamento, os animais ficam amarrados ao lado dele.
+            if (p.Pen < 0 && CenterOf(i) is null && HomeOf(i) is not null) p.Pen = FreeNear(p.SpotX, p.SpotY + 1, 0);
             int goats = 0, need = 0;
             p.Herd = p.Goats = 0;
             foreach (var a in Animals)
@@ -276,11 +279,16 @@ public sealed partial class World
         (a.Step, a.StepLength) = (0, length);
     }
 
+    /// <summary>Não foge: está no cercado ou amarrado ao acampamento.</summary>
+    public bool IsKept(Animal a) => a.Owner >= 0 && (IsPenned(a.X, a.Y) || IsTied(a));
+    private bool IsTied(Animal a) => CenterOf(a.Owner) is null && HomeOf(a.Owner) is { } camp && PathFinder.Distance(a.X - camp.X, a.Y - camp.Y) < 100;
+
     private void Wander(Animal a)
     {
         var dice = Dice(a.Id, Time);
         a.NextMove = Time + 15 + (int)(dice >> 8) % 60;
         int dx = (int)(dice % 3) - 1, dy = (int)(dice / 3 % 3) - 1;
+        if (a.Owner >= 0 && !IsPenned(a.X, a.Y) && IsTied(a)) return;
         if (a.Owner < 0 && PathFinder.Distance(a.Home % Size - a.X, a.Home / Size - a.Y) > 50)
         {
             // Longe do bando: volta sem demora.
@@ -301,8 +309,8 @@ public sealed partial class World
             (best, far) = (i, d);
         }
         if (best < 0) { a.FleeUntil = 0; return; }
-        // Um pouco mais devagar que uma pessoa, para a perseguição ter fim.
-        StepTo(a, a.X + best % 3 - 1, a.Y + best / 3 - 1, best % 2 == 0 ? 8 : 6);
+        // Um pouco mais devagar que uma pessoa, para a perseguição ter fim. O cavalo ganha de quem está a pé, mas não de outro cavalo.
+        StepTo(a, a.X + best % 3 - 1, a.Y + best / 3 - 1, a.Kind == AnimalKind.Horse ? best % 2 == 0 ? 4 : 3 : best % 2 == 0 ? 8 : 6);
     }
 
     private void Scare(Animal a, int from) => (a.FleeFrom, a.FleeUntil) = (from, Time + 40);
@@ -319,7 +327,7 @@ public sealed partial class World
             if (!CanGraze(x, y) || Players.Exists(p => PathFinder.Distance(p.SpotX - x, p.SpotY - y) < 140)) continue;
             _penRound++;
             if (Closed(At(x, y))) continue; // ilha ou clareira fechada
-            var kind = (AnimalKind)((dice >> 24) % AnimalSpec.Count);
+            var kind = (dice >> 24) % 100 < 40 ? Info.Likes : (AnimalKind)((dice >> 8) % AnimalSpec.Count);
             var count = 2 + (int)(dice >> 16 & 15) % (AnimalSpec.Of(kind).Herd - 1);
             for (var i = 0; i < count; i++)
             {
@@ -340,10 +348,10 @@ public sealed partial class World
         return a;
     }
 
-    /// <summary>Posto no mapa pelos testes.</summary>
-    internal Animal Put(AnimalKind kind, int x, int y, int owner = -1)
+    /// <summary>Posto no mapa já adulto, por quem viaja ou pelos testes.</summary>
+    internal Animal Put(AnimalKind kind, int x, int y, int owner = -1, int tile = -1)
     {
-        var a = NewAnimal(kind, At(x, y));
+        var a = NewAnimal(kind, tile >= 0 ? tile : At(x, y));
         (a.Owner, a.Age) = (owner, a.Spec.Grow);
         return a;
     }
@@ -373,6 +381,11 @@ public sealed partial class World
                 if (a.Task == AnimalTask.Capture) a.Task = AnimalTask.None;
                 if (a.Adult) a.Product = Math.Min(a.Spec.Every, a.Product + HerdPass * p.Fed / 100);
             }
+            else if (IsTied(a))
+            {
+                a.Loose = 0;
+                if (a.Task == AnimalTask.Capture) a.Task = AnimalTask.None;
+            }
             else if ((a.Loose += HerdPass) >= EscapeTicks)
             {
                 Notices.Add((a.Owner, $"{a.Spec.Name}: fugiu. Animais só ficam em um cercado fechado."));
@@ -400,7 +413,7 @@ public sealed partial class World
         if (a.Dead) task = AnimalTask.Hunt;
         if (task == AnimalTask.Capture)
         {
-            if (a.Owner == player && IsPenned(a.X, a.Y)) return "Já está no cercado.";
+            if (a.Owner == player && IsKept(a)) return "Já está no cercado.";
             if (WhyNoPen(player) is { } missing) { if (units.Count > 0) return missing; Notices.Add((player, missing + " Fica marcado até lá.")); }
         }
         if (task == AnimalTask.None && a.Owner == player && units.Count > 0)
@@ -470,8 +483,8 @@ public sealed partial class World
         Rest(u);
     }
 
-    /// <summary>A corda ajuda, mas não garante. Montaria e pontaria entram nesta conta quando existirem.</summary>
-    public int CaptureChance(Unit u, Animal a) => Math.Min(95, a.Spec.Chance + (Players[u.Owner].Knows(Tech.Ropes) ? 25 : 0) + 4 * u.SkillIn(Duty.Animals));
+    /// <summary>A corda ajuda, mas não garante. A cavalo, com prática e boa mira (a de quem caça), é quase certo.</summary>
+    public int CaptureChance(Unit u, Animal a) => Math.Min(u.Mounted ? 98 : 95, a.Spec.Chance + (Players[u.Owner].Knows(Tech.Ropes) ? 25 : 0) + 4 * u.SkillIn(Duty.Animals) + (u.Mounted ? 30 + 3 * u.SkillIn(Duty.Hunt) : 0));
 
     private void Capture(Unit u)
     {
@@ -492,7 +505,7 @@ public sealed partial class World
             Rest(u);
             return;
         }
-        if (a.Owner == u.Owner && IsPenned(a.X, a.Y)) { Rest(u); return; }
+        if (a.Owner == u.Owner && IsKept(a)) { Rest(u); return; }
         if (!Approach(u, a, 1)) return;
         a.NextMove = Time + 20;
         u.Working = true;

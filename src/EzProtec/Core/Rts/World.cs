@@ -114,6 +114,9 @@ public sealed class Unit
     /// <summary>Id do barco em que está, ou 0.</summary>
     public int Boat { get; internal set; }
 
+    /// <summary>A cavalo: anda o dobro.</summary>
+    public bool Mounted { get; internal set; }
+
     /// <summary>Passos desde a última refeição.</summary>
     public int Hunger { get; internal set; }
     public bool Hungry => Hunger >= Rules.HungryTicks;
@@ -187,11 +190,12 @@ public sealed partial class World
     /// <summary>Muda quando o minimapa precisa ser refeito.</summary>
     public int MapVersion { get; private set; }
 
-    public World(uint realm, int regionX = 0, int regionY = 0)
+    public World(uint realm, int regionX = 0, int regionY = 0, WorldKind kind = WorldKind.Normal)
     {
-        (Realm, RegionX, RegionY) = (realm, regionX, regionY);
+        (Realm, RegionX, RegionY, Kind) = (realm, regionX, regionY, kind);
+        Info = InfoOf(realm, kind, regionX, regionY);
         var seed = Seed = SeedOf(realm, regionX, regionY);
-        var map = new MapGenerator(seed);
+        var map = new MapGenerator(seed, Info.Sea, Info.Ruins);
         (_kinds, _ground, _spots) = (map.Nodes, map.Ground, map.Spots);
         _amounts = new short[_kinds.Length];
         for (var i = 0; i < _kinds.Length; i++) _amounts[i] = (short)Rules.FullAmount(_kinds[i]);
@@ -254,7 +258,8 @@ public sealed partial class World
     public bool CanPlace(int player, BuildingKind kind, int x, int y)
     {
         var spec = Rules.Of(kind);
-        if (kind == BuildingKind.Center || spec.Era > Players[player].Era) return false;
+        if (kind is BuildingKind.Center or BuildingKind.Camp || spec.Era > Players[player].Era) return false;
+        if (kind == BuildingKind.School && CenterOf(player) is null) return false;
         if (kind == BuildingKind.Dock && (!Players[player].Knows(Tech.Boats) || WaterBeside(x, y, spec.Size) < 0)) return false;
         for (var ty = y - 1; ty <= y + spec.Size; ty++)
             for (var tx = x - 1; tx <= x + spec.Size; tx++)
@@ -350,6 +355,16 @@ public sealed partial class World
         var building = FindBuilding(c.Arg) is { } found && found.Owner == player ? found : null;
         if (c.Kind is CommandKind.Order or CommandKind.Stop or CommandKind.Work or CommandKind.Release or CommandKind.Animal)
             foreach (var u in units) Obey(u);
+        if (c.Kind is CommandKind.Order or CommandKind.Work or CommandKind.Place)
+        {
+            var problem = Obeyed();
+            foreach (var u in units) if (u.Mounted && !FitsRiding(u) && !Dismount(u)) { Give(u, Order.Idle, -1); u.Wants = NodeKind.None; problem ??= "Não há onde deixar o cavalo aqui."; }
+            return problem;
+        }
+        return Obeyed();
+
+        string? Obeyed()
+        {
         switch (c.Kind)
         {
             case CommandKind.Zone when Inside(c.X, c.Y) && Inside(c.X2, c.Y2) && c.Arg is >= 0 and <= (int)ZoneKind.Bridge:
@@ -372,6 +387,11 @@ public sealed partial class World
             case CommandKind.Order when Inside(c.X, c.Y):
                 OrderTo(units, c.X, c.Y);
                 return null;
+            case CommandKind.Mount: return OrderMount(player, units, FindAnimal(c.Arg));
+            case CommandKind.Dismount:
+                if (!units.Exists(u => u.Mounted)) return "Ninguém escolhido está a cavalo.";
+                return units.FindAll(u => !Dismount(u)).Count > 0 ? "Não há onde deixar o cavalo aqui." : null;
+            case CommandKind.Travel: return Travel(player, units, c.X, c.Y, c.Arg, c.Cargo);
             case CommandKind.Stop:
                 foreach (var u in units) { Give(u, Order.Idle, -1); u.Wants = NodeKind.None; u.Holding = true; }
                 return null;
@@ -385,7 +405,7 @@ public sealed partial class World
                 return null;
             case CommandKind.Place when c.Arg > 0 && c.Arg < Rules.BuildingCount:
                 var kind = (BuildingKind)c.Arg;
-                if (!CanPlace(player, kind, c.X, c.Y)) return kind == BuildingKind.Mine ? "A mina precisa de solo rochoso, sem nada em cima." : kind == BuildingKind.Dock ? "O cais precisa ficar em terra, encostado em um rio ou lago." : "Não dá para construir aí. Deixe uma casa livre entre as construções.";
+                if (!CanPlace(player, kind, c.X, c.Y)) return kind == BuildingKind.Mine ? "A mina precisa de solo rochoso, sem nada em cima." : kind == BuildingKind.Dock ? "O cais precisa ficar em terra, encostado em um rio ou lago." : kind == BuildingKind.School && CenterOf(player) is null ? "A pesquisa é feita só na sua vila." : "Não dá para construir aí. Deixe uma casa livre entre as construções.";
                 if (units.Count == 0) return "Escolha um aldeão para construir.";
                 if (!p.CanPay(Rules.Of(kind).Cost)) return "Faltam recursos.";
                 p.Pay(Rules.Of(kind).Cost);
@@ -409,7 +429,7 @@ public sealed partial class World
             case CommandKind.Rally when building is { Kind: BuildingKind.Center } && Inside(c.X, c.Y):
                 building.Rally = building.Contains(c.X, c.Y) ? -1 : At(c.X, c.Y);
                 return null;
-            case CommandKind.Demolish when building is not null && building.Kind != BuildingKind.Center:
+            case CommandKind.Demolish when building is { Kind: not (BuildingKind.Center or BuildingKind.Camp) }:
                 if (!building.Done) p.Pay(building.Spec.Cost, -1); // cancelar a obra devolve tudo
                 RemoveBuilding(building);
                 return null;
@@ -417,6 +437,7 @@ public sealed partial class World
                 return Research(player, (Tech)c.Arg);
             default:
                 return "Comando inválido.";
+        }
         }
     }
 

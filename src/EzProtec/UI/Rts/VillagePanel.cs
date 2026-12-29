@@ -303,7 +303,7 @@ internal sealed class Minimap : VillageControl
             for (var x = 0; x < World.Size; x++)
                 row[x] = MapView.LensColor(world, _lens, x, y) is > 0 and var paint && world.BuildingAt(x, y) is null ? 0xFF000000 | paint : PixelCanvas.Soften(0xFF000000 | (world.BuildingAt(x, y) is { } b ? SpriteSet.Teams[b.Owner][1] : world.BridgeAt(x, y) == 2 ? 0xC79A6Bu : world.NodeAt(x, y) switch
                 {
-                    NodeKind.Tree => 0x2F6B3Au, NodeKind.Berry => 0xE8436Au, NodeKind.Stone => 0xC4C9D0u, NodeKind.Metal => 0xF2B33Du, NodeKind.Fruit => 0xF08A2Cu,
+                    NodeKind.Tree => 0x2F6B3Au, NodeKind.Berry => 0xE8436Au, NodeKind.Stone => 0xC4C9D0u, NodeKind.Metal => 0xF2B33Du, NodeKind.Fruit => 0xF08A2Cu, NodeKind.Ruin => 0x9C8FA0u,
                     _ => world.GroundAt(x, y) switch
                     {
                         Ground.Fertile => 0x5F8F45u, Ground.Sand => 0xD8C486u, Ground.Rock => 0x8C8F98u, Ground.Ford => 0x9CC9D6u, Ground.Shallow => 0x4C98C4u, Ground.Deep => 0x2F6C9Fu, _ => 0x7C9A5Eu,

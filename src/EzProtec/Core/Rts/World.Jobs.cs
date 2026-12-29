@@ -133,7 +133,7 @@ public sealed partial class World
             {
                 var best = -1;
                 for (var d = 0; d < Rules.DutyCount; d++)
-                    if ((tried >> d & 1) == 0 && u.PriorityOf((Duty)d) == level && (best < 0 || _onDuty[d] < _onDuty[best])) best = d;
+                    if ((tried >> d & 1) == 0 && u.PriorityOf((Duty)d) == level && (best < 0 || _onDuty[d] < _onDuty[best]) && (!u.Mounted || (Duty)d is Duty.Animals or Duty.Hunt)) best = d;
                 if (best < 0) break;
                 tried |= 1 << best;
                 var target = FindWork(u, (Duty)best);
