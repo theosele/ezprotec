@@ -8,8 +8,8 @@ using EzProtec.Security;
 namespace EzProtec.UI;
 
 /// <summary>
-/// Fotos de perfil, dos contatos e dos grupos, e a escolha do tema. Só a foto do próprio usuário é enviada; as que ele
-/// escolhe para contatos e grupos ficam neste computador e valem no lugar da que a pessoa enviou.
+/// Fotos de perfil, dos contatos e dos grupos, e a escolha do tema. A foto do próprio usuário é enviada, e a de um grupo
+/// é a mesma para todos; as que ele escolhe para contatos ficam neste computador e valem no lugar da que a pessoa enviou.
 /// As fotos ficam cifradas com a mesma chave das conversas, na pasta que "Esqueci o PIN" apaga.
 /// </summary>
 internal sealed class Avatars
@@ -25,6 +25,8 @@ internal sealed class Avatars
     public event Action? Changed;
     /// <summary>O usuário trocou ou removeu a própria foto.</summary>
     public event Action? MineChanged;
+    /// <summary>O usuário trocou ou removeu (vazia) a foto de um grupo, para todos.</summary>
+    public event Action<string, byte[]>? GroupChosen;
 
     public Avatars(ChatStore store)
     {
@@ -37,6 +39,8 @@ internal sealed class Avatars
     private string PathOf(string id) => Path.Combine(_store.Folder, "arquivos", $"foto-{id}.dat");
     private string SentPath(string id) => Path.Combine(_store.Folder, "arquivos", $"foto-recebida-{id}.dat");
     private bool HasOwn(string id) => File.Exists(PathOf(id));
+    /// <summary>Foto de grupo escolhida em uma versão que não a enviava. Vale até o grupo ter uma foto de todos.</summary>
+    public bool IsLocalOnly(string id) => ChatStore.IsGroup(id) && _store.GroupPhoto(id) is null && HasOwn(id);
 
     public void SaveTheme(bool dark)
     {
@@ -49,40 +53,19 @@ internal sealed class Avatars
     {
         // Imagem de desconhecido não é aberta; passa a valer se a pessoa virar contato ou entrar em um grupo.
         if (_photos.TryGetValue(id, out var photo)) return photo;
-        photo = Read(PathOf(id), "photo:" + id) is { } mine ? Pictures.Decode(mine, new Size(Side, Side)) : null;
+        if (ChatStore.IsGroup(id) && _store.GroupPhoto(id) is { } shared)
+            return _photos[id] = shared.Data.Length == 0 ? null
+                : Pictures.Decode(new MemoryStream(shared.Data, 0, shared.Data.Length, false, true), new Size(Side, Side), MaxSentPixels);
+        photo = _store.ReadSealed(PathOf(id), "photo:" + id) is { } mine ? Pictures.Decode(mine, new Size(Side, Side)) : null;
         if (photo is null && File.Exists(SentPath(id)))
         {
             if (!Known(id)) return null;
-            photo = Read(SentPath(id), "sent-photo:" + id) is { } sent ? Pictures.Decode(sent, new Size(Side, Side), MaxSentPixels) : null;
+            photo = _store.ReadSealed(SentPath(id), "sent-photo:" + id) is { } sent ? Pictures.Decode(sent, new Size(Side, Side), MaxSentPixels) : null;
         }
         return _photos[id] = photo;
     }
 
     private bool Known(string id) => _store.Find(id) is { Added: true } || _store.Groups.Any(g => _store.IsActive(g) && g.Has(id));
-
-    private MemoryStream? Read(string path, string context)
-    {
-        try
-        {
-            if (!File.Exists(path)) return null;
-            var data = new MemoryStream();
-            using var file = _store.OpenSealed(path, context);
-            file.CopyTo(data);
-            return data;
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or CryptographicException) { return null; } // fica sem foto
-    }
-
-    private void Save(string path, string context, ReadOnlySpan<byte> data)
-    {
-        var temp = path + ".parte"; // sobras com este nome são limpas ao abrir
-        using (var file = _store.CreateSealed(temp, context))
-        {
-            file.Write(data);
-            file.Finish();
-        }
-        File.Move(temp, path, true);
-    }
 
     private static byte[] Jpeg(Bitmap bitmap)
     {
@@ -93,8 +76,15 @@ internal sealed class Avatars
 
     internal void Set(string id, Bitmap square)
     {
-        Save(PathOf(id), "photo:" + id, Jpeg(square));
+        if (ChatStore.IsGroup(id)) { SetGroup(id, Shrink(square)); return; }
+        _store.WriteSealed(PathOf(id), "photo:" + id, Jpeg(square));
         Forget(id);
+    }
+
+    private void SetGroup(string id, byte[] data)
+    {
+        GroupChosen?.Invoke(id, data);
+        Remove(id); // a que só este computador via
     }
 
     private void Remove(string id)
@@ -104,9 +94,10 @@ internal sealed class Avatars
     }
 
     /// <summary>A foto do usuário em tamanho de envio; vazia se não houver. É redesenhada, então não leva local nem outros dados do arquivo original.</summary>
-    public byte[] ForSending()
+    public byte[] ForSending() => Photo(_store.Identity.Id) is { } photo ? Shrink(photo) : [];
+
+    private static byte[] Shrink(Bitmap photo)
     {
-        if (Photo(_store.Identity.Id) is not { } photo) return [];
         foreach (var side in (int[])[360, 280, 200, 120])
         {
             using var small = new Bitmap(side, side);
@@ -133,16 +124,17 @@ internal sealed class Avatars
             }
             else
             {
-                if (!data.AsSpan().StartsWith((byte[])[0xFF, 0xD8, 0xFF])) return; // só JPEG, que é o que enviamos
-                if (Read(SentPath(id), "sent-photo:" + id) is { } old && old.GetBuffer().AsSpan(0, (int)old.Length).SequenceEqual(data)) return; // a mesma, reenviada ao conectar
-                Save(SentPath(id), "sent-photo:" + id, data);
+                if (!ChatNode.IsJpeg(data)) return;
+                if (_store.ReadSealed(SentPath(id), "sent-photo:" + id) is { } old && old.GetBuffer().AsSpan(0, (int)old.Length).SequenceEqual(data)) return; // a mesma, reenviada ao conectar
+                _store.WriteSealed(SentPath(id), "sent-photo:" + id, data);
             }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return; } // fica a de antes
         Forget(id);
     }
 
-    private void Forget(string id)
+    /// <summary>Descarta a imagem aberta, para mostrar a que está guardada agora.</summary>
+    public void Forget(string id)
     {
         if (_photos.Remove(id, out var old)) old?.Dispose();
         foreach (var key in _round.Keys.Where(k => k.Id == id).ToArray()) { _round[key].Dispose(); _round.Remove(key); }
@@ -209,10 +201,16 @@ internal sealed class Avatars
     /// <summary>Ver, trocar ou remover, no lugar indicado.</summary>
     public void ShowMenu(Control owner, Point at, string id)
     {
+        var group = _store.FindGroup(id);
+        var canChange = group is null || _store.IsActive(group);
         var menu = Theme.Menu();
         if (Photo(id) is not null) menu.Items.Add("Ver foto", null, (_, _) => { if (Photo(id) is { } photo) new PictureForm(new Bitmap(photo)).Show(); });
-        menu.Items.Add(Photo(id) is null ? "Escolher foto..." : "Trocar foto...", null, (_, _) => Choose(owner, id));
-        if (HasOwn(id)) menu.Items.Add(new ToolStripMenuItem(File.Exists(SentPath(id)) ? "Voltar à foto enviada pela pessoa" : "Remover foto", null, (_, _) => Try(owner, () => Remove(id))) { Tag = "perigo" });
+        if (canChange) menu.Items.Add(Photo(id) is null ? "Escolher foto..." : "Trocar foto...", null, (_, _) => Choose(owner, id));
+        if (canChange && IsLocalOnly(id)) menu.Items.Add("Enviar esta foto ao grupo", null, (_, _) => { if (Photo(id) is { } photo) Try(owner, () => SetGroup(id, Shrink(photo))); });
+        if (canChange && group is not null && _store.GroupPhoto(id) is { Data.Length: > 0 })
+            menu.Items.Add(new ToolStripMenuItem("Remover foto para todos", null, (_, _) => Try(owner, () => SetGroup(id, []))) { Tag = "perigo" });
+        else if (HasOwn(id) && (group is null || IsLocalOnly(id))) menu.Items.Add(new ToolStripMenuItem(File.Exists(SentPath(id)) ? "Voltar à foto enviada pela pessoa" : "Remover foto", null, (_, _) => Try(owner, () => Remove(id))) { Tag = "perigo" });
+        if (menu.Items.Count == 0) { menu.Dispose(); return; }
         menu.Closed += (_, _) => owner.BeginInvoke(menu.Dispose);
         menu.Show(owner, at);
     }
@@ -238,7 +236,7 @@ internal sealed class Avatars
     private static void Try(Control owner, Action action)
     {
         try { action(); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ExternalException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ExternalException or InvalidOperationException)
         {
             Dialogs.Notice(owner, "Não foi possível guardar a foto.\n\nDetalhe: " + e.Message);
         }

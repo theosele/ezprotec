@@ -115,4 +115,98 @@ public sealed class PhotoTests : IDisposable
         Assert.InRange(avatars.ForSending().Length, 1000, ChatNode.MaxPhoto);
         avatars.DisposeAll();
     }
+
+    private static Task Connect(ChatNode a, ChatNode b) => a.ConnectAsync(new IPEndPoint(IPAddress.Loopback, b.TcpPort));
+
+    [Fact]
+    public async Task Foto_do_grupo_fica_igual_para_todos()
+    {
+        var (sa, a, ida) = User("ana"); var (sb, b, idb) = User("beto"); var (sc, c, idc) = User("caio"); var (se, e, ide) = User("eva");
+        byte[] red = Jpeg(100, Color.Red), blue = Jpeg(100, Color.Blue);
+        await Connect(a, b); await Connect(b, e);
+        sa.Upsert(idc, "caio", null);
+        var id = a.CreateGroup("G", [idb, idc]).Id;
+        a.SetGroupPhoto(id, red);
+        await Until(() => sb.GroupPhoto(id)?.Data.SequenceEqual(red) == true);
+
+        // Caio só alcança Beto, que repassa a foto escolhida pela Ana.
+        await Connect(b, c);
+        await Until(() => sc.GroupPhoto(id)?.Data.SequenceEqual(red) == true);
+
+        // Quem não criou o grupo também troca, e a foto dá a volta por Beto até a Ana.
+        c.SetGroupPhoto(id, blue);
+        await Until(() => sa.GroupPhoto(id)!.Data.SequenceEqual(blue) && sb.GroupPhoto(id)!.Data.SequenceEqual(blue));
+        a.SetGroupPhoto(id, []);
+        await Until(() => sb.GroupPhoto(id)!.Data.Length == 0 && sc.GroupPhoto(id)!.Data.Length == 0);
+        Assert.Equal(3, ChatStore.Open(sc.Folder, "1234").GroupPhoto(id)!.Revision); // continua valendo ao reabrir
+
+        // Eva está conectada, mas não participa: não recebe nem consegue trocar.
+        Assert.Null(se.GroupPhoto(id));
+        Assert.Throws<InvalidOperationException>(() => e.SetGroupPhoto(id, red));
+        Assert.True(b.IsOnline(ida) && b.IsOnline(idc) && b.IsOnline(ide));
+    }
+
+    [Fact]
+    public async Task Foto_do_grupo_trocada_com_todos_desligados_converge_ao_conectar()
+    {
+        var (sa, a, _) = User("ana"); var (sb, b, idb) = User("beto");
+        await Connect(a, b);
+        var id = a.CreateGroup("G", [idb]).Id;
+        await Until(() => sb.FindGroup(id) is not null);
+        a.Dispose(); b.Dispose();
+        sa.SetGroupPhoto(id, Jpeg(100, Color.Red)); // as duas são a primeira troca
+        sb.SetGroupPhoto(id, Jpeg(100, Color.Blue));
+        var expected = string.CompareOrdinal(sa.GroupPhoto(id)!.Hash, sb.GroupPhoto(id)!.Hash) > 0 ? sa.GroupPhoto(id)!.Hash : sb.GroupPhoto(id)!.Hash;
+        ChatNode a2 = new(sa), b2 = new(sb);
+        a2.Start(0, false); b2.Start(0, false);
+        _nodes.Add(a2); _nodes.Add(b2);
+        await Connect(a2, b2);
+        await Until(() => sa.GroupPhoto(id)!.Hash == expected && sb.GroupPhoto(id)!.Hash == expected);
+
+        // Quem sai apaga a foto; ao ser adicionado de novo, na mesma conexão, recebe a atual.
+        b2.LeaveGroup(id);
+        Assert.Null(sb.GroupPhoto(id));
+        await Until(() => !sa.FindGroup(id)!.Has(idb) && !sb.FindGroup(id)!.Has(idb));
+        a2.UpdateGroup(id, "G", [idb]);
+        await Until(() => sb.GroupPhoto(id)?.Hash == expected);
+    }
+
+    [Fact]
+    public void Foto_do_grupo_antiga_ou_com_revisao_absurda_e_recusada()
+    {
+        var (store, _, _) = User("ana");
+        var id = store.CreateGroup("G", []).Id;
+        byte[] red = Jpeg(100, Color.Red), blue = Jpeg(100, Color.Blue);
+        Assert.True(store.AcceptGroupPhoto(id, new GroupPhoto(5, red)));
+        Assert.False(store.AcceptGroupPhoto(id, new GroupPhoto(5, red)));
+        Assert.False(store.AcceptGroupPhoto(id, new GroupPhoto(4, blue)));
+        Assert.False(store.AcceptGroupPhoto(id, new GroupPhoto(int.MaxValue, blue))); // travaria as próximas trocas
+        store.SetGroupPhoto(id, blue);
+        Assert.Equal(6, store.GroupPhoto(id)!.Revision);
+        foreach (var path in Directory.GetFiles(store.Folder, "foto-*", SearchOption.AllDirectories))
+            Assert.Equal(-1, File.ReadAllBytes(path).AsSpan().IndexOf("JFIF"u8)); // cifrada no disco
+    }
+
+    [Fact]
+    public void Foto_de_grupo_escolhida_antes_so_e_enviada_quando_o_usuario_quer()
+    {
+        var (store, node, _) = User("ana");
+        var id = store.CreateGroup("G", []).Id;
+        using (var old = new MemoryStream(Jpeg(200, Color.Red)))
+            store.WriteSealed(Path.Combine(store.Folder, "arquivos", $"foto-{id}.dat"), "photo:" + id, old.ToArray());
+        var avatars = new Avatars(store);
+        avatars.GroupChosen += node.SetGroupPhoto;
+        node.GroupPhotoChanged += avatars.Forget;
+        Assert.True(avatars.IsLocalOnly(id));
+        Assert.NotNull(avatars.Photo(id));
+        Assert.Null(store.GroupPhoto(id));
+
+        using (var square = new Bitmap(Avatars.Side, Avatars.Side)) avatars.Set(id, square);
+        Assert.False(avatars.IsLocalOnly(id));
+        Assert.NotNull(avatars.Photo(id));
+        Assert.InRange(store.GroupPhoto(id)!.Data.Length, 100, ChatNode.MaxPhoto);
+        node.SetGroupPhoto(id, []); // removida: a antiga não reaparece
+        Assert.Null(avatars.Photo(id));
+        avatars.DisposeAll();
+    }
 }
