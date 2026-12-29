@@ -94,7 +94,7 @@ internal sealed partial class MainForm : GuardedForm, IThemed
         _tray.Icon = Icon;
         _alertIcon = WithRedDot(Icon!);
         _tray.ContextMenuStrip = trayMenu;
-        _tray.DoubleClick += (_, _) => ShowFromTray();
+        _tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowFromTray(); }; // o direito abre o menu
         _tray.BalloonTipClicked += (_, _) => ShowFromTray();
 
         _guardTimer.Tick += (_, _) =>
