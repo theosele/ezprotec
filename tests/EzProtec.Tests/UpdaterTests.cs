@@ -55,7 +55,7 @@ public sealed class UpdaterTests : IDisposable
     public void So_atualiza_para_versao_mais_nova(string mine, string? other, bool expected) =>
         Assert.Equal(expected, Updater.IsNewer(new Version(mine), other is null ? null : new Version(other)));
 
-    private static string Json(string url = "https://github.com/espinafr/ezprotec/releases/download/v0.5.0/EzProtec.exe", string digest = "sha256:") =>
+    private static string Json(string url = "https://github.com/theosele/ezprotec/releases/download/v0.5.0/EzProtec.exe", string digest = "sha256:") =>
         $$"""{"tag_name":"v0.5.0","assets":[{"name":"outro.txt"},{"name":"EzProtec.exe","size":10,"digest":"{{digest}}{{new string('A', 64)}}","browser_download_url":"{{url}}"}]}""";
 
     [Fact]
@@ -73,5 +73,35 @@ public sealed class UpdaterTests : IDisposable
         Assert.Null(GitHubRelease.Parse(Json(digest: "md5:")));
         Assert.Null(GitHubRelease.Parse("""{"message":"Not Found"}"""));
         Assert.Null(GitHubRelease.Parse("isto não é json"));
+    }
+
+    [Fact]
+    public void So_aceita_downloads_da_origem_escolhida()
+    {
+        var other = Json(url: "https://github.com/Outro/App/releases/download/v0.5.0/EzProtec.exe");
+        Assert.NotNull(GitHubRelease.Parse(other, "outro/app"));
+        Assert.Null(GitHubRelease.Parse(Json(), "outro/app"));
+    }
+
+    [Theory]
+    [InlineData("", "theosele/ezprotec")]
+    [InlineData(" outro/app ", "outro/app")]
+    [InlineData("https://github.com/outro/app.git", "outro/app")]
+    [InlineData("https://github.com/outro/app/", "outro/app")]
+    [InlineData("outro", null)]
+    [InlineData("outro/..", null)]
+    [InlineData("outro/app/mais", null)]
+    [InlineData("outro/app?x=1", null)]
+    [InlineData("https://exemplo.com/outro/app", null)]
+    public void Le_a_origem_das_atualizacoes(string text, string? expected) =>
+        Assert.Equal(expected, GitHubRelease.ParseSource(text));
+
+    [Fact]
+    public void Origem_escolhida_continua_depois_de_reabrir()
+    {
+        var store = Core.ChatStore.Open(At("dados"), "1234");
+        Assert.Equal(GitHubRelease.DefaultSource, store.UpdateSource);
+        store.UpdateSource = "outro/app";
+        Assert.Equal("outro/app", Core.ChatStore.Open(At("dados"), "1234").UpdateSource);
     }
 }

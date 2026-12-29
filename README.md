@@ -47,6 +47,9 @@ O EzProtec procura versões novas neste repositório do GitHub ao abrir e a cada
 A troca acontece quando ele está escondido perto do relógio, sem janelas abertas; para não esperar, clique no aviso no rodapé
 ou use Ajuda > Procurar atualização. Nome, contatos e conversas continuam, e o PIN não é pedido de novo nesse reinício.
 
+Ajuda > Origem das atualizações troca o repositório do GitHub usado (`dono/repositório`); vazio volta ao padrão.
+O repositório precisa ter uma Release com o `EzProtec.exe`. Use só um em que você confia, porque a instalação é automática.
+
 Em PCs sem internet, abra o `EzProtec.exe` novo com o antigo aberto e clique em **Atualizar**.
 
 **Vindo do EzChat:** é o mesmo programa, com o nome antigo. Faça como acima: contatos e conversas são trazidos, e o `EzChat.exe` vira `EzProtec.exe`
@@ -93,7 +96,7 @@ Entre sub-redes ou VLANs diferentes o broadcast não passa: use Sistema > Conect
 | Conexão | ECDH P-256 com chaves descartáveis, HKDF-SHA256, AES-256-GCM; sigilo futuro por conexão |
 | Grupos | Mensagem cifrada para cada pessoa; lista de participantes assinada por quem criou |
 | No disco | Histórico, contatos, configurações e arquivos em AES-256-GCM; a chave exige o PIN (PBKDF2) **e** a conta do Windows (DPAPI) |
-| Atualização | HTTPS, só deste repositório, com o SHA-256 informado pelo GitHub |
+| Atualização | HTTPS, só do repositório configurado (este, por padrão), com o SHA-256 informado pelo GitHub |
 | Captura | `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` em toda janela, diálogo e menu; se o Windows recusar, o conteúdo é ocultado |
 | Rede | Só aceita endereços privados (10.x, 172.16-31.x, 192.168.x, 169.254.x) |
 
