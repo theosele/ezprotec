@@ -94,6 +94,9 @@ public sealed class Building
     public int Y { get; init; }
     public int Work { get; internal set; }
     public int Queue { get; internal set; }
+    /// <summary>O próximo da fila veio de graça, para uma vila vazia: cancelar não devolve nada por ele.</summary>
+    internal bool Gifted;
+    internal int Paid => Queue - (Gifted ? 1 : 0);
     public int Training { get; internal set; }
     /// <summary>Para onde vão os colonos novos, ou -1.</summary>
     public int Rally { get; internal set; } = -1;
@@ -547,10 +550,11 @@ public sealed partial class World
                 // Sem ninguém na vila não há quem busque comida: o primeiro vem de graça.
                 if (p.CanPay(Rules.VillagerCost)) p.Pay(Rules.VillagerCost);
                 else if (p.Units + QueueOf(player) > 0) return "Falta comida.";
+                else building.Gifted = true;
                 building.Queue++;
                 return null;
             case CommandKind.CancelTrain when building is { Queue: > 0 }:
-                p.Pay(building.Kind == BuildingKind.Dock ? Rules.BoatCost : Rules.VillagerCost, -1);
+                if (building.Paid > 0) p.Pay(building.Kind == BuildingKind.Dock ? Rules.BoatCost : Rules.VillagerCost, -1); else building.Gifted = false;
                 if (--building.Queue == 0) building.Training = 0;
                 return null;
             case CommandKind.Rally when building is not null && Trains(building) && Inside(c.X, c.Y):
@@ -558,7 +562,7 @@ public sealed partial class World
                 return null;
             case CommandKind.Demolish when building is { Kind: not (BuildingKind.Center or BuildingKind.Camp) }:
                 if (!building.Done) p.Pay(building.Spec.Cost, -1); // cancelar a obra devolve tudo
-                if (building.Queue > 0) for (var i = 0; i < building.Queue; i++) p.Pay(building.Kind == BuildingKind.Dock ? Rules.BoatCost : Rules.VillagerCost, -1);
+                for (var i = 0; i < building.Paid; i++) p.Pay(building.Kind == BuildingKind.Dock ? Rules.BoatCost : Rules.VillagerCost, -1);
                 for (var w = 0; w < Weapons.Count; w++) for (var i = 0; i < building.Orders[w]; i++) p.Pay(Weapons.Of((Weapon)w).Cost, -1);
                 RemoveBuilding(building);
                 return null;

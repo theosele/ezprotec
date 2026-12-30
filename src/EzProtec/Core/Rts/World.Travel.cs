@@ -28,7 +28,7 @@ public sealed class Traveler
     public uint Father { get; init; }
     public int Health { get; init; } = Unit.MaxHealth;
     public bool Prophet { get; init; }
-    public bool Ruler { get; init; }
+    public bool Ruler { get; internal set; }
     public Gift Blessing { get; init; }
     public int BlessLeft { get; init; }
 
@@ -312,6 +312,7 @@ public sealed partial class World
     /// <summary>Recebe um grupo vindo daquele lado. Sem acampamento ali, monta um.</summary>
     internal void Welcome(string key, string name, Party group, int fromX, int fromY)
     {
+        Graze(); // antes de escolher o acampamento: a caça precisa estar lá
         int Side(int d, int exit) => d < 0 ? 3 : d > 0 ? Size - 4 : exit; // na mesma altura por onde saíram
         int ex = Side(Math.Sign(fromX - RegionX), group.ExitX), ey = Side(Math.Sign(fromY - RegionY), group.ExitY);
         var byDistance = Enumerable.Range(0, Size * Size).Where(t => CanWalk(t % Size, t / Size) && _ground[t] < Ground.Ford).OrderBy(t => PathFinder.Distance(t % Size - ex, t / Size - ey)).ThenBy(t => t).ToArray();

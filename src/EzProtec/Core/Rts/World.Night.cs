@@ -7,8 +7,11 @@ public sealed partial class World
     private const int MaxLight = 8;
 
     /// <summary>De 0, o amanhecer, até <see cref="DayTicks"/>.</summary>
-    public int Hour => Time % DayTicks;
-    public int Day => Time / DayTicks + 1;
+    public int Hour => Clock % DayTicks;
+    public int Day => Clock / DayTicks + 1;
+    /// <summary>A hora do mundo inteiro. O tempo da região para quando não há ninguém nela; o dia, não.</summary>
+    internal int Clock { get => Time + _clockAhead; set => _clockAhead = value - Time; }
+    private int _clockAhead;
     public bool IsNight => Lively && Hour >= NightAt;
 
     /// <summary>Quanto escureceu, de 0 a 100, com um crepúsculo de cada lado.</summary>

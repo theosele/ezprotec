@@ -152,20 +152,28 @@ internal sealed class VillageForm : GuardedForm
 
     // ---------- Mundo ----------
 
+    /// <summary>Lança o erro se o arquivo não puder ser lido agora: ele está bom, só ocupado, e não deve ser trocado por uma vila nova.</summary>
     private Planet LoadPlanet()
     {
         try
         {
-            if (_store.LoadVillage() is { } data) return Planet.Load(data);
+            if (ReadVillage() is { } data) return Planet.Load(data);
             _fresh = true;
         }
-        catch (Exception e) when (e is InvalidDataException or CryptographicException or IOException or UnauthorizedAccessException)
+        catch (Exception e) when (e is InvalidDataException or CryptographicException)
         {
             // Guarda o arquivo ruim em vez de gravar por cima dele.
             _store.SetVillageAside();
             Tell("A vila salva não pôde ser aberta. Uma nova foi criada, e a antiga ficou guardada.");
         }
         return new Planet((uint)Random.Shared.NextInt64(uint.MaxValue), WorldKind.Normal);
+    }
+
+    private byte[]? ReadVillage()
+    {
+        for (var attempt = 1; ; attempt++)
+            try { return _store.LoadVillage(); }
+            catch (Exception e) when (attempt < 4 && e is IOException or UnauthorizedAccessException) { Thread.Sleep(150); }
     }
 
     private void Open(Planet planet)
@@ -545,8 +553,8 @@ internal sealed class VillageForm : GuardedForm
         var builders = SelectedIds;
         // Sem ninguém selecionado, vai o mais próximo, de preferência um construtor ou alguém à toa.
         if (builders.Length == 0)
-            builders = [.. _world.Units.Where(u => u.Owner == _me && u.Order != Order.Build)
-                .OrderBy(u => (u.Job == Duty.Build ? 0 : u.Loafing ? 100 : u.Job == Duty.Guard ? 900 : 300) + PathFinder.Distance(u.X - x, u.Y - y)).Take(1).Select(u => u.Id)];
+            builders = [.. _world.Units.Where(u => u.Owner == _me && u is { Boat: 0, Bleed: 0, Order: not (Order.Build or Order.Leave or Order.Flee or Order.Fight or Order.Treat or Order.Capture or Order.Board) })
+                .OrderBy(u => (u.Child ? 100_000 : 0) + (u.Job == Duty.Build ? 0 : u.Loafing ? 100 : u.Job == Duty.Guard ? 900 : 300) + PathFinder.Distance(u.X - x, u.Y - y)).Take(1).Select(u => u.Id)];
         Do(new RtsCommand(CommandKind.Place, builders, x, y, (int)kind));
         if (more && !_world.Players[_me].CanPay(Rules.Of(kind).Cost)) _map.StartPlacing(null);
     }
@@ -765,11 +773,16 @@ internal sealed class VillageForm : GuardedForm
         Pick(_panel, _panel.Pressed, [("Todos", false, () => Choose(inside.Select(u => u.Id))), .. inside.Select(u => (_world.PersonOf(u).Name, false, (Action)(() => Choose([u.Id]))))]);
     }
 
-    private void ChooseLens() => Pick(_sky, _sky.LensArea,
-    [
-        .. ((Lens[])[Lens.None, Lens.Soil, Lens.Ore, Lens.Fish]).Select(l => (l == Lens.None ? "Nada" : LensNames[(int)l], _map.Lens == l, (Action)(() => _map.Lens = l))),
-        ("Áreas", _map.Outlines, () => _map.Outlines = !_map.Outlines),
-    ]);
+    /// <summary>Com uma camada ligada, o botão a desliga; sem nenhuma, abre a lista.</summary>
+    private void ChooseLens()
+    {
+        if (_map.Lens != Lens.None) { _map.Lens = Lens.None; _moved = true; ShowPanels(); return; }
+        Pick(_sky, _sky.LensArea,
+        [
+            .. ((Lens[])[Lens.None, Lens.Soil, Lens.Ore, Lens.Fish]).Select(l => (l == Lens.None ? "Nada" : LensNames[(int)l], _map.Lens == l, (Action)(() => _map.Lens = _map.Lens == l ? Lens.None : l))),
+            ("Áreas", _map.Outlines, () => _map.Outlines = !_map.Outlines),
+        ]);
+    }
 
     private PanelAction ReplantAction(Replant now, Action<Replant> choose) => new("Replantar", ReplantNames[(int)now] + " ▾", "", null,
         () => Pick(_panel, _panel.Pressed, [.. ReplantNames.Select((name, i) => (name, i == (int)now, (Action)(() => choose((Replant)i))))]), Icon: IconOf(GameIcon.Sapling));
@@ -1336,14 +1349,14 @@ internal sealed class VillageForm : GuardedForm
             case >= Keys.D1 and <= Keys.D9: if (PanelOut) _panel.Press(e.KeyCode - Keys.D1, e.Shift); break;
             case >= Keys.NumPad1 and <= Keys.NumPad9: if (PanelOut) _panel.Press(e.KeyCode - Keys.NumPad1, e.Shift); break;
             case Keys.Q or Keys.E: OpenTab(_tab + (e.KeyCode == Keys.E ? 1 : -1)); break;
-            case Keys.Escape:
+            case Keys.Escape: PutAway(); return;
+            case Keys.Back:
                 if (_map.HasTool) _map.DropTool();
                 else if (_trip.Visible) _trip.Visible = false;
                 else if ((_tab is ResearchTab or WorldTab || _tab == PeopleTab && _map.Selected.Count == 0) && _map.SelectedBuilding == 0) { OpenTab(0); break; }
                 else if (_group != BuildingGroup.None && _map.SelectedBuilding == 0) _group = BuildingGroup.None;
                 else if (_page != "" && _map.SelectedBuilding == 0) _page = "";
                 else if (_map.Lens != Lens.None) _map.Lens = Lens.None;
-                else if (_map.Selected.Count == 0 && _map.SelectedBuilding == 0 && _map.SelectedAnimal == 0 && _map.SelectedArea == 0) { Close(); return; }
                 else { _map.Selected.Clear(); _map.SelectedBuilding = _map.SelectedAnimal = _map.SelectedArea = 0; }
                 break;
             case Keys.Tab: NextIdle(); break;
@@ -1373,6 +1386,30 @@ internal sealed class VillageForm : GuardedForm
         ShowPanels();
     }
 
+    /// <summary>Some da tela e para no tempo: ninguém ataca a vila sem o jogador ver. Volta pela aba Jogos ou pelo ícone perto do relógio.</summary>
+    private void PutAway()
+    {
+        _timer.Stop();
+        _held.Clear();
+        Save();
+        Hide();
+    }
+
+    /// <summary>Mostra o jogo de novo, se estava minimizado, e o traz para a frente.</summary>
+    public void Return()
+    {
+        if (!Visible)
+        {
+            if (_view == GameView.Overlay) _map.SetBackground(TakePicture());
+            _last = _clock.Elapsed.TotalSeconds;
+            _moved = true;
+            Show();
+            _timer.Start();
+            ShowPanels();
+        }
+        Activate();
+    }
+
     /// <summary>Solta tudo o que está escolhido. Quem esperava ali ou ia aonde foi mandado volta ao seu trabalho.</summary>
     private void Unselect()
     {
@@ -1395,7 +1432,7 @@ internal sealed class VillageForm : GuardedForm
             "EXPEDIÇÕES\nCom objetivo, juntam o que foram buscar e voltam sozinhas\nFora da vila só se monta o que é leve\n\n" +
             "NOTÍCIAS (borda direita)\nClique para ver, botão direito para dispensar\n\n" +
             "FÉ\nSantuários e templos juntam fé, que paga os milagres. À noite ela cresce mais rápido\nO nível conta a fé já ganha: gastar não o diminui\nDoutrinas dificultam a vida, mas dão mais fé e barateiam um milagre\n\n" +
-            "TECLAS\n1 a 9: botões do painel   ·   Q e E: trocar de aba\nC: colonos   ·   M: mapa-múndi   ·   H: centro da vila\nTab: próximo à toa   ·   X: soltar tudo   ·   Z: parar   ·   L: liberar   ·   F2: renomear\nShift: escolher ou construir vários   ·   Delete: demolir ou apagar a área\nP: pausar   ·   F8: esconder o painel   ·   Ctrl+N: mundo novo   ·   Esc: voltar ou fechar\n" +
+            "TECLAS\n1 a 9: botões do painel   ·   Q e E: trocar de aba\nC: colonos   ·   M: mapa-múndi   ·   H: centro da vila\nTab: próximo à toa   ·   X: soltar tudo   ·   Z: parar   ·   L: liberar   ·   F2: renomear\nShift: escolher ou construir vários   ·   Delete: demolir ou apagar a área\nP: pausar   ·   F8: esconder o painel   ·   Ctrl+N: mundo novo   ·   Esc: minimizar   ·   Backspace: voltar\n" +
             "F5: trocar o fundo   ·   F6: outra tela   ·   F9: Overlay   ·   F11: tela cheia   ·   Ctrl+roda: transparência\n\nA vila é salva a cada minuto e ao fechar.");
         _paused = before;
         _last = _clock.Elapsed.TotalSeconds;

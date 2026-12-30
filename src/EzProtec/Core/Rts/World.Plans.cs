@@ -22,7 +22,7 @@ public sealed partial class World
         {
             case Order.Move or Order.Gather or Order.Tend or Order.Fence: return u.Target;
             // Quem já está ao lado da obra não tem mais para onde ir.
-            case Order.Build or Order.Mine or Order.Study when FindBuilding(u.Target) is { } b && u.PathAt >= u.Path.Count:
+            case Order.Build or Order.Mine or Order.Study or Order.Craft when FindBuilding(u.Target) is { } b && u.PathAt >= u.Path.Count:
                 var inside = At(Math.Clamp(u.X, b.X, b.X + b.Spec.Size - 1), Math.Clamp(u.Y, b.Y, b.Y + b.Spec.Size - 1));
                 return PathFinder.Distance(inside % Size - u.X, inside / Size - u.Y) > PathFinder.Distance(1, 1) ? inside : -1;
             case Order.Capture or Order.Hunt or Order.Fight or Order.Care or Order.Mount when FindAnimal(u.Target) is { } a && a.LedBy != u.Id: return a.Tile;

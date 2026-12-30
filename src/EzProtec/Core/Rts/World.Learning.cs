@@ -61,16 +61,17 @@ public sealed partial class World
     private string? Research(int player, Tech tech)
     {
         var p = Players[player];
-        p.Plan.Clear();
         if (WhyNotResearch(player, tech) is { } reason)
         {
             if (CenterOf(player) is null || p.Knows(tech) || Techs.Of(tech).Needs.All(p.Knows)) return reason;
+            p.Plan.Clear();
             // Falta algo antes: tudo o que ela pede entra na fila, com ela no fim.
             p.Plan.AddRange(NeedsOf(player, tech));
             p.Research = null;
             FollowPlan(player);
             return null;
         }
+        p.Plan.Clear();
         // Trocar de pesquisa não perde o que já foi feito nem cobra de novo.
         if (p.Progress[(int)tech] == 0) { p.Pay(Techs.Of(tech).Cost); p.Progress[(int)tech] = 1; }
         p.Research = tech;

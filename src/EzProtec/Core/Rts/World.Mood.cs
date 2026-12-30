@@ -70,6 +70,9 @@ public sealed partial class World
 
     internal List<(string Key, uint Face, string Name)> Fallen { get; } = [];
 
+    /// <summary>Coroa um filho que está em outra região ou viajando e diz o nome dele. É o Planet que sabe procurar.</summary>
+    internal Func<string, uint, string?>? CrownAway { get; set; }
+
     internal void PassCrown(int player, uint face, string name, Unit? dead = null)
     {
         if (Units.Exists(u => u != dead && u.Owner == player && u.Ruler)) return; // já escolheram outro
@@ -79,6 +82,11 @@ public sealed partial class World
         {
             heir.Ruler = true;
             Notices.Add(new(player, $"{name} morreu. {PersonOf(heir).Name} herdou a coroa.", NewsKind.Passing, heir.Tile));
+            return;
+        }
+        if (CrownAway?.Invoke(Players[player].Key, face) is { } away)
+        {
+            Notices.Add(new(player, $"{name} morreu. {away} herdou a coroa e está em expedição.", NewsKind.Passing, dead?.Tile ?? -1));
             return;
         }
         Players[player].Grief = Moods.GriefTicks;

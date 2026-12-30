@@ -101,6 +101,8 @@ internal sealed partial class MainForm : GuardedForm, IThemed
 
         var trayMenu = Theme.Menu();
         trayMenu.Items.Add("Abrir", null, (_, _) => ShowFromTray());
+        var game = trayMenu.Items.Add("Voltar ao Conquistadores", null, (_, _) => OpenVillage());
+        trayMenu.Opening += (_, _) => game.Visible = Village is { Visible: false };
         trayMenu.Items.Add("Sair", null, (_, _) => Exit());
         _tray.Icon = Icon;
         _alertIcon = WithRedDot(Icon!);
@@ -705,8 +707,14 @@ internal sealed partial class MainForm : GuardedForm, IThemed
 
     private void OpenVillage()
     {
-        if (Village is { } open) { open.Activate(); return; }
-        var form = new Rts.VillageForm(_store);
+        if (Village is { } open) { open.Return(); return; }
+        Rts.VillageForm form;
+        try { form = new Rts.VillageForm(_store); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Dialogs.Notice(this, "A vila salva está em uso por outro programa. Ela não foi alterada; tente de novo em instantes.\n\nDetalhe: " + e.Message);
+            return;
+        }
         form.FormClosed += (_, _) => Post(() => { if (_gamesOpen) FillGames(); });
         form.Show();
         if (_gamesOpen) FillGames();

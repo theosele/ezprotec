@@ -183,14 +183,14 @@ public sealed partial class World
     }
 
     /// <summary>Onde, em terra, fica o que ele vai fazer; -1 se dá para fazer do barco.</summary>
-    private int AshoreFor(Unit u)
+    internal int AshoreFor(Unit u)
     {
         switch (u.Order)
         {
             case Order.Move: return _ground[u.Target] >= Ground.Shallow && FenceAt(u.Target % Size, u.Target / Size) != 2 ? -1 : u.Target;
             case Order.Gather: return u.Returning || u.Target < 0 || u.Wants == NodeKind.Fish ? -1 : u.Target;
             case Order.Tend or Order.Fence: return u.Target;
-            case Order.Build or Order.Mine or Order.Study: return FindBuilding(u.Target) is { } b ? At(b.X, b.Y) : -1;
+            case Order.Build or Order.Mine or Order.Study or Order.Craft: return FindBuilding(u.Target) is { } b ? At(b.X, b.Y) : -1;
             case Order.Capture or Order.Hunt or Order.Care: return !u.Returning && FindAnimal(u.Target) is { } a ? a.Tile : -1;
             default: return -1;
         }

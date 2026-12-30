@@ -51,11 +51,11 @@ public sealed partial class World
         ZoneKind.Grow => Duty.Grow, ZoneKind.Fruit => Duty.Fruit, ZoneKind.Fish => Duty.Fish, ZoneKind.Chop => Duty.Chop, ZoneKind.Mine => Duty.Mine, ZoneKind.Guard => Duty.Guard, _ => null,
     };
 
-    private bool Suits(ZoneKind kind, int tile) => kind == ZoneKind.Guard || _occupied[tile] == 0 && kind switch
+    private bool Suits(ZoneKind kind, int tile) => kind == ZoneKind.Guard || _occupied[tile] == 0 && _fence[tile] == 0 && kind switch
     {
         ZoneKind.Fish => _ground[tile] >= Ground.Shallow,
-        ZoneKind.Pasture => _ground[tile] < Ground.Ford && _fence[tile] == 0,
-        ZoneKind.Grow => Rules.Fertility(_ground[tile]) > 0 && _amounts[tile] == 0 && _fence[tile] == 0 && _kinds[tile] != NodeKind.Fruit,
+        ZoneKind.Pasture => _ground[tile] < Ground.Ford,
+        ZoneKind.Grow => Rules.Fertility(_ground[tile]) > 0 && _amounts[tile] == 0 && _kinds[tile] != NodeKind.Fruit,
         _ => _ground[tile] < Ground.Ford,
     };
 
@@ -129,7 +129,7 @@ public sealed partial class World
                 SetZone(tile, player, kind, area);
                 if (crop != 0) _crops[tile] = crop;
             }
-        if (area == 0 && fits > 0 && TradeOf(kind) is not null) JoinAreas(player, kind, x1, y1, x2, y2, level, kind == ZoneKind.Chop ? replant : Replant.Always);
+        if (area == 0 && fits > 0 && problem is null && TradeOf(kind) is not null) JoinAreas(player, kind, x1, y1, x2, y2, level, kind == ZoneKind.Chop ? replant : Replant.Always);
         if (kind == ZoneKind.None) EraseFences(player, x1, y1, x2, y2);
         MapVersion++;
         _unreachable.Clear();

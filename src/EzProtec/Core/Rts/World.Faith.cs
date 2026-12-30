@@ -149,7 +149,7 @@ public sealed partial class World
         {
             var (p, faith) = (Players[i], Players[i].Faith);
             faith.ChaseLeft = Math.Max(0, faith.ChaseLeft - Rules.TicksPerSecond);
-            if (faith.Follows(Doctrine.Rest) && Time % Beliefs.RestCycle == Beliefs.RestCycle - Beliefs.RestTicks) StopWork(i);
+            if (faith.Follows(Doctrine.Rest) && Clock % Beliefs.RestCycle - (Beliefs.RestCycle - Beliefs.RestTicks) is >= 0 and < Rules.TicksPerSecond) StopWork(i);
             if (faith.Reach == 0 || CenterOf(i) is null) continue;
             var gain = Math.Min(GainOf(i), faith.Room * Religion.Part - faith.Parts);
             if (gain <= 0) continue;
@@ -169,7 +169,7 @@ public sealed partial class World
     /// <summary>Quanta fé a vila junta em um minuto.</summary>
     public int FaithPerMinute(int player) => GainOf(player) * 60 / Religion.Part;
 
-    public bool Resting(int player) => Players[player].Faith.Follows(Doctrine.Rest) && Time % Beliefs.RestCycle >= Beliefs.RestCycle - Beliefs.RestTicks;
+    public bool Resting(int player) => Players[player].Faith.Follows(Doctrine.Rest) && Clock % Beliefs.RestCycle >= Beliefs.RestCycle - Beliefs.RestTicks;
 
     private void StopWork(int player)
     {

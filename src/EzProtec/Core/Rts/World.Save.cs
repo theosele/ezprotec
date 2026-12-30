@@ -59,7 +59,7 @@ public sealed partial class World
         foreach (var b in Buildings)
         {
             w.Write(b.Id); w.Write((byte)b.Owner); w.Write((byte)b.Kind); w.Write((byte)b.X); w.Write((byte)b.Y);
-            w.Write((short)b.Work); w.Write((byte)b.Queue); w.Write((short)b.Training); w.Write(b.Rally);
+            w.Write((short)b.Work); w.Write((byte)(b.Queue | (b.Gifted ? 0x80 : 0))); w.Write((short)b.Training); w.Write(b.Rally);
             foreach (var ordered in b.Orders) w.Write((byte)ordered);
         }
         w.Write(Units.Count);
@@ -166,11 +166,13 @@ public sealed partial class World
                 world.SetZone(tile, owner, kind, area);
                 if (ripe > 0) world._crops[tile] = ripe;
             }
-            Check(world._areas.Values.All(a => a.Count > 0));
+            // Versões anteriores deixavam áreas vazias e áreas por cima de cercas.
+            foreach (var empty in world._areas.Values.Where(a => a.Count == 0).ToArray()) world._areas.Remove(empty.Id);
             for (var n = Range(r.ReadInt32(), 0, MaxPlayers * Rules.MaxFences); n > 0; n--)
             {
                 int tile = Range(r.ReadUInt16(), 0, Size * Size - 1), fence = r.ReadByte();
-                Check(world._fence[tile] == 0 && world._zone[tile] == 0);
+                Check(world._fence[tile] == 0);
+                if (world._zone[tile] != 0) world.SetZone(tile, 0, ZoneKind.None);
                 world.SetFence(tile, Range(fence >> 2, 0, world.Players.Count - 1), Range(fence & 3, 1, 2));
             }
             for (var n = Range(r.ReadInt32(), 0, Size * Size); n > 0; n--)
@@ -179,10 +181,11 @@ public sealed partial class World
                 {
                     Id = Range(r.ReadInt32(), 1, world._nextId - 1), Owner = Range(r.ReadByte(), 0, world.Players.Count - 1),
                     Kind = (BuildingKind)Range(r.ReadByte(), 0, Rules.BuildingCount - 1), X = r.ReadByte(), Y = r.ReadByte(),
-                    Work = r.ReadInt16(), Queue = Range(r.ReadByte(), 0, Rules.MaxQueue), Training = Range(r.ReadInt16(), 0, Rules.TrainTicks),
+                    Work = r.ReadInt16(), Queue = r.ReadByte(), Training = Range(r.ReadInt16(), 0, Rules.TrainTicks),
                     Rally = Range(r.ReadInt32(), -1, Size * Size - 1),
                 };
                 for (var i = 0; i < Weapons.Count; i++) b.Orders[i] = Range(r.ReadByte(), 0, i > 0 && b.Kind == BuildingKind.Bench ? Weapons.MaxOrders : 0);
+                (b.Gifted, b.Queue) = (b.Queue > 0x80, Range(b.Queue & 0x7F, 0, Rules.MaxQueue));
                 Range(b.Work, 0, b.Spec.Work);
                 Check(!world._byId.ContainsKey(b.Id) && Inside(b.X + b.Spec.Size - 1, b.Y + b.Spec.Size - 1));
                 for (var y = b.Y; y < b.Y + b.Spec.Size; y++)
@@ -213,20 +216,20 @@ public sealed partial class World
                 (u.Area, u.Post, u.Mother, u.Father, u.Partner) = (r.ReadInt32(), Range(r.ReadInt32(), -1, Size * Size - 1), r.ReadUInt32(), r.ReadUInt32(), r.ReadInt32());
                 (u.Prophet, u.Ruler, u.Blessing, u.BlessLeft) = (r.ReadBoolean(), r.ReadBoolean(), (Gift)Range(r.ReadByte(), 0, (int)Gift.Genius), Range(r.ReadInt16(), 0, Beliefs.BlessTicks));
                 u.Bleed = Range(r.ReadInt16(), 0, Unit.Gush);
-                Check(u.Area == 0 || world.FindArea(u.Area)?.Owner == u.Owner);
+                if (world.FindArea(u.Area) is not { } place) u.Area = 0; else Check(place.Owner == u.Owner);
                 for (var i = 0; i < u.Experience.Length; i++) u.Experience[i] = Range(r.ReadInt32(), 0, Unit.MaxExperience);
                 Check(ids.Add(u.Id) && Math.Abs(u.X - u.FromX) <= 1 && Math.Abs(u.Y - u.FromY) <= 1);
                 if (u.Order is Order.Move or Order.Gather or Order.Tend or Order.Fence or Order.Plant or Order.Stroll or Order.Clean) Range(u.Target, u.Order == Order.Gather ? -1 : 0, Size * Size - 1);
                 world.Units.Add(u);
             }
-            world._stocked = r.ReadBoolean();
+            world._stocked = world._grazed = r.ReadBoolean();
             for (var n = Range(r.ReadInt32(), 0, 2000); n > 0; n--)
             {
                 var a = new Animal
                 {
                     Id = Range(r.ReadInt32(), 1, world._nextId - 1), Kind = (AnimalKind)Range(r.ReadByte(), 0, AnimalSpec.Count - 1),
                     X = Range(r.ReadByte(), 0, Size - 1), Y = Range(r.ReadByte(), 0, Size - 1), FromX = Range(r.ReadByte(), 0, Size - 1), FromY = Range(r.ReadByte(), 0, Size - 1),
-                    Step = r.ReadByte(), StepLength = Range(r.ReadByte(), 0, 14), Owner = Range(r.ReadSByte(), -1, world.Players.Count - 1), LedBy = r.ReadInt32(),
+                    Step = r.ReadByte(), StepLength = Range(r.ReadByte(), 0, Rules.DiagonalStep * Rules.WadeSlowdown), Owner = Range(r.ReadSByte(), -1, world.Players.Count - 1), LedBy = r.ReadInt32(),
                     Task = (AnimalTask)Range(r.ReadByte(), 0, (int)AnimalTask.Hunt), MarkedBy = Range(r.ReadByte(), 0, world.Players.Count - 1), Health = r.ReadByte(), Meat = r.ReadByte(), Hide = r.ReadByte(),
                     Age = r.ReadInt16(), Product = r.ReadInt16(), Loose = Range(r.ReadInt16(), 0, EscapeTicks), Home = Range(r.ReadUInt16(), 0, Size * Size - 1), Herd = r.ReadInt32(), NextMove = r.ReadInt32(),
                     FleeUntil = r.ReadInt32(), FleeFrom = Range(r.ReadUInt16(), 0, Size * Size - 1), AvoidUntil = r.ReadInt32(),
@@ -239,6 +242,7 @@ public sealed partial class World
                 Range(a.Health, 0, a.Spec.Health); Range(a.Meat, 0, a.Spec.Meat); Range(a.Hide, 0, a.Spec.Hide); Range(a.Age, 0, a.Spec.Grow); Range(a.Product, 0, a.Spec.Every);
                 Check(ids.Add(a.Id) && Math.Abs(a.X - a.FromX) <= 1 && Math.Abs(a.Y - a.FromY) <= 1);
                 world.Animals.Add(a);
+                world._grazed |= a.Owner < 0;
             }
             for (var n = Range(r.ReadInt32(), 0, 2000); n > 0; n--)
             {

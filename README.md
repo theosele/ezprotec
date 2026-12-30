@@ -65,7 +65,7 @@ Há três modos, escolhidos na aba Jogos ou pelo teclado:
 - **Tela cheia** (F11): igual à janela, ocupando a tela inteira.
 
 No Overlay, se o jogo mudar de monitor (F6 ou Win+Shift+seta), o fundo passa a ser o do monitor novo. A barra de cima tem um controle de transparência. As janelas do EzProtec não aparecem no print.
-A vila é salva cifrada a cada minuto e ao fechar. Com a janela fechada, o tempo não passa.
+Esc minimiza o jogo, que volta pela aba **Jogos** ou pelo ícone perto do relógio. A vila é salva cifrada a cada minuto, ao minimizar e ao fechar; em nenhum dos dois casos o tempo passa.
 
 ### Atualizações
 

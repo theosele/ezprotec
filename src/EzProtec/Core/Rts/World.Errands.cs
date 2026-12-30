@@ -91,8 +91,9 @@ public sealed partial class World
             if (p.Units == 0 || !OnErrand(i) || Resting(i)) continue;
             var mine = Units.FindAll(u => u.Owner == i);
             if (mine.Exists(u => u.Order == Order.Leave)) continue;
-            // Quem o jogador mandou fazer outra coisa segura o grupo.
-            var bored = !mine.Exists(u => !u.Child && (u.Holding || u.Job != Duty.Guard && u.Order is not (Order.Idle or Order.Stroll or Order.Lounge)));
+            // Quem o jogador mandou fazer outra coisa segura o grupo. A ronda dos guardas, não.
+            var guards = !mine.Exists(u => !u.Child && u.Job != Duty.Guard);
+            var bored = !mine.Exists(u => !u.Child && (u.Holding || (u.Job != Duty.Guard || guards && u is not { Order: Order.Move, Auto: true }) && u.Order is not (Order.Idle or Order.Stroll or Order.Lounge)));
             p.Waiting = bored ? Math.Min(GiveUpAfter, p.Waiting + 1) : 0;
             var full = LoadOf(i) + RoadFood(i, mine.Count) >= LoadRoom(i);
             if (!full && !p.Starving && p.Waiting < GiveUpAfter) continue;
@@ -121,7 +122,7 @@ public sealed partial class World
     }
 
     /// <summary>Sem ninguém, o acampamento some. O que não coube fica ali, para a próxima visita.</summary>
-    private void BreakCamps()
+    internal void BreakCamps()
     {
         for (var i = 0; i < Players.Count; i++)
         {

@@ -35,10 +35,9 @@ public sealed partial class ChatStore
 
     public void SaveVillage(byte[] world) { lock (_gate) SealedBox.WriteAtomic(VillagePath, Seal(world, "village")); }
 
-    /// <summary>Tira do caminho um arquivo que não abre, sem apagá-lo.</summary>
+    /// <summary>Tira do caminho um arquivo que não abre, sem apagá-lo. Se nem isso der, lança o erro: gravar por cima perderia a vila.</summary>
     public void SetVillageAside()
     {
-        try { File.Move(VillagePath, $"{VillagePath}.corrompido-{DateTime.Now:yyyyMMddHHmmss}", true); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* em uso; será substituído ao salvar */ }
+        lock (_gate) File.Move(VillagePath, $"{VillagePath}.corrompido-{DateTime.Now:yyyyMMddHHmmss}", true);
     }
 }

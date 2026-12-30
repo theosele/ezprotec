@@ -157,8 +157,14 @@ public sealed class PlanetTests(Xunit.Abstractions.ITestOutputHelper output)
                     world.Welcome("p0", "Ana", group, 0, 0);
                     Assert.Equal((3, 1), (world.Units.Count, world.Animals.Count(a => a.Owner == 0)));
                     var camp = world.HomeOf(0)!;
-                    Until(planet, () => world.Units.TrueForAll(u => u.Order != Order.Move), 4000);
-                    Assert.All(world.Units, u => Assert.InRange(Math.Max(Math.Abs(u.X - camp.X), Math.Abs(u.Y - camp.Y)), 0, 6));
+                    // No instante em que cada um chega: depois, quem espera os outros passeia.
+                    Dictionary<int, int> arrived = [];
+                    Until(planet, () =>
+                    {
+                        foreach (var u in world.Units.Where(u => u.Order != Order.Move)) arrived.TryAdd(u.Id, Math.Max(Math.Abs(u.X - camp.X), Math.Abs(u.Y - camp.Y)));
+                        return arrived.Count == 3;
+                    }, 4000);
+                    Assert.All(arrived.Values, d => Assert.InRange(d, 0, 6));
                     Assert.Null(world.Apply(0, new RtsCommand(CommandKind.Travel, Ids(world), 0, 0)));
                     Until(planet, () => planet.Caravans.Count == 1, 9000);
                     Assert.Empty(world.Units);

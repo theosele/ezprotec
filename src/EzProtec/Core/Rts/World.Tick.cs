@@ -48,7 +48,7 @@ public sealed partial class World
         {
             if (b.Training < Rules.TrainTicks) b.Training++;
             // Sem moradia (uma cabana foi demolida) ou sem espaço em volta, espera.
-            else if (p.Units < p.Room && Spawn(b)) { b.Queue--; b.Training = 0; }
+            else if (p.Units < p.Room && Spawn(b)) { b.Queue--; b.Training = 0; b.Gifted = false; }
         }
     }
 

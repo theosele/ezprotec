@@ -93,7 +93,15 @@ public sealed partial class World
     private const int HerdPass = 100, PenLimit = 1500, MaxWild = 24, MaxHerd = 40, EscapeTicks = 1200, AnimalRange = 3000;
 
     public List<Animal> Animals { get; } = [];
-    private bool _stocked;
+    private bool _stocked, _grazed;
+
+    /// <summary>Os primeiros bandos da região.</summary>
+    private void Graze()
+    {
+        if (_grazed) return;
+        _grazed = true;
+        for (var i = 0; i < 8; i++) NewHerd(i, border: false);
+    }
     private readonly byte[] _fence = new byte[Size * Size]; // dono * 4 + 1 planejada ou 2 pronta
     private readonly int[] _pen = new int[Size * Size]; // rodada * 4 + 1 em exame, 2 aberta, 3 fechada
     private readonly List<int> _flood = [];
@@ -272,7 +280,7 @@ public sealed partial class World
 
     private void AdvanceAnimals()
     {
-        if (!_stocked) { _stocked = true; for (var i = 0; i < 8; i++) NewHerd(i, border: false); NewJaguar(border: false); if (Dice(3, 9) % 100 < 40) NewJaguar(border: false); }
+        if (!_stocked) { _stocked = true; Graze(); NewJaguar(border: false); if (Dice(3, 9) % 100 < 40) NewJaguar(border: false); }
         for (var i = Animals.Count - 1; i >= 0; i--)
         {
             var a = Animals[i];

@@ -57,8 +57,27 @@ public sealed class Planet(uint realm, WorldKind kind, Difficulty level = Diffic
         if (_live.TryGetValue((x, y), out var world)) return world;
         world = _stored.Remove((x, y), out var data) ? World.Load(data) : new World(realm, x, y, kind, level);
         _left.Remove((x, y));
-        world.Lively = Lively;
-        return _live[(x, y)] = world;
+        return _live[(x, y)] = Adopt(world);
+    }
+
+    private World Adopt(World world)
+    {
+        (world.Lively, world.Clock, world.CrownAway) = (Lively, Time, CrownHeir);
+        return world;
+    }
+
+    /// <summary>O filho mais velho entre os que estão fora da vila, em outra região ou a caminho.</summary>
+    private string? CrownHeir(string key, uint face)
+    {
+        var found = (from world in _live.Values from u in world.Units
+                     where world.Players[u.Owner].Key == key && (u.Mother == face || u.Father == face)
+                     select (u.Growth, Name: world.PersonOf(u).Name, Crown: (Action)(() => u.Ruler = true)))
+            .Concat(from t in Caravans.Where(c => c.Key == key).SelectMany(c => c.Group.People).Concat(_live.Values.SelectMany(w => w.Parties.Where(p => w.Players[p.Owner].Key == key).SelectMany(p => p.People)))
+                    where t.Mother == face || t.Father == face
+                    select (t.Growth, Name: Person.From(t.Face, t.Name).Name, Crown: (Action)(() => t.Ruler = true)))
+            .OrderBy(h => h.Growth).FirstOrDefault();
+        found.Crown?.Invoke();
+        return found.Name;
     }
 
     /// <summary>A vila do jogador, fundada agora se ele for novo; null se não cabe mais ninguém.</summary>
@@ -104,7 +123,8 @@ public sealed class Planet(uint realm, WorldKind kind, Difficulty level = Diffic
         foreach (var world in _live.Values.ToArray())
         {
             // Uma vila que perdeu todos ainda pode estar criando alguém.
-            if (world.Units.Count == 0 && world.Parties.Count == 0 && !world.Buildings.Exists(b => World.Trains(b) && b.Queue > 0)) continue;
+            if (world.Units.Count == 0 && world.Parties.Count == 0 && !world.Buildings.Exists(b => World.Trains(b) && b.Queue > 0)) { world.Clock = Time; world.BreakCamps(); continue; }
+            world.Clock = Time - 1; // o passo soma um
             world.Tick();
             foreach (var group in world.Departed) Depart(world, group);
             world.Departed.Clear();
@@ -161,7 +181,7 @@ public sealed class Planet(uint realm, WorldKind kind, Difficulty level = Diffic
     private void StoreEmpty()
     {
         foreach (var (place, world) in _live.ToArray())
-            if (world.Units.Count == 0 && world.Parties.Count == 0 && place != Viewed && !_homes.ContainsValue(place)) Store(place, world, world.Save());
+            if (world.Units.Count == 0 && world.Parties.Count == 0 && place != Viewed && !_homes.ContainsValue(place)) { world.BreakCamps(); Store(place, world, world.Save()); }
     }
 
     // O que ficou guardado nas regiões paradas, para dizer sem ter de abri-las.
@@ -218,7 +238,7 @@ public sealed class Planet(uint realm, WorldKind kind, Difficulty level = Diffic
                 var place = Place();
                 var bytes = r.ReadBytes(World.Range(r.ReadInt32(), 1, 1 << 24));
                 var world = World.Load(bytes);
-                world.Lively = planet.Lively;
+                planet.Adopt(world);
                 World.Check(world.Realm == planet.Realm && world.Kind == planet.Kind && world.Level == planet.Level && (world.RegionX, world.RegionY) == place && !planet.Visited(place.X, place.Y));
                 if (world.Units.Count + world.Parties.Count > 0 || planet._homes.ContainsValue(place)) planet._live[place] = world; else planet.Store(place, world, bytes);
             }
