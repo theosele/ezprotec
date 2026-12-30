@@ -14,7 +14,7 @@ public sealed partial class World
             var homes = Buildings.FindAll(b => b.Owner == i && b.Done && b.Spec.Group == BuildingGroup.Housing);
             if (homes.Count == 0) continue;
             var home = homes[(int)(Dice(Time, i) % homes.Count)];
-            var free = Units.FindAll(u => u.Owner == i && u is { Child: false, Boat: 0, Mounted: false, Holding: false, Hungry: false } && (u.Order is Order.Idle or Order.Stroll or Order.Lounge || u.Auto) && u.Order is not (Order.Fight or Order.Capture or Order.Flee or Order.Treat) && u.Bleed == 0);
+            var free = Units.FindAll(u => u.Owner == i && u is { Child: false, Boat: 0, Mounted: false, Halted: false, Hungry: false } && (u.Order is Order.Idle or Order.Stroll or Order.Lounge || u.Auto) && u.Order is not (Order.Fight or Order.Attack or Order.Capture or Order.Flee or Order.Treat) && u.Bleed == 0);
             free.Sort((a, b) => (PathFinder.Distance(a.X - home.X, a.Y - home.Y), a.Id).CompareTo((PathFinder.Distance(b.X - home.X, b.Y - home.Y), b.Id)));
             foreach (var woman in free.Where(u => PersonOf(u).Woman))
             {

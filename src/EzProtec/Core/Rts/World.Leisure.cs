@@ -46,7 +46,7 @@ public sealed partial class World
     /// <summary>Sem nada mesmo: um passeio devagar pela vila ou um tempo em casa.</summary>
     private void Loiter(Unit u)
     {
-        if (!Lively || u.Order != Order.Idle || u.Holding || u.Gushing || u.Boat != 0 || u.Job == Duty.Guard || Time < u.NextStroll) return;
+        if (!Lively || u.Order != Order.Idle || u.Halted || u.Gushing || u.Boat != 0 || u.Job == Duty.Guard || Time < u.NextStroll) return;
         var dice = Dice(u.Id + 4_000_037, Time);
         u.NextStroll = Time + 40 + (int)(dice >> 8) % 120;
         if (dice % 3 == 0 && !u.Mounted)

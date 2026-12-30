@@ -7,7 +7,7 @@ public enum AlertLevel : byte { Notice, Warning, Danger }
 public readonly record struct Alert(AlertLevel Level, string Text, int Tile = -1)
 {
     /// <summary>Em vez de um lugar: o viajante que espera resposta.</summary>
-    public const int Guest = -2;
+    public const int Guest = -2, Trade = -3;
 }
 
 /// <summary>Quem foge do perigo, e o que a vila precisa saber.</summary>
@@ -16,7 +16,7 @@ public sealed partial class World
     private const int FearRange = 70, PreyFear = 150, SafeFrom = 170;
 
     /// <summary>Mostra o "!": percebeu o perigo e está fugindo ou lutando.</summary>
-    public bool InDanger(Unit u) => u.Order is Order.Flee or Order.Fight || u.Struck > Time || u.Alarm > Time && u.Order == Order.Hunt && FindAnimal(u.Target) is { Fierce: true };
+    public bool InDanger(Unit u) => u.Order is Order.Flee or Order.Fight or Order.Attack || u.Struck > Time || u.Alarm > Time && u.Order == Order.Hunt && FindAnimal(u.Target) is { Fierce: true };
 
     /// <summary>Quem enfrenta em vez de fugir: guardas, caçadores com arco e quem foi mandado atrás da fera.</summary>
     private bool Stands(Unit u) => u.Job == Duty.Guard || u.Job == Duty.Hunt && Players[u.Owner].Knows(Tech.Bows) || u.Order is Order.Hunt or Order.Fight && FindAnimal(u.Target) is { Fierce: true };
@@ -25,7 +25,7 @@ public sealed partial class World
     public bool IsBound(Unit u) => u.Job is not null && KindOf(u.Job) != ZoneKind.None && Players[u.Owner].Zones[(int)KindOf(u.Job)].Count > 0 && LevelFor(u) == AreaLevel.Exclusive;
 
     /// <summary>Uma ordem direta de ficar ou de ir a algum lugar vale mais que o medo.</summary>
-    private bool MayFlee(Unit u) => !(Stands(u) || u.Holding || IsBound(u) || u.Boat != 0 || !u.Auto && u.Order is Order.Move or Order.Board or Order.Mount || u.Order == Order.Leave);
+    private bool MayFlee(Unit u) => !(Stands(u) || u.Halted || IsBound(u) || u.Boat != 0 || !u.Auto && u.Order is Order.Move or Order.Board or Order.Mount || u.Order == Order.Leave);
 
     /// <summary>Está atrás de gente agora.</summary>
     private bool Menaces(Animal a) => a is { Fierce: true, Dead: false } && (IsAngry(a) ? !a.Human || Time >= a.NextMove : a.Kind == AnimalKind.Jaguar && a.Prey != 0 && Units.Exists(u => u.Id == a.Prey));
@@ -61,10 +61,11 @@ public sealed partial class World
     /// <summary>Corre para longe do perigo, de preferência para perto de um guarda, até ele passar ou ficar longe.</summary>
     private void Flee(Unit u)
     {
-        Animal? threat = null;
+        (int X, int Y)? found = null;
         var near = SafeFrom;
-        foreach (var a in Animals) if (Menaces(a) && PathFinder.Distance(a.X - u.X, a.Y - u.Y) is var d && d < near) (threat, near) = (a, d);
-        if (threat is null) { Rest(u); return; }
+        foreach (var a in Animals) if (Menaces(a) && PathFinder.Distance(a.X - u.X, a.Y - u.Y) is var d && d < near) (found, near) = ((a.X, a.Y), d);
+        if (_atWar) foreach (var o in Units) if (Menaces(o, u) && PathFinder.Distance(o.X - u.X, o.Y - u.Y) is var d && d < near) (found, near) = ((o.X, o.Y), d);
+        if (found is not { } threat) { Rest(u); return; }
         u.Alarm = Time + 3 * LookEvery;
         if (_paths.Spent >= SearchBudget || Time < u.NextLook) return;
         const int run = 9;
@@ -124,6 +125,9 @@ public sealed partial class World
         }
         if (Animals.FindAll(a => a is { Human: true, Dead: false } && IsAngry(a)) is { Count: > 0 } raid && CenterOf(player) is not null)
             alerts.Add(new(AlertLevel.Danger, raid[0].Kind == AnimalKind.Madman ? "Maluco da clava" : raid.Count == 1 ? "Saqueador" : $"Ataque: {raid.Count} saqueadores", raid[0].Tile));
+        for (var i = 0; i < Players.Count; i++)
+            if (AtWar(player, i)) alerts.Add(new(AlertLevel.Danger, $"Guerra com {Players[i].Name}", (Units.Find(u => u.Owner == i && u.Order is Order.Attack or Order.Plunder or Order.Convert && u.Owner == i) ?? Units.Find(u => u.Owner == i))?.Tile ?? -1));
+        foreach (var o in Offers) if (o.To == player) alerts.Add(new(AlertLevel.Warning, $"{Players[o.From].Name} propõe uma troca", Alert.Trade));
         var gushing = mine.FindAll(u => u.Gushing);
         if (gushing.Count > 0) alerts.Add(new(AlertLevel.Danger, gushing.Count == 1 ? $"{PersonOf(gushing[0]).Name} está sangrando muito" : $"{gushing.Count} sangrando muito", gushing[0].Tile));
         if (p.Guest is { } guest) alerts.Add(new(AlertLevel.Warning, $"{Person.From(guest.Face, guest.Name).Name} quer morar aqui", Alert.Guest));

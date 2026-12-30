@@ -93,11 +93,11 @@ public sealed partial class World
             if (mine.Exists(u => u.Order == Order.Leave)) continue;
             // Quem o jogador mandou fazer outra coisa segura o grupo. A ronda dos guardas, não.
             var guards = !mine.Exists(u => !u.Child && u.Job != Duty.Guard);
-            var bored = !mine.Exists(u => !u.Child && (u.Holding || (u.Job != Duty.Guard || guards && u is not { Order: Order.Move, Auto: true }) && u.Order is not (Order.Idle or Order.Stroll or Order.Lounge)));
+            var bored = !mine.Exists(u => !u.Child && (u.Halted || (u.Job != Duty.Guard || guards && u is not { Order: Order.Move, Auto: true }) && u.Order is not (Order.Idle or Order.Stroll or Order.Lounge)));
             p.Waiting = bored ? Math.Min(GiveUpAfter, p.Waiting + 1) : 0;
             var full = LoadOf(i) + RoadFood(i, mine.Count) >= LoadRoom(i);
             if (!full && !p.Starving && p.Waiting < GiveUpAfter) continue;
-            if (mine.Exists(u => u.Bleed > 0 || u.Boat != 0 || u.Alarm > Time || u.Order is Order.Treat or Order.Fight or Order.Flee)) continue;
+            if (mine.Exists(u => u.Bleed > 0 || u.Boat != 0 || u.Alarm > Time || u.Order is Order.Treat or Order.Fight or Order.Attack or Order.Flee)) continue;
             if (Homeward(i) is null) Notices.Add((i, full ? "Carga cheia: a expedição está voltando." : p.Starving ? "Sem comida, a expedição está voltando." : "Nada mais a fazer: a expedição está voltando."));
         }
     }

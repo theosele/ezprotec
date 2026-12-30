@@ -52,7 +52,7 @@ public sealed partial class World
     {
         if (u.Order is Order.Leave) return;
         Give(u, Order.Idle, -1);
-        (u.Wants, u.Post, u.Auto, u.Holding, u.NextLook, u.NextWide) = (NodeKind.None, -1, false, false, 0, 0);
+        (u.Wants, u.Post, u.Auto, u.Holding, u.Drafted, u.NextLook, u.NextWide) = (NodeKind.None, -1, false, false, false, 0, 0);
     }
 
     /// <summary>Põe gente em uma área: os escolhidos ou, sem ninguém escolhido, o melhor disponível.</summary>
@@ -198,6 +198,7 @@ public sealed partial class World
     {
         var d = PathFinder.Distance(a.X - u.X, a.Y - u.Y);
         if (a.Human && !IsAngry(a)) return false; // já desistiu
+        if (u.Drafted) return !u.Auto || Gap(a.X, a.Y, u.X, u.Y) <= ReachOf(u);
         if (a.Human && u.Job != Duty.Guard) return d <= 100;
         if (u.Holding) return d <= 40;
         var inside = NearestIn(u, a.Tile, out var away) >= 0 && away <= 40 + slack;
@@ -217,8 +218,9 @@ public sealed partial class World
     /// <summary>O guarda olha em volta também enquanto anda; ordens diretas não são interrompidas.</summary>
     private void Watch(Unit u)
     {
-        if (u.Job != Duty.Guard || u.Boat != 0 || Time < u.NextWatch || u.Order != Order.Idle && !(u.Auto && u.Order == Order.Move)) return;
+        if (u.Job != Duty.Guard || u.Drafted || u.Boat != 0 || Time < u.NextWatch || u.Order != Order.Idle && !(u.Auto && u.Order == Order.Move)) return;
         u.NextWatch = Time + LookEvery;
+        if (FindFoe(u) is { } foe) { Engage(u, foe); return; }
         if (FindThreat(u) is not { } a) return;
         Charge(u, a);
     }
@@ -232,7 +234,7 @@ public sealed partial class World
     private void Fight(Unit u)
     {
         if (FindAnimal(u.Target) is not { Fierce: true, Dead: false } a || !Threatens(u, a, 60)) { Rest(u); return; }
-        if (!Approach(u, a, Players[u.Owner].Knows(Tech.Bows) ? 4 : 1))
+        if (!Approach(u, a, Players[u.Owner].Knows(Tech.Bows) ? u.Drafted ? BowReach : 4 : 1))
         {
             // O alvo anda: segue só um trecho antes de olhar de novo.
             if (u.Order == Order.Fight && u.Path.Count > 8) u.Path.RemoveRange(8, u.Path.Count - 8);

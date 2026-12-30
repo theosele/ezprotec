@@ -4,15 +4,15 @@ public enum Resource : byte { Food, Wood, Stone, Metal, Hide }
 public enum NodeKind : byte { None, Tree, Berry, Stone, Metal, Fruit, Fish, Ruin }
 /// <summary>Os três últimos são água; no vau se anda como em terra, na água rasa, devagar, e na funda, não.</summary>
 public enum Ground : byte { Common, Fertile, Sand, Rock, Ford, Shallow, Deep }
-public enum Order : byte { Idle, Move, Gather, Tend, Build, Mine, Study, Fence, Capture, Hunt, Care, Board, Mount, Leave, Fight, Home, Plant, Flee, Stroll, Lounge, Treat, Clean, Craft }
-public enum BuildingKind : byte { Center, Hut, Storage, House, Workshop, Mine, School, Dock, Camp, Shrine, Temple, Torch, Bench, Hall }
-public enum CommandKind : byte { Order, Stop, Place, Train, CancelTrain, Rally, Demolish, Research, Work, Zone, Priority, Release, Animal, Mount, Dismount, Travel, Employ, Assign, AreaLevel, EraseArea, Rename, Miracle, Religion, Doctrine, Anoint, Replant, Welcome, SkipGoals, Forge, Errand, Crown }
+public enum Order : byte { Idle, Move, Gather, Tend, Build, Mine, Study, Fence, Capture, Hunt, Care, Board, Mount, Leave, Fight, Home, Plant, Flee, Stroll, Lounge, Treat, Clean, Craft, Attack, Plunder, Convert }
+public enum BuildingKind : byte { Center, Hut, Storage, House, Workshop, Mine, School, Dock, Camp, Shrine, Temple, Torch, Bench, Hall, Tower, Barricade }
+public enum CommandKind : byte { Order, Stop, Place, Train, CancelTrain, Rally, Demolish, Research, Work, Zone, Priority, Release, Animal, Mount, Dismount, Travel, Employ, Assign, AreaLevel, EraseArea, Rename, Miracle, Religion, Doctrine, Anoint, Replant, Welcome, SkipGoals, Forge, Errand, Crown, Draft, Attack, Form, Offer, Answer }
 /// <summary>Áreas do mapa. As depois de <see cref="Guard"/> só existem como comando: fazer cerca, fazer cercado, marcar animais, fazer ponte, limpar e plantar árvores.</summary>
 public enum ZoneKind : byte { None, Grow, Fruit, Chop, Fish, Pasture, Mine, Guard, Fence, Pen, Capture, Hunt, Bridge, Clear, Plant }
 /// <summary>Tarefas que um colono livre escolhe sozinho.</summary>
 public enum Duty : byte { Build, Grow, Fruit, Fish, Chop, Mine, Study, Animals, Hunt, Guard }
 /// <summary>Animals não tem construções: é das cercas e do pasto.</summary>
-public enum BuildingGroup : byte { None, Housing, Production, Storage, Knowledge, Water, Faith, Animals, Comfort }
+public enum BuildingGroup : byte { None, Housing, Production, Storage, Knowledge, Water, Faith, Animals, Comfort, Defense }
 public enum Difficulty : byte { Easy, Normal, Hard }
 
 /// <summary>
@@ -29,6 +29,8 @@ public enum Difficulty : byte { Easy, Normal, Hard }
 /// Em <see cref="CommandKind.Replant"/>, o id da área, e <paramref name="X"/> é o <see cref="Rts.Replant"/>; em <see cref="CommandKind.Welcome"/>, <paramref name="X"/> é 1 para receber o viajante e -1 para recusar.
 /// Em <see cref="CommandKind.Errand"/>, <paramref name="X"/> é o <see cref="Rts.Errand"/>, ou -1 para voltar à vila; em <see cref="CommandKind.Travel"/>, ele vai em <paramref name="X2"/>.
 /// Em <see cref="CommandKind.Forge"/>, o id da bancada, <paramref name="X"/> é a <see cref="Weapon"/>, e <paramref name="Y"/>, 1 para encomendar e -1 para desistir.
+/// Em <see cref="CommandKind.Draft"/>, 1 para entrar em combate; em <see cref="CommandKind.Attack"/>, o id do alvo, e <paramref name="X"/> é o <see cref="WarAim"/>; em <see cref="CommandKind.Form"/>, a fila vai de X, Y a X2, Y2.
+/// Em <see cref="CommandKind.Offer"/>, o jogador, e <paramref name="Cargo"/> é o que se dá e, depois, o que se pede; em <see cref="CommandKind.Answer"/>, o id da proposta, e <paramref name="X"/> é 1 para aceitar e -1 para recusar.
 /// </summary>
 public sealed record RtsCommand(CommandKind Kind, int[]? Units = null, int X = 0, int Y = 0, int Arg = 0, int X2 = 0, int Y2 = 0, int[]? Cargo = null, string? Text = null, AreaLevel Level = AreaLevel.Preferred, Replant Replant = Replant.Always);
 
@@ -66,6 +68,8 @@ public static class Rules
         new(BuildingGroup.Comfort, "Tocha", "Luz para a noite.", 1, 40, 0, 0, false, 0, 10, 0, 0),
         new(BuildingGroup.Production, "Bancada", "Faz armas para guardas e caçadores.", 2, 150, 0, 0, false, 0, 30, 0, 0),
         new(BuildingGroup.Comfort, "Salão de festas", "Deixa a vila mais satisfeita. Usa a comida que sobra.", 3, 300, 0, 0, false, 0, 80, 30, 0),
+        new(BuildingGroup.Defense, "Torre de vigia", "Atira em inimigos, saqueadores e onças furiosas.", 2, 250, 0, 0, false, 0, 50, 40, 0),
+        new(BuildingGroup.Defense, "Barricada", "Quem está encostado nela escapa de metade dos golpes.", 1, 60, 0, 0, false, 0, 10, 0, 0),
     ];
 
     public static BuildingSpec Of(BuildingKind kind) => Buildings[(int)kind];
@@ -89,8 +93,8 @@ public static class Rules
     public static int Jaguars(Difficulty level) => 1 + (int)level;
 
     /// <summary>Quanto a construção guarda de cada recurso.</summary>
-    /// <summary>Leve o bastante para montar em uma expedição. As construções de defesa entram aqui quando existirem.</summary>
-    public static bool IsPortable(BuildingKind kind) => kind is BuildingKind.Torch;
+    /// <summary>Leve o bastante para montar em uma expedição. A torre, não.</summary>
+    public static bool IsPortable(BuildingKind kind) => kind is BuildingKind.Torch or BuildingKind.Barricade;
     public static int SpaceIn(BuildingKind kind) => kind switch { BuildingKind.Center or BuildingKind.Storage => 250, BuildingKind.Camp => 200, _ => 0 };
 
     /// <summary>Tempo até nascer de novo depois de acabar, no nível tranquilo; 0 para o que não volta.</summary>

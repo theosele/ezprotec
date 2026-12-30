@@ -7,14 +7,17 @@ public sealed partial class World
     {
         Time++;
         _paths.Spent = 0;
+        FindWars();
         // Cada passo começa por uma unidade diferente, para o limite de buscas não prejudicar sempre as mesmas.
         for (int i = 0, n = Units.Count; i < n; i++) Advance(Units[(i + Time) % n]);
+        BuryTheSlain();
         CheckParties();
         for (var i = 0; i < Buildings.Count; i++) Advance(Buildings[i]);
         AdvanceAnimals();
-        if (Time % LookEvery == 0) { SpreadAlarm(); BleedAll(); }
+        FireTowers();
+        if (Time % LookEvery == 0) { SpreadAlarm(); CheckWar(); BleedAll(); }
         if (Time % Rules.BirthEvery == 0) CheckFamilies();
-        if (Time % Rules.TicksPerSecond == 0) { Regrow(); CheckHunger(); HandOutArms(); Worship(); FollowPlans(); CheckEvents(); CheckErrands(); }
+        if (Time % Rules.TicksPerSecond == 0) { Regrow(); CheckHunger(); HandOutArms(); Worship(); FollowPlans(); CheckEvents(); CheckErrands(); CheckOffers(); }
         if (Time % 100 == 0) CheckStumps();
         if (Time % Moods.CheckEvery == 0) CheckMoods();
         if (Time % 600 == 0) _unreachable.Clear();
@@ -78,7 +81,12 @@ public sealed partial class World
             case Order.Board: Board(u); break;
             case Order.Mount: Mount(u); break;
             case Order.Leave: Leave(u); break;
+            case Order.Idle when u.Drafted: HoldGround(u); break;
             case Order.Idle: LookForWork(u); break;
+            case Order.Attack: Assail(u); break;
+            case Order.Plunder or Order.Convert when u.Returning: Deliver(u); break;
+            case Order.Plunder: Plunder(u); break;
+            case Order.Convert: Convert(u); break;
             case Order.Move:
                 // Depois de andar, espera um pouco antes de procurar o que fazer: pode vir outra ordem.
                 if (u.Tried || u.Tile == u.Target) { Give(u, Order.Idle, -1); u.Auto = false; u.NextLook = Time + WaitAfterMove; }
@@ -115,6 +123,7 @@ public sealed partial class World
         u.Step = 0;
         u.StepLength = u.X != u.FromX && u.Y != u.FromY ? Rules.DiagonalStep : Rules.StraightStep;
         if (u.Has(Gift.Swift)) u.StepLength--;
+        if (u is { Order: Order.Attack, Boat: 0 }) u.StepLength--; // a carga alcança quem foge
         if (IsWading(u)) u.StepLength *= Rules.WadeSlowdown;
         else if (u.Order == Order.Stroll) u.StepLength *= 2;
         if (u.Mounted) u.StepLength /= 2;

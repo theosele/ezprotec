@@ -97,7 +97,9 @@ public sealed class SharedGameTests(Xunit.Abstractions.ITestOutputHelper output)
         var units = world.Units.Where(u => u.Owner == index).Select(u => u.Id).ToArray();
         int x = Math.Clamp(world.Players[index].SpotX + dice.Next(-20, 21), 0, World.Size - 1), y = Math.Clamp(world.Players[index].SpotY + dice.Next(-20, 21), 0, World.Size - 1);
         int[] some = [.. units.Where(_ => dice.Next(3) == 0).DefaultIfEmpty(units[0])];
-        game.Do(world, dice.Next(9) switch
+        var other = world.Players.Count > 1 ? (index + 1 + dice.Next(world.Players.Count - 1)) % world.Players.Count : index;
+        var foes = world.Units.Where(u => u.Owner == other).Select(u => u.Id).Concat(world.Buildings.Where(b => b.Owner == other).Select(b => b.Id)).ToArray();
+        game.Do(world, dice.Next(other == index ? 9 : 16) switch
         {
             0 or 1 => new RtsCommand(CommandKind.Order, some, x, y),
             2 => new RtsCommand(CommandKind.Zone, X: x, Y: y, X2: Math.Min(World.Size - 1, x + 6), Y2: Math.Min(World.Size - 1, y + 5), Arg: dice.Next(0, 13)),
@@ -106,7 +108,12 @@ public sealed class SharedGameTests(Xunit.Abstractions.ITestOutputHelper output)
             5 => new RtsCommand(CommandKind.Research, Arg: dice.Next(Techs.Count)),
             6 => new RtsCommand(CommandKind.Employ, some, X: 1, Arg: dice.Next(10)),
             7 => new RtsCommand(CommandKind.Travel, some, dice.Next(-1, 4), dice.Next(-1, 4), X2: dice.Next(6)),
-            _ => new RtsCommand(CommandKind.Stop, some),
+            8 => new RtsCommand(CommandKind.Stop, some),
+            9 or 10 => new RtsCommand(CommandKind.Attack, units, dice.Next(3), Arg: foes.Length == 0 ? 0 : foes[dice.Next(foes.Length)]),
+            11 => new RtsCommand(CommandKind.Form, some, x, y, X2: Math.Min(World.Size - 1, x + 4), Y2: y),
+            12 => new RtsCommand(CommandKind.Draft, some, Arg: dice.Next(2)),
+            13 or 14 => new RtsCommand(CommandKind.Offer, Arg: other, Cargo: [.. Enumerable.Range(0, 2 * Offer.Goods).Select(i => i % Offer.Goods < 2 ? dice.Next(8) : 0)]),
+            _ => new RtsCommand(CommandKind.Answer, X: 1, Arg: world.Offers.Find(o => o.To == index)?.Id ?? 0),
         });
         // Olhar não pode mudar nada.
         var seen = game.Planet.Live.ElementAt(dice.Next(game.Planet.Live.Count));

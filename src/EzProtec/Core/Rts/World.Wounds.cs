@@ -51,7 +51,7 @@ public sealed partial class World
                 continue;
             }
             // Quem sangra muito para e espera ajuda, se o perigo passou.
-            if (u.Auto && u.Alarm <= Time && u.Order is not (Order.Idle or Order.Treat or Order.Flee or Order.Fight or Order.Leave)) Quit(u);
+            if (u.Auto && u.Alarm <= Time && u.Order is not (Order.Idle or Order.Treat or Order.Flee or Order.Fight or Order.Attack or Order.Leave)) Quit(u);
             CallHelp(u);
         }
         if (Time % 100 == 0 && _blood.Count > 0)
@@ -77,8 +77,8 @@ public sealed partial class World
     private void CallHelp(Unit hurt)
     {
         if (hurt.Alarm > Time || Units.Exists(o => o.Order == Order.Treat && o.Target == hurt.Id)) return;
-        var helper = Units.Where(o => o != hurt && o.Owner == hurt.Owner && !o.Gushing && o.Alarm <= Time && o is { Child: false, Boat: 0, Holding: false, Inside: false }
-            && (o.Auto || o.Order is Order.Idle or Order.Stroll or Order.Lounge) && o.Order is not (Order.Treat or Order.Capture or Order.Leave or Order.Flee or Order.Fight or Order.Home)
+        var helper = Units.Where(o => o != hurt && o.Owner == hurt.Owner && !o.Gushing && o.Alarm <= Time && o is { Child: false, Boat: 0, Halted: false, Inside: false }
+            && (o.Auto || o.Order is Order.Idle or Order.Stroll or Order.Lounge) && o.Order is not (Order.Treat or Order.Capture or Order.Leave or Order.Flee or Order.Fight or Order.Attack or Order.Home)
             && PathFinder.Distance(o.X - hurt.X, o.Y - hurt.Y) < 500).MinBy(o => (PathFinder.Distance(o.X - hurt.X, o.Y - hurt.Y), o.Id));
         if (helper is null && (hurt.Boat != 0 || hurt.Order is not (Order.Idle or Order.Stroll))) return;
         Aid(helper ?? hurt, hurt);

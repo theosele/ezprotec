@@ -5,7 +5,7 @@ namespace EzProtec.Core.Rts;
 
 public sealed partial class World
 {
-    public const byte FormatVersion = 15;
+    public const byte FormatVersion = 16;
 
     /// <summary>
     /// O estado completo, pequeno: o mapa sai da seed e aqui vai só o que mudou.
@@ -96,6 +96,7 @@ public sealed partial class World
         w.Write((short)_blood.Count);
         foreach (var (tile, until) in _blood) { w.Write((ushort)tile); w.Write(until); }
         w.Write(_nextEvent); w.Write(_metMadman);
+        WriteWar(w);
         w.Flush();
         return stream.ToArray();
     }
@@ -109,7 +110,7 @@ public sealed partial class World
         {
             using var r = new BinaryReader(new MemoryStream(data), Encoding.UTF8);
             var version = r.ReadByte();
-            Check(version == FormatVersion);
+            Check(version is 15 or FormatVersion);
             var realm = r.ReadUInt32();
             var (regionX, regionY) = (Range(r.ReadInt16(), -MaxRegion, MaxRegion), Range(r.ReadInt16(), -MaxRegion, MaxRegion));
             var world = new World(realm, regionX, regionY, (WorldKind)Range(r.ReadByte(), 0, (int)WorldKind.Oceans), (Difficulty)Range(r.ReadByte(), 0, (int)Difficulty.Hard)) { Time = Range(r.ReadInt32(), 0, int.MaxValue) };
@@ -202,7 +203,7 @@ public sealed partial class World
                     X = Range(r.ReadByte(), 0, Size - 1), Y = Range(r.ReadByte(), 0, Size - 1),
                     FromX = Range(r.ReadByte(), 0, Size - 1), FromY = Range(r.ReadByte(), 0, Size - 1),
                     Step = r.ReadByte(), StepLength = Range(r.ReadByte(), 0, Rules.DiagonalStep * Rules.WadeSlowdown),
-                    Order = (Order)Range(r.ReadByte(), 0, (int)Order.Craft), Target = r.ReadInt32(),
+                    Order = (Order)Range(r.ReadByte(), 0, (int)Order.Convert), Target = r.ReadInt32(),
                     Wants = (NodeKind)Range(r.ReadByte(), 0, (int)NodeKind.Ruin),
                     Carries = (Item)Range(r.ReadByte(), 0, Items.Count - 1), Amount = Range(r.ReadByte(), 0, Rules.MaxCapacity),
                     Returning = r.ReadBoolean(), Work = r.ReadByte(),
@@ -272,6 +273,7 @@ public sealed partial class World
             for (var n = Range(r.ReadInt16(), 0, Size * Size); n > 0; n--) world._stumps.Add(Range(r.ReadUInt16(), 0, Size * Size - 1));
             for (var n = Range(r.ReadInt16(), 0, MaxBlood); n > 0; n--) world._blood[Range(r.ReadUInt16(), 0, Size * Size - 1)] = r.ReadInt32();
             (world._nextEvent, world._metMadman) = (r.ReadInt32(), r.ReadBoolean());
+            if (version > 15) world.ReadWar(r);
             for (var i = 0; i < world.Players.Count; i++) Check(world.HomeOf(i) is not null || !world.Units.Exists(u => u.Owner == i));
             world.Recount();
             world.CheckPens();

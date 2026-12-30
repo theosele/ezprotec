@@ -44,6 +44,9 @@ public sealed class Player(string key, string name, int spotX, int spotY)
     internal Difficulty Level = Difficulty.Normal;
     public int MealTicks => (Knows(Tech.Granary) ? Rules.MealEvery(Level) * 3 / 2 : Rules.MealEvery(Level)) * (Faith.Follows(Doctrine.Offering) ? 2 : 3) / 3;
 
+    /// <summary>Por jogador: até que passo dura a guerra com ele.</summary>
+    internal int[] War { get; } = new int[World.MaxPlayers];
+
     // Contados a partir das unidades e construções; não vão para o save.
     public int Units { get; internal set; }
     public int Room { get; internal set; }
@@ -102,6 +105,12 @@ public sealed class Building
     public int Rally { get; internal set; } = -1;
     /// <summary>Encomendas da bancada, por <see cref="Weapon"/>. O andamento da atual é <see cref="Training"/>.</summary>
     public int[] Orders { get; } = new int[Weapons.Count];
+
+    /// <summary>Foi atacada: demolir não devolve nada.</summary>
+    public bool Damaged { get; internal set; }
+    /// <summary>Quanto falta para a vila mudar de deus, e quando alguém pregou ali pela última vez.</summary>
+    public int Claim { get; internal set; }
+    internal int ClaimedAt;
 
     public BuildingSpec Spec => Rules.Of(Kind);
     public bool Done => Work >= Spec.Work;
@@ -177,7 +186,7 @@ public sealed class Unit
     /// <summary>Dentro de casa: não aparece no mapa.</summary>
     public bool Inside => Order is Order.Home or Order.Lounge && Work > 0;
     /// <summary>Sem nada para fazer. Guarda parado está trabalhando.</summary>
-    public bool Loafing => Order is Order.Idle or Order.Stroll or Order.Lounge && Job != Duty.Guard && !Child && !Gushing;
+    public bool Loafing => Order is Order.Idle or Order.Stroll or Order.Lounge && Job != Duty.Guard && !Child && !Gushing && !Drafted;
 
     /// <summary>Id do barco em que está, ou 0.</summary>
     public int Boat { get; internal set; }
@@ -198,6 +207,9 @@ public sealed class Unit
     public bool Auto { get; internal set; }
     /// <summary>Mandado parar: fica ali até nova ordem.</summary>
     public bool Holding { get; internal set; }
+    /// <summary>Em combate: só faz o que mandam e, parado, ataca quem entrar no alcance.</summary>
+    public bool Drafted { get; internal set; }
+    internal bool Halted => Holding || Drafted;
 
     /// <summary>Dois bits por <see cref="Duty"/>. De início, construir é alta e o resto, normal; vigiar é só para guardas.</summary>
     internal int Priorities = 0x2AAAB;
@@ -450,6 +462,7 @@ public sealed partial class World
         var building = FindBuilding(c.Arg) is { } found && found.Owner == player ? found : null;
         if (c.Kind is CommandKind.Order or CommandKind.Stop or CommandKind.Work or CommandKind.Release or CommandKind.Animal)
             foreach (var u in units) Obey(u);
+        if (c.Kind is CommandKind.Work or CommandKind.Place or CommandKind.Travel) foreach (var u in units) u.Drafted = false;
         if (c.Kind is CommandKind.Order or CommandKind.Work or CommandKind.Place)
         {
             var problem = Obeyed();
@@ -561,11 +574,16 @@ public sealed partial class World
                 building.Rally = building.Contains(c.X, c.Y) ? -1 : At(c.X, c.Y);
                 return null;
             case CommandKind.Demolish when building is { Kind: not (BuildingKind.Center or BuildingKind.Camp) }:
-                if (!building.Done) p.Pay(building.Spec.Cost, -1); // cancelar a obra devolve tudo
+                if (building is { Done: false, Damaged: false }) p.Pay(building.Spec.Cost, -1); // cancelar a obra devolve tudo
                 for (var i = 0; i < building.Paid; i++) p.Pay(building.Kind == BuildingKind.Dock ? Rules.BoatCost : Rules.VillagerCost, -1);
                 for (var w = 0; w < Weapons.Count; w++) for (var i = 0; i < building.Orders[w]; i++) p.Pay(Weapons.Of((Weapon)w).Cost, -1);
                 RemoveBuilding(building);
                 return null;
+            case CommandKind.Draft: return Draft(units, c.Arg > 0);
+            case CommandKind.Attack when c.X is >= 0 and <= (int)WarAim.Convert: return OrderAttack(player, units, c.Arg, (WarAim)c.X);
+            case CommandKind.Form when Inside(c.X, c.Y) && Inside(c.X2, c.Y2): return FormUp(units, c.X, c.Y, c.X2, c.Y2);
+            case CommandKind.Offer: return Propose(player, c.Arg, c.Cargo);
+            case CommandKind.Answer: return Answer(player, c.Arg, c.X > 0);
             case CommandKind.Research when c.Arg >= 0 && c.Arg < Techs.Count:
                 return Research(player, (Tech)c.Arg);
             default:
@@ -583,16 +601,21 @@ public sealed partial class World
         foreach (var u in units)
         {
             u.Post = -1;
-            if (u.Job is { } job && u.Boat == 0 && (job == Duty.Guard ? WatchAt(x, y) : AreaAt(x, y)) is { } area && area.Owner == u.Owner && area.Kind == KindOf(job))
+            if (!u.Drafted && u.Job is { } job && u.Boat == 0 && (job == Duty.Guard ? WatchAt(x, y) : AreaAt(x, y)) is { } area && area.Owner == u.Owner && area.Kind == KindOf(job))
             {
                 SetFree(u); // posto na área: daí em diante trabalha nela sozinho
                 u.Area = area.Id;
             }
-            else if (_fence[At(x, y)] == (u.Owner << 2 | 1)) Give(u, Order.Fence, At(x, y));
+            else if (!u.Drafted && _fence[At(x, y)] == (u.Owner << 2 | 1)) Give(u, Order.Fence, At(x, y));
             else if (u.Boat == 0 && BoatAt(x, y) is { Captain: 0 } boat && boat.Owner == u.Owner && index == 0)
             {
                 index++;
                 Give(u, Order.Board, boat.Id);
+                u.Wants = NodeKind.None;
+            }
+            else if (u.Drafted)
+            {
+                Give(u, Order.Move, u.Boat != 0 && _ground[At(x, y)] >= Ground.Shallow ? At(x, y) : FreeNear(x, y, index++)); // em combate, só anda
                 u.Wants = NodeKind.None;
             }
             else if (u.Boat == 0 && node == NodeKind.Fish && !Approachable(At(x, y)) && FreeBoat(u) is { } near && LakeOf(near.Tile) == LakeOf(At(x, y)))

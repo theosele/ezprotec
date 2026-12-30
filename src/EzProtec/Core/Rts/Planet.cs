@@ -18,13 +18,13 @@ public sealed class Caravan
 /// O mundo inteiro: uma grade de regiões, cada uma um <see cref="World"/>. Só as que têm gente andam no tempo; as outras
 /// ficam guardadas como foram deixadas, e as nunca visitadas nem existem: saem da seed quando alguém chega.
 /// </summary>
-public sealed partial class Planet(uint realm, WorldKind kind, Difficulty level = Difficulty.Normal)
+public sealed partial class Planet(uint realm, WorldKind kind, Difficulty level = Difficulty.Normal, Ending ending = Ending.Free)
 {
     /// <summary>Até onde vai o mundo, em regiões, a partir da primeira.</summary>
     public const int ReachX = 6, ReachY = 4;
     /// <summary>Distância máxima entre duas vilas quaisquer.</summary>
     public const int HomeRange = 3;
-    internal const byte Marker = 0xC0, FormatVersion = 8;
+    internal const byte Marker = 0xC0, FormatVersion = 9;
 
     // Em ordem de lugar, e não de chegada: abrir uma região só para olhar não pode mudar a ordem em que elas andam.
     private readonly SortedDictionary<(int X, int Y), World> _live = [];
@@ -34,6 +34,7 @@ public sealed partial class Planet(uint realm, WorldKind kind, Difficulty level 
     public uint Realm => realm;
     public WorldKind Kind => kind;
     public Difficulty Level => level;
+    public Ending Ending => ending;
     /// <summary>Repassado a cada região: <see cref="World.Lively"/>.</summary>
     public bool Lively { get; init; } = true;
     public int Time { get; private set; }
@@ -65,6 +66,7 @@ public sealed partial class Planet(uint realm, WorldKind kind, Difficulty level 
     private World Adopt(World world)
     {
         (world.Lively, world.Clock, world.CrownAway, world.WhyClosed) = (Lively, Time, CrownHeir, WhyClosed);
+        (world.Ending, world.Absent, world.Allied) = (ending, IsAway, (a, b) => LordOf(a) == LordOf(b));
         return world;
     }
 
@@ -152,6 +154,8 @@ public sealed partial class Planet(uint realm, WorldKind kind, Difficulty level 
         foreach (var (key, face, name) in world.Fallen)
             if (_homes.TryGetValue(key, out var home) && Region(home.X, home.Y) is var village && village.Players.FindIndex(p => p.Key == key) is >= 0 and var index) village.PassCrown(index, face, name);
         world.Fallen.Clear();
+        foreach (var (winner, loser) in world.Converted) Convert(winner, loser);
+        world.Converted.Clear();
     }
 
     private void Depart(World from, Party group)
@@ -228,7 +232,9 @@ public sealed partial class Planet(uint realm, WorldKind kind, Difficulty level 
     {
         using var stream = new MemoryStream();
         using var w = new BinaryWriter(stream, Encoding.UTF8);
-        w.Write(Marker); w.Write(FormatVersion); WriteShared(w); w.Write(realm); w.Write((byte)kind); w.Write((byte)level); w.Write(Time);
+        w.Write(Marker); w.Write(FormatVersion); WriteShared(w); w.Write(realm); w.Write((byte)kind); w.Write((byte)level); w.Write(Time); w.Write((byte)ending);
+        w.Write((byte)_lords.Count);
+        foreach (var (key, lord) in _lords) { w.Write(key); w.Write(lord); }
         w.Write((byte)_homes.Count);
         foreach (var (key, (x, y)) in _homes) { w.Write(key); w.Write((sbyte)x); w.Write((sbyte)y); }
         w.Write((byte)(_live.Count + _stored.Count));
@@ -247,11 +253,13 @@ public sealed partial class Planet(uint realm, WorldKind kind, Difficulty level 
             using var r = new BinaryReader(new MemoryStream(data), Encoding.UTF8);
             World.Check(r.ReadByte() == Marker);
             var version = r.ReadByte();
-            World.Check(version is 7 or FormatVersion);
+            World.Check(version is 7 or 8 or FormatVersion);
             var shared = version == 7 ? null : ReadShared(r);
             (int X, int Y) Place() => (World.Range(r.ReadSByte(), -ReachX, ReachX), World.Range(r.ReadSByte(), -ReachY, ReachY));
             string Key() { var key = r.ReadString(); World.Check(key.Length is > 0 and <= 64); return key; }
-            var planet = new Planet(r.ReadUInt32(), (WorldKind)World.Range(r.ReadByte(), 0, (int)WorldKind.Oceans), (Difficulty)World.Range(r.ReadByte(), 0, (int)Difficulty.Hard)) { Time = World.Range(r.ReadInt32(), 0, int.MaxValue), Lively = lively };
+            var (realm, kind, level, time) = (r.ReadUInt32(), (WorldKind)World.Range(r.ReadByte(), 0, (int)WorldKind.Oceans), (Difficulty)World.Range(r.ReadByte(), 0, (int)Difficulty.Hard), World.Range(r.ReadInt32(), 0, int.MaxValue));
+            var planet = new Planet(realm, kind, level, version > 8 ? (Ending)World.Range(r.ReadByte(), 0, (int)Ending.OneGod) : Ending.Free) { Time = time, Lively = lively };
+            if (version > 8) for (var n = World.Range(r.ReadByte(), 0, World.MaxPlayers); n > 0; n--) World.Check(planet._lords.TryAdd(Key(), Key()));
             for (var n = World.Range(r.ReadByte(), 0, World.MaxPlayers); n > 0; n--) { var key = Key(); World.Check(planet._homes.TryAdd(key, Place())); }
             for (var n = (int)r.ReadByte(); n > 0; n--)
             {
@@ -263,6 +271,8 @@ public sealed partial class Planet(uint realm, WorldKind kind, Difficulty level 
                 if (world.Units.Count + world.Parties.Count > 0 || planet._homes.ContainsValue(place)) planet._live[place] = world; else planet.Store(place, world, bytes);
             }
             if (shared is not null) planet.Take(shared);
+            // Quem manda nunca segue outro.
+            World.Check(planet._lords.All(l => planet._homes.ContainsKey(l.Key) && planet._homes.ContainsKey(l.Value) && !planet._lords.ContainsKey(l.Value)));
             foreach (var (key, home) in planet._homes) World.Check(planet._live[home].Players.FindIndex(p => p.Key == key) is >= 0 and var i && planet._live[home].CenterOf(i) is not null);
             for (var n = World.Range(r.ReadInt16(), 0, 500); n > 0; n--)
             {

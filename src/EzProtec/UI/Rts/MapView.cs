@@ -18,6 +18,7 @@ internal sealed class MapView : Control
     private Image? _background;
     private float _cameraX, _cameraY; // em pixels de arte
     private Point? _press, _drag, _right;
+    private (int X, int Y)? _line; // começo da fila que está sendo desenhada
     private bool _panned;
     private (int X, int Y)? _zoneStart; // em casas do mapa: a câmera pode andar durante o arrasto
     private Point _mouse;
@@ -46,6 +47,12 @@ internal sealed class MapView : Control
     public bool Lively { get; private set; }
     /// <summary>Botão direito em um animal.</summary>
     public event Action<Animal>? AnimalCommanded;
+    /// <summary>Botão direito em alguém de outra vila, com gente em combate escolhida.</summary>
+    public event Action<Unit>? FoeCommanded;
+    /// <summary>Fila desenhada com o botão direito, de um ponto a outro.</summary>
+    public event Action<(int X, int Y), (int X, int Y)>? FormationDrawn;
+    /// <summary>Há alguém em combate entre os escolhidos.</summary>
+    public bool Troops => Selected.Count > 0 && World.Units.Exists(u => u.Drafted && Selected.Contains(u.Id));
     public BuildingKind? Placing { get; private set; }
     /// <summary>O próximo clique escolhe o que demolir.</summary>
     public bool Demolishing { get; private set; }
@@ -426,7 +433,8 @@ internal sealed class MapView : Control
             if (Math.Max(a.X, a.FromX) < left || Math.Min(a.X, a.FromX) > right || Math.Max(a.Y, a.FromY) < top || Math.Min(a.Y, a.FromY) > bottom) continue;
             Lively |= a.Walking;
             var (x, y) = PlaceOf(a, between);
-            if (a.Id == SelectedAnimal) Add(y + th - 1, _sprites.Ring, x, y);
+            if (World.IsEnemy(a)) Add(y + th - 1, _sprites.FoeRing, x, y);
+            else if (a.Id == SelectedAnimal) Add(y + th - 1, _sprites.Ring, x, y);
             Add(y + th, _sprites.AnimalOf(a.Kind, a.Adult, a.Walking ? 1 + World.Time / (a.Human ? 2 : 4) % 2 : a.Human && a.Prey != 0 && a.BiteAt > World.Time ? 3 + World.Time / 6 % 2 : 0, a.X != a.FromX ? a.X < a.FromX : a.Id % 2 == 0, a.Dead), x, y, 1);
             if (a.LedBy == 0 && !a.Dead && (a.Task == AnimalTask.Capture && a.MarkedBy == Me ? 0 : a.Task == AnimalTask.Hunt && a.MarkedBy == Me ? 1 : a.Ready && a.Owner == Me ? 2 : -1) is >= 0 and var sign) Add(y + th, _sprites.SignOf(sign), x, y, 1);
         }
@@ -436,7 +444,9 @@ internal sealed class MapView : Control
             if (u.Inside) continue;
             if (Math.Max(u.X, u.FromX) < left || Math.Min(u.X, u.FromX) > right || Math.Max(u.Y, u.FromY) < top || Math.Min(u.Y, u.FromY) > bottom) continue;
             var (x, y) = PlaceOf(u, between);
-            if (Selected.Contains(u.Id)) Add(y + th - 1, _sprites.Ring, x, y);
+            if (World.IsEnemy(Me, u)) Add(y + th - 1, _sprites.FoeRing, x, y);
+            else if (Selected.Contains(u.Id)) Add(y + th - 1, _sprites.Ring, x, y);
+            else if (u.Drafted && u.Owner == Me) Add(y + th - 1, _sprites.TroopRing, x, y);
             if (u.Mounted) Add(y + th, _sprites.AnimalOf(AnimalKind.Horse, true, u.Walking ? 1 + World.Time / 2 % 2 : 0, FacesLeft(u), false), x, y, 1);
             Add(y + th, _sprites.Villager(Colors[u.Owner], World.PersonOf(u), u.Mounted && !u.Working ? SpriteSet.Pose.Stand : PoseOf(u), FacesLeft(u), u.Child, ToolOf(u), TipOf(u)), x, u.Mounted ? y - 6 * Zoom : y, u.Mounted ? 0 : 1);
             if (World.IsWading(u)) Add(y + th, _sprites.Ripple, x, y, 2);
@@ -536,7 +546,7 @@ internal sealed class MapView : Control
             NodeKind.Fish => World.Players[u.Owner].Knows(Tech.Rods) ? Tool.Rod : Tool.Line, _ => Tool.Hands,
         },
         Order.Mine => Tool.Pick, Order.Build or Order.Fence or Order.Craft => Tool.Hammer, Order.Tend => Tool.Hoe, Order.Study => Tool.Book, Order.Treat or Order.Clean => Tool.Cloth,
-        Order.Hunt or Order.Fight => World.Players[u.Owner].Knows(Tech.Bows) ? Tool.Bow : u.Weapon switch { Weapon.Club => Tool.Club, Weapon.Knife => Tool.Knife, _ => Tool.Fists },
+        Order.Hunt or Order.Fight or Order.Attack => World.Players[u.Owner].Knows(Tech.Bows) ? Tool.Bow : u.Weapon switch { Weapon.Club => Tool.Club, Weapon.Knife => Tool.Knife, _ => Tool.Fists },
         _ => Tool.Hands,
     };
 
@@ -548,7 +558,7 @@ internal sealed class MapView : Control
 
     private bool FacesLeft(Unit u)
     {
-        var goal = !u.Working ? u.X : u.Order is Order.Gather or Order.Tend or Order.Fence && u.Target >= 0 ? u.Target % World.Size : u.Order is Order.Capture or Order.Hunt or Order.Fight or Order.Care ? World.FindAnimal(u.Target)?.X ?? u.X : u.Order == Order.Treat ? World.Units.Find(o => o.Id == u.Target)?.X ?? u.X : u.Order == Order.Clean ? u.Target % World.Size : World.FindBuilding(u.Target)?.X ?? u.X;
+        var goal = !u.Working ? u.X : u.Order == Order.Attack ? World.Units.Find(o => o.Id == u.Target)?.X ?? World.FindBuilding(u.Target)?.X ?? u.X : u.Order is Order.Gather or Order.Tend or Order.Fence && u.Target >= 0 ? u.Target % World.Size : u.Order is Order.Capture or Order.Hunt or Order.Fight or Order.Care ? World.FindAnimal(u.Target)?.X ?? u.X : u.Order == Order.Treat ? World.Units.Find(o => o.Id == u.Target)?.X ?? u.X : u.Order == Order.Clean ? u.Target % World.Size : World.FindBuilding(u.Target)?.X ?? u.X;
         return goal != u.X ? goal < u.X : u.X != u.FromX ? u.X < u.FromX : u.Id % 2 == 0;
     }
 
@@ -564,6 +574,24 @@ internal sealed class MapView : Control
             for (var i = 1; i < 6; i++) _frame.Fill((x1 * (6 - i) + x2 * i) / 6 + tw / 2 - ox, (y1 * (6 - i) + y2 * i) / 6 + th / 3 + (3 - Math.Abs(i - 3)) * Zoom / 2 - oy, Math.Max(2, Zoom), Zoom, 0xFFE5C08E);
         }
         DrawFaith(ox, oy, tw, th);
+        foreach (var s in World.Shots)
+        {
+            // A flecha, do arqueiro ou da torre ao alvo.
+            Lively = true;
+            int age = Math.Clamp(World.Time - s.When, 0, 3), high = s.High ? 14 * Zoom : 0;
+            int fx = (s.From % World.Size + (s.High ? 1 : 0)) * tw + tw / 2, fy = s.From / World.Size * th - high, gx = s.To % World.Size * tw + tw / 2, gy = s.To / World.Size * th;
+            for (var i = 0; i < 4; i++)
+            {
+                var part = (age * 4 + i + 1) / 16f;
+                _frame.Fill((int)(fx + (gx - fx) * part) - ox, (int)(fy + (gy - fy) * part) - oy, Math.Max(2, Zoom), Math.Max(1, Zoom), i == 3 ? 0xFFF4F0E4 : 0xFFE5C08E);
+            }
+        }
+        if (_line is { } head && ClientRectangle.Contains(_mouse))
+        {
+            var tail = Snap(_mouse);
+            foreach (var (_, tile) in World.FormationOf(World.Units.FindAll(u => Selected.Contains(u.Id) && u is { Child: false, Boat: 0 }), head.X, head.Y, tail.X, tail.Y))
+                _frame.Draw(_sprites.AimRing, tile % World.Size * tw - ox, tile / World.Size * th - oy);
+        }
         foreach (var u in World.Units)
             if (u.Health < Unit.MaxHealth && !u.Inside && PlaceOf(u, 0) is var (ux, uy)) Bar(ux - ox + 2 * Zoom, uy - oy, 12 * Zoom, (float)u.Health / Unit.MaxHealth, 0xFFFF6A5A);
         foreach (var a in World.Animals)
@@ -576,7 +604,8 @@ internal sealed class MapView : Control
                 _frame.Border(x, y, w, b.Spec.Size * th, Math.Max(1, Zoom / 2), 0xFF8CFF6B);
                 if (b.Rally >= 0) _frame.Draw(_sprites.Ring, b.Rally % World.Size * tw - ox, b.Rally / World.Size * th - oy);
             }
-            if (!b.Done) Bar(x, y, w, (float)b.Work / b.Spec.Work, 0xFFF2B33D);
+            if (b.Claim > 0) Bar(x, y, w, (float)b.Claim / World.ConvertWork, 0xFFC9A0FF);
+            else if (!b.Done) Bar(x, y, w, (float)b.Work / b.Spec.Work, b.Damaged ? 0xFFFF6A5A : 0xFFF2B33D);
             else if (b.Kind == BuildingKind.School && World.Players[b.Owner].Research is { } tech) Bar(x, y, w, (float)World.Players[b.Owner].Progress[(int)tech] / Techs.Of(tech).Work, 0xFFC9A0FF);
             else if (World.NextOf(b) != Weapon.None) Bar(x, y, w, (float)b.Training / Weapons.CraftWork, 0xFFF2B33D);
             else if (b.Queue > 0) Bar(x, y, w, (float)b.Training / Rules.TrainTicks, 0xFF7FB8FF);
@@ -708,9 +737,10 @@ internal sealed class MapView : Control
     /// <summary>Cantos da área sendo marcada, presos ao mapa.</summary>
     private ((int X, int Y) From, (int X, int Y) To) ZoneBox()
     {
-        (int X, int Y) Snap(Point p) { var (x, y) = TileAt(p); return (Math.Clamp(x, 0, World.Size - 1), Math.Clamp(y, 0, World.Size - 1)); }
         return (_zoneStart ?? Snap(_mouse), Snap(_mouse));
     }
+
+    private (int X, int Y) Snap(Point p) { var (x, y) = TileAt(p); return (Math.Clamp(x, 0, World.Size - 1), Math.Clamp(y, 0, World.Size - 1)); }
 
     private (int X, int Y) GhostTile(BuildingKind kind)
     {
@@ -731,7 +761,7 @@ internal sealed class MapView : Control
         if (e.Button == MouseButtons.Middle) _drag = e.Location;
         else if (e.Button == MouseButtons.Right)
         {
-            // Arrastar move a câmera; soltar no lugar dá a ordem.
+            // Arrastar move a câmera ou, em combate, forma a fila; soltar no lugar dá a ordem.
             (_right, _panned) = (e.Location, false);
         }
         else if (e.Button == MouseButtons.Left && Placing is { } kind)
@@ -763,6 +793,8 @@ internal sealed class MapView : Control
         {
             if (!_panned && Math.Abs(e.X - start.X) + Math.Abs(e.Y - start.Y) < LogicalToDeviceUnits(6)) return;
             _panned = true;
+            if (_line is null && !HasTool && Troops) _line = Snap(start);
+            if (_line is not null) return;
             Pan(start.X - e.X, start.Y - e.Y);
             _right = e.Location;
             return;
@@ -779,7 +811,8 @@ internal sealed class MapView : Control
         if (e.Button == MouseButtons.Right && _right is not null)
         {
             _right = null;
-            if (!_panned) Command(e.Location);
+            if (_line is { } head) { _line = null; FormationDrawn?.Invoke(head, Snap(e.Location)); }
+            else if (!_panned) Command(e.Location);
         }
         if (e.Button != MouseButtons.Left) return;
         _mouse = e.Location;
@@ -811,6 +844,7 @@ internal sealed class MapView : Control
     {
         if (HasTool) DropTool();
         else if (_press is not null) return;
+        else if (Troops && UnitAt(at) is { } foe && foe.Owner != Me) FoeCommanded?.Invoke(foe);
         else if (Selected.Count > 0 && AnimalAt(at) is { } animal) AnimalCommanded?.Invoke(animal);
         else if (TargetAt(at) is var (x, y) && World.Inside(x, y)) Commanded?.Invoke(x, y);
     }
@@ -828,7 +862,7 @@ internal sealed class MapView : Control
     protected override void OnMouseCaptureChanged(EventArgs e)
     {
         base.OnMouseCaptureChanged(e);
-        if (!Capture && MouseButtons == MouseButtons.None) { _press = _drag = _right = null; _zoneStart = null; }
+        if (!Capture && MouseButtons == MouseButtons.None) { _press = _drag = _right = null; _zoneStart = _line = null; }
     }
 
     private Rectangle BodyOf(Unit u)

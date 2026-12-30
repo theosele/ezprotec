@@ -181,6 +181,7 @@ public sealed partial class Planet
         void Add(int value) => sum = (sum ^ (uint)value) * 1099511628211UL;
         Add(Time); Add(_away.Count); Add(_stored.Count + _live.Count);
         foreach (var c in Caravans) { Add(c.Left); Add(c.Group.People.Count); Add(c.Group.ToX * 100 + c.Group.ToY); }
+        foreach (var lord in _homes.Keys.Select(LordOf)) Add(NumberOf(lord));
         foreach (var home in _homes.Values) _live[home].AddTo(Add);
         foreach (var world in _live.Values.Where(w => w.Units.Count > 0).OrderBy(w => w.RegionY * 100 + w.RegionX)) world.AddTo(Add);
         return sum;
@@ -223,7 +224,7 @@ public sealed partial class Planet
         try
         {
             using var r = new BinaryReader(new MemoryStream(data), Encoding.UTF8);
-            return r.ReadByte() == Marker && r.ReadByte() == FormatVersion ? PlanetCard.Read(r) : null;
+            return r.ReadByte() == Marker && r.ReadByte() is 8 or FormatVersion ? PlanetCard.Read(r) : null;
         }
         catch (Exception e) when (e is IOException or InvalidDataException or FormatException or ArgumentException) { return null; }
     }
@@ -252,7 +253,7 @@ internal sealed record PlanetEvent(PlanetEventKind Kind, string Key, int X = 0, 
         var (key, x, y, text) = (Planet.ReadKey(r), World.Range(r.ReadSByte(), -Planet.ReachX, Planet.ReachX), World.Range(r.ReadSByte(), -Planet.ReachY, Planet.ReachY), r.ReadString());
         World.Check(text.Length <= 64);
         if (kind != PlanetEventKind.Order) return new PlanetEvent(kind, key, x, y, null, text);
-        var c = new RtsCommand((CommandKind)World.Range(r.ReadByte(), 0, (int)CommandKind.Crown), null, r.ReadInt32(), r.ReadInt32(), r.ReadInt32(), r.ReadInt32(), r.ReadInt32(),
+        var c = new RtsCommand((CommandKind)World.Range(r.ReadByte(), 0, (int)CommandKind.Answer), null, r.ReadInt32(), r.ReadInt32(), r.ReadInt32(), r.ReadInt32(), r.ReadInt32(),
             Level: (AreaLevel)World.Range(r.ReadByte(), 0, (int)AreaLevel.Exclusive), Replant: (Replant)World.Range(r.ReadByte(), 0, (int)Replant.Never));
         int[]? List() { var n = World.Range(r.ReadInt16(), -1, 256); if (n < 0) return null; var list = new int[n]; for (var i = 0; i < n; i++) list[i] = r.ReadInt32(); return list; }
         c = c with { Units = List(), Cargo = List() };
@@ -302,9 +303,10 @@ public sealed partial class World
     internal void AddTo(Action<int> add)
     {
         add(Time); add(_nextId); add(_changed.Count);
-        foreach (var p in Players) { foreach (var n in p.Stock) add(n); add(p.Known); add(p.Mood); add(p.Faith.Parts); }
-        foreach (var u in Units) { add(u.Id); add(At(u.X, u.Y) * 32 + u.Step); add((int)u.Order); add(u.Target); add(u.Health * 1000 + u.Amount); add(u.Hunger); }
+        foreach (var p in Players) { foreach (var n in p.Stock) add(n); foreach (var until in p.War) add(until); add(p.Known); add(p.Mood); add(p.Faith.Parts); }
+        foreach (var u in Units) { add(u.Id); add(At(u.X, u.Y) * 32 + u.Step); add((int)u.Order); add(u.Target); add(u.Health * 1000 + u.Amount); add(u.Hunger * 2 + (u.Drafted ? 1 : 0)); }
         foreach (var a in Animals) { add(a.Id); add(At(a.X, a.Y)); add(a.Health * 1000 + a.Product); }
-        foreach (var b in Buildings) { add(b.Id); add(b.Work); add(b.Training); }
+        foreach (var b in Buildings) { add(b.Id); add(b.Work); add(b.Training + b.Claim * 1000); }
+        foreach (var o in Offers) add(o.Id);
     }
 }

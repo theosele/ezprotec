@@ -26,6 +26,8 @@ public sealed partial class World
                 var inside = At(Math.Clamp(u.X, b.X, b.X + b.Spec.Size - 1), Math.Clamp(u.Y, b.Y, b.Y + b.Spec.Size - 1));
                 return PathFinder.Distance(inside % Size - u.X, inside / Size - u.Y) > PathFinder.Distance(1, 1) ? inside : -1;
             case Order.Capture or Order.Hunt or Order.Fight or Order.Care or Order.Mount when FindAnimal(u.Target) is { } a && a.LedBy != u.Id: return a.Tile;
+            case Order.Attack when Units.Find(o => o.Id == u.Target) is { } foe: return foe.Tile;
+            case Order.Attack or Order.Plunder or Order.Convert when FindBuilding(u.Target) is { } site && u.PathAt < u.Path.Count: return At(site.X, site.Y);
             case Order.Board when FindBoat(u.Target) is { } boat: return boat.Tile;
             default: return -1;
         }

@@ -22,7 +22,7 @@ internal sealed partial class SpriteSet
     private readonly Sprite[] _soils, _water, _bases = [], _fringes = [];
     /// <summary>Paredes quebradas dos assentamentos abandonados.</summary>
     public readonly Sprite[] Ruins;
-    public readonly Sprite Bush, Ring, AimRing, SoftRing, Ripple;
+    public readonly Sprite Bush, Ring, FoeRing, TroopRing, AimRing, SoftRing, Ripple;
     /// <summary>[jogador][tipo]; a fogueira é o tipo 0 e o centro da aldeia, o último.</summary>
     private readonly Sprite?[,] _buildings;
     /// <summary>Criados quando aparecem; esvaziado se passar do limite, para o zoom de perto não encher a memória.</summary>
@@ -54,7 +54,9 @@ internal sealed partial class SpriteSet
             _bases = Big([.. from ground in Enumerable.Range(0, 4) from i in Enumerable.Range(0, 4) select Base((Ground)ground, i)]);
             _fringes = Big([.. from ground in Enumerable.Range(0, 3) from side in Enumerable.Range(0, 4) from i in Enumerable.Range(0, 4) select Fringe((Ground)ground, side, i)]);
         }
-        Ring = SelectionRing().Enlarge(scale);
+        Ring = SelectionRing(0x8CFF6B).Enlarge(scale);
+        FoeRing = SelectionRing(0xFF3B30).Enlarge(scale);
+        TroopRing = SelectionRing(0xF2B33D).Enlarge(scale);
         Ruins = Big([.. from i in Enumerable.Range(0, 4) select Ruin(i)]);
         Ripple = Faint(Wake(), 0xC8).Enlarge(scale);
         AimRing = Target(0x8CFF6B).Enlarge(scale);
@@ -292,10 +294,10 @@ internal sealed partial class SpriteSet
         return c.Outline().Shadow(10, 20.5, 7, 2.5).Done(2, 11);
     }
 
-    private static Sprite SelectionRing()
+    private static Sprite SelectionRing(uint color)
     {
         var c = new PixelCanvas(16, 9);
-        for (var i = 0; i < 64; i++) c.Dot((int)(8 + Math.Cos(i * Math.PI / 32) * 6.9), (int)(4.5 + Math.Sin(i * Math.PI / 32) * 3.4), 0x8CFF6B);
+        for (var i = 0; i < 64; i++) c.Dot((int)(8 + Math.Cos(i * Math.PI / 32) * 6.9), (int)(4.5 + Math.Sin(i * Math.PI / 32) * 3.4), color);
         return c.Done(0, -4);
     }
 
@@ -360,6 +362,8 @@ internal sealed partial class SpriteSet
         BuildingKind.Torch => Torch(),
         BuildingKind.Bench => Bench(team),
         BuildingKind.Hall => FeastHall(team),
+        BuildingKind.Tower => Tower(team),
+        BuildingKind.Barricade => Barricade(),
         _ => throw new ArgumentOutOfRangeException(nameof(kind)),
     };
 
@@ -506,6 +510,34 @@ internal sealed partial class SpriteSet
         c.Box(24, 13, 1, 3, 0x643C28); c.Box(25, 13, 4, 1, Grey[0]); c.Box(25, 14, 3, 1, Grey[2]);
         c.Ball(16, 28, 3.4, 2.2, Grey[0], Grey[1], Grey[2]); c.Ball(20, 29, 2, 1.4, Grey[1], Grey[2]);
         return c.Outline().Shadow(17, 29, 14, 3).Done(1, 9);
+    }
+
+    /// <summary>Quatro pernas altas de madeira, a plataforma e um telhado de palha.</summary>
+    private static Sprite Tower(uint[] team)
+    {
+        var c = new PixelCanvas(34, 50);
+        foreach (var x in (int[])[8, 23]) { c.Box(x, 20, 3, 25, Wood[1]); c.Box(x, 20, 1, 25, Wood[0]); c.Box(x + 2, 20, 1, 25, Wood[2]); }
+        for (var i = 0; i < 12; i++) { c.Box(11 + i, 27 + i, 1, 2, Wood[2]); c.Box(22 - i, 27 + i, 1, 2, Wood[1]); }
+        c.Box(5, 19, 24, 3, Wood[1]); c.Box(5, 19, 24, 1, Wood[0]); c.Box(5, 21, 24, 1, Wood[2]);
+        for (var x = 6; x < 28; x++) c.Box(x, 14, 1, 5, Plank(x, 14));
+        c.Box(12, 14, 9, 5, team[1]); c.Box(12, 14, 9, 1, team[0]);
+        c.Box(7, 9, 2, 6, Wood[2]); c.Box(25, 9, 2, 6, Wood[2]); c.Box(9, 10, 16, 4, 0x3A2630);
+        c.Taper(17, 2, 8, 2, 14, Thatch);
+        foreach (var x in (int[])[9, 24]) c.Ball(x, 45, 3, 1.8, Grey[0], Grey[1], Grey[2]);
+        return c.Outline().Shadow(17, 45, 14, 3).Done(1, 25);
+    }
+
+    /// <summary>Estacas cruzadas em cima de um tronco.</summary>
+    private static Sprite Barricade()
+    {
+        var c = new PixelCanvas(18, 18);
+        for (var i = 0; i < 4; i++)
+        {
+            var x = 2 + i * 4;
+            c.Box(x, 4, 2, 10, Wood[i % 2]); c.Dot(x, 3, 0xE5C08E); c.Box(x + 1, 5, 1, 9, Wood[2]);
+        }
+        c.Box(1, 9, 16, 3, Wood[1]); c.Box(1, 9, 16, 1, Wood[0]); c.Box(1, 11, 16, 1, Wood[2]);
+        return c.Outline().Shadow(9, 14, 8, 2).Done(1, 5);
     }
 
     private static Sprite Workshop(uint[] team)

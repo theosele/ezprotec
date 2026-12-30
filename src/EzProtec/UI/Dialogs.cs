@@ -122,7 +122,7 @@ internal static class Dialogs
     }
 
     /// <summary>Seed, tipo e dificuldade do mundo novo; null se cancelado. Texto que não é número também serve de seed.</summary>
-    public static (uint Seed, Core.Rts.WorldKind Kind, Core.Rts.Difficulty Level)? NewVillage(IWin32Window? owner, string text)
+    public static (uint Seed, Core.Rts.WorldKind Kind, Core.Rts.Difficulty Level, Core.Rts.Ending End)? NewVillage(IWin32Window? owner, string text)
     {
         using var form = new DialogForm("Nova vila", owner);
         form.Label(text + "Seed (vazia: sorteia)");
@@ -138,10 +138,11 @@ internal static class Dialogs
         }
         var kinds = Choices("Mundo", 0, "Terra firme", "Oceanos e ilhas");
         var levels = Choices("Dificuldade", (int)Core.Rts.Difficulty.Normal, Core.Rts.Rules.Levels);
+        var endings = Choices("Com amigos", 0, "Livre", "Um só deus");
         form.Button("Cancelar", DialogResult.Cancel);
         form.Button("Criar vila", DialogResult.OK);
         form.Shown += (_, _) => box.Focus();
-        return form.ShowDialog(owner) == DialogResult.OK ? (SeedFrom(box.Text), (Core.Rts.WorldKind)Array.FindIndex(kinds, k => k.Checked), (Core.Rts.Difficulty)Array.FindIndex(levels, l => l.Checked)) : null;
+        return form.ShowDialog(owner) == DialogResult.OK ? (SeedFrom(box.Text), (Core.Rts.WorldKind)Array.FindIndex(kinds, k => k.Checked), (Core.Rts.Difficulty)Array.FindIndex(levels, l => l.Checked), (Core.Rts.Ending)Array.FindIndex(endings, e => e.Checked)) : null;
     }
 
     internal static uint SeedFrom(string text)
