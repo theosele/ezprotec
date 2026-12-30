@@ -58,6 +58,10 @@ O rosto na barra de cima mostra a satisfação da vila, que vem de comida, morad
 Santuários e templos juntam fé, que paga milagres como apressar a colheita, curar, abençoar, lançar um raio ou reviver alguém. A religião sobe de nível e ganha nome, símbolo, profeta e doutrinas, que dificultam a vida em troca de mais fé.
 Clique em uma região do mapa-múndi para escolher quem viaja e o que leva, inclusive animais. A expedição acampa perto do que foi buscar (ruínas, caça, madeira, minério ou comida), volta sozinha com a carga e não deixa assentamento; cavalos domados servem de montaria. Ao criar a vila se escolhe a seed e o tipo de mundo: normal ou com vários oceanos. Na água rasa se anda a um terço da velocidade; a funda só se cruza de barco ou ponte. Com as pesquisas certas, pontes atravessam rios e lagos, e o cais faz barcos: eles pescam no fundo e levam uma pessoa à outra margem.
 
+Até 6 pessoas podem dividir um mundo: em **Convidar amigos**, na aba Jogos ou na aba Mundo do jogo, escolha quem está on-line. Todos precisam da mesma versão do EzProtec. Cada um funda a vila na própria região, a no máximo 3 regiões das outras, e visita os amigos mandando uma expedição.
+Não há servidor: todos têm o mundo inteiro, e se o PC de quem conduz cair, outro assume em alguns segundos. Qualquer participante pode reabrir o mundo depois. A vila de quem está fora fica parada e fechada, e as visitas nela voltam para casa. Se a rede se dividir e sobrarem duas versões, vale a que juntou mais gente e, no empate, a que avançou mais; a outra fica guardada em uma cópia.
+No Overlay, os amigos na mesma partida recebem o print da sua tela e o veem como fundo quando visitam a sua região. Ele não é gravado em disco. Nos modos Janela e Tela cheia, nada é enviado.
+
 Há três modos, escolhidos na aba Jogos ou pelo teclado:
 
 - **Overlay** (padrão, F9): ocupa a tela inteira, e o fundo é um print dela tirado ao abrir, que fica só na memória; F5 tira outro. O solo fica quase invisível.
@@ -65,7 +69,7 @@ Há três modos, escolhidos na aba Jogos ou pelo teclado:
 - **Tela cheia** (F11): igual à janela, ocupando a tela inteira.
 
 No Overlay, se o jogo mudar de monitor (F6 ou Win+Shift+seta), o fundo passa a ser o do monitor novo. A barra de cima tem um controle de transparência. As janelas do EzProtec não aparecem no print.
-Esc minimiza o jogo, que volta pela aba **Jogos** ou pelo ícone perto do relógio. A vila é salva cifrada a cada minuto, ao minimizar e ao fechar; em nenhum dos dois casos o tempo passa.
+Esc minimiza o jogo, que volta pela aba **Jogos** ou pelo ícone perto do relógio. A vila é salva cifrada a cada minuto, ao minimizar e ao fechar. Sozinho, o tempo para nos dois casos; com amigos no jogo, ele continua para todos enquanto você está minimizado.
 
 ### Atualizações
 

@@ -36,6 +36,7 @@ internal sealed class RealmMap : VillageControl
         var known = Known(planet, x, y);
         var home = planet.HomeOf(key);
         var lines = new List<string> { Seas[info.Sea] + (home is { } h && h != (x, y) ? $", a {Planet.Distance(h.X, h.Y, x, y)} de casa" : home == (x, y) ? ". Sua vila" : "") };
+        if (planet.OwnerOf(x, y) is { } owner && owner != key) lines.Add($"Vila de {planet.NameOf(owner)}{(planet.IsAway(owner) ? ", fora do jogo" : "")}");
         lines.Add(!known ? "Ninguém da vila passou por perto ainda." : $"Mais comum: {AnimalSpec.Of(info.Likes).Plural}. " + (info.Ruins == 0 ? "Sem ruínas." : info.Ruins == 1 ? "1 assentamento abandonado." : $"{info.Ruins} assentamentos abandonados."));
         return string.Join("\n", lines);
     }
@@ -83,6 +84,9 @@ internal sealed class RealmMap : VillageControl
                 g.DrawRectangle(grid, cell);
                 if (known && _planet.InfoOf(x, y).Ruins > 0) Label(cell, "▲", Color.FromArgb(225, 214, 200), ContentAlignment.TopRight);
             }
+        // Onde os amigos moram se sabe desde o começo.
+        foreach (var (key, (x, y)) in _planet.Homes)
+            if (key != _key) Label(CellAt(x, y), "⌂", Color.FromArgb(unchecked((int)(0xFF000000 | SpriteSet.Teams[_planet.NumberOf(key)][_planet.IsAway(key) ? 1 : 0]))), ContentAlignment.MiddleCenter);
         foreach (var world in _planet.Live)
         {
             var cell = CellAt(world.RegionX, world.RegionY);
@@ -90,7 +94,7 @@ internal sealed class RealmMap : VillageControl
             {
                 var mine = player.Key == _key;
                 var people = world.Units.Count(u => u.Owner == i);
-                if (people == 0 && world.CenterOf(i) is null) continue;
+                if (people == 0 && world.CenterOf(i) is null || !mine && world.CenterOf(i) is not null) continue;
                 Label(cell, (world.CenterOf(i) is null ? "" : "⌂ ") + people, mine ? Gold : Bright, ContentAlignment.MiddleCenter);
             }
         }

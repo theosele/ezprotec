@@ -55,6 +55,8 @@ public sealed partial class ChatStore
         public int VillageTips { get; set; }
         public bool VillageWindowed { get; set; }
         public bool VillageFull { get; set; }
+        /// <summary>O mundo com amigos em que se jogou por último; vazio para a vila só deste computador.</summary>
+        public string VillageLast { get; set; } = "";
         /// <summary>Null para o repositório padrão.</summary>
         public string? UpdateSource { get; set; }
         public List<Contact> Contacts { get; set; } = [];

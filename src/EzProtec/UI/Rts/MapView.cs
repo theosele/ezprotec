@@ -25,6 +25,8 @@ internal sealed class MapView : Control
     private (World?, int, int, int, Lens, int, int, int, bool) _ground; // com o que o chão guardado foi desenhado
 
     public World World = null!;
+    /// <summary>A cor de cada jogador da região: a mesma em todas.</summary>
+    public int[] Colors = [0];
     public int Me;
     /// <summary>Transparência de tudo, de 0 a <see cref="MaxFade"/>: além disso o jogo sumiria.</summary>
     public int Fade;
@@ -91,9 +93,9 @@ internal sealed class MapView : Control
     public RectangleF Visible01 => new(_cameraX / (World.Size * SpriteSet.TileWidth), _cameraY / (World.Size * SpriteSet.TileHeight),
         (float)Width / Zoom / (World.Size * SpriteSet.TileWidth), (float)Height / Zoom / (World.Size * SpriteSet.TileHeight));
 
+    /// <summary>A imagem continua sendo de quem a passou.</summary>
     public void SetBackground(Image? picture)
     {
-        _background?.Dispose();
         _background = picture;
         _stale = true;
     }
@@ -381,7 +383,7 @@ internal sealed class MapView : Control
             if (!b.Done) Add(0, _sprites.Site(b.Kind), x, y);
             else
             {
-                Add(foot, _sprites.Building(b.Spec.Group == BuildingGroup.Faith ? World.Players[b.Owner].Faith.Color : b.Owner, b.Kind, World.Players[b.Owner].Era), x, y);
+                Add(foot, _sprites.Building(b.Spec.Group == BuildingGroup.Faith ? World.Players[b.Owner].Faith.Color : Colors[b.Owner], b.Kind, World.Players[b.Owner].Era), x, y);
                 if (b.Spec.Group == BuildingGroup.Faith && World.Players[b.Owner].Faith is { Level: >= Beliefs.LookLevel } faith)
                     Add(foot, _sprites.EmblemOf(faith.Symbol, faith.Color), x + (b.Kind == BuildingKind.Shrine ? 11 : 20) * Zoom, y - (b.Kind == BuildingKind.Shrine ? 3 : 9) * Zoom, 1);
                 if (b.Kind == BuildingKind.Torch) Add(foot, _sprites.TorchFire(World.Time / 2 + b.Id), x, y, 1);
@@ -436,7 +438,7 @@ internal sealed class MapView : Control
             var (x, y) = PlaceOf(u, between);
             if (Selected.Contains(u.Id)) Add(y + th - 1, _sprites.Ring, x, y);
             if (u.Mounted) Add(y + th, _sprites.AnimalOf(AnimalKind.Horse, true, u.Walking ? 1 + World.Time / 2 % 2 : 0, FacesLeft(u), false), x, y, 1);
-            Add(y + th, _sprites.Villager(u.Owner, World.PersonOf(u), u.Mounted && !u.Working ? SpriteSet.Pose.Stand : PoseOf(u), FacesLeft(u), u.Child, ToolOf(u), TipOf(u)), x, u.Mounted ? y - 6 * Zoom : y, u.Mounted ? 0 : 1);
+            Add(y + th, _sprites.Villager(Colors[u.Owner], World.PersonOf(u), u.Mounted && !u.Working ? SpriteSet.Pose.Stand : PoseOf(u), FacesLeft(u), u.Child, ToolOf(u), TipOf(u)), x, u.Mounted ? y - 6 * Zoom : y, u.Mounted ? 0 : 1);
             if (World.IsWading(u)) Add(y + th, _sprites.Ripple, x, y, 2);
             if (u.Boat != 0) Add(y + th, _sprites.BoatOf(FacesLeft(u)), x, y + 5 * Zoom, 2); // por cima das pernas
             if (u.Prophet) Add(y + th, _sprites.EmblemOf(World.Players[u.Owner].Faith.Symbol, World.Players[u.Owner].Faith.Color), x + 4 * Zoom, y - (u.Mounted ? 20 : 15) * Zoom, 1);
@@ -585,7 +587,7 @@ internal sealed class MapView : Control
             var ok = World.CanPlace(Me, kind, x, y);
             var size = Rules.Of(kind).Size;
             _frame.Fill(x * tw - ox, y * th - oy, size * tw, size * th, ok ? 0x6040FF60u : 0x60FF3030u);
-            _frame.Draw(_sprites.Building(Me, kind, 0), x * tw - ox, y * th - oy, ok ? 0x60FF80u : 0xFF4040u);
+            _frame.Draw(_sprites.Building(Colors[Me], kind, 0), x * tw - ox, y * th - oy, ok ? 0x60FF80u : 0xFF4040u);
         }
         if (Demolishing && ClientRectangle.Contains(_mouse) && BuildingUnder(_mouse) is { } doomed && doomed.Owner == Me && doomed.Kind is not (BuildingKind.Center or BuildingKind.Camp))
             _frame.Fill(doomed.X * tw - ox, doomed.Y * th - oy, doomed.Spec.Size * tw, doomed.Spec.Size * th, 0x80FF3030);
@@ -885,7 +887,7 @@ internal sealed class MapView : Control
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { _background?.Dispose(); _frame.Dispose(); }
+        if (disposing) _frame.Dispose();
         base.Dispose(disposing);
     }
 }

@@ -35,6 +35,8 @@ public sealed partial class ChatNode : IDisposable
     {
         public SecureChannel Channel => channel;
         public HashSet<string> Sent { get; } = [];
+        /// <summary>O último pacote do jogo de vila; o seguinte espera por ele, para chegarem na ordem.</summary>
+        public Task Game { get; set; } = Task.CompletedTask;
         /// <summary>Arquivos pedidos pelo outro lado, enviados dois por vez.</summary>
         public HashSet<string> Serving { get; } = [];
         public SemaphoreSlim ServeGate { get; } = new(2, 2);
@@ -301,6 +303,9 @@ public sealed partial class ChatNode : IDisposable
             case "pong" when e.Id is { Length: > 0 and <= 64 } && e.Text is { Length: <= 16 }
                     && e.Data is (null or { Length: <= 16 }):
                 PongReceived?.Invoke(id, new PongPacket(e.Id!, e.Text!, e.Data));
+                break;
+            case "game" when Rts.PlanetCard.IsId(e.Id ?? "") && e.Text is { Length: > 0 and <= 16 }:
+                GameReceived?.Invoke(id, new Rts.GamePacket(e.Id!, e.Text, e.Ts, e.Bytes));
                 break;
             case "photo" when e.Bytes is null or { Length: <= MaxPhoto }:
                 PhotoReceived?.Invoke(id, e.Bytes ?? []);

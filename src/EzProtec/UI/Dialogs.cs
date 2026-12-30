@@ -244,6 +244,23 @@ internal static class Dialogs
             ? (name.Text, [.. list.CheckedIndices.Cast<int>().Select(i => people[i].Id)]) : null;
     }
 
+    /// <summary>Quem convidar para o jogo; null se cancelado.</summary>
+    public static string[]? PickFriends(IWin32Window owner, (string Id, string Name)[] people, int most)
+    {
+        using var form = new DialogForm("Convidar amigos", owner);
+        form.Label("Quem está on-line:");
+        var list = form.Put(new CheckedListBox
+        {
+            Width = 320, Height = 220, CheckOnClick = true, IntegralHeight = false, BorderStyle = BorderStyle.None, BackColor = Theme.Field, ForeColor = Theme.Text, AccessibleName = "Quem convidar",
+        });
+        foreach (var person in people) list.Items.Add(person.Name);
+        form.Validate(() => list.CheckedIndices.Count == 0 ? "Escolha pelo menos uma pessoa." : list.CheckedIndices.Count > most ? $"Cabem mais {most} neste mundo." : null);
+        form.Button("Cancelar", DialogResult.Cancel);
+        form.Button("Convidar", DialogResult.OK);
+        form.Shown += (_, _) => list.Focus();
+        return form.ShowDialog(owner) == DialogResult.OK ? [.. list.CheckedIndices.Cast<int>().Select(i => people[i].Id)] : null;
+    }
+
     /// <summary>Mostra o código de segurança. Retorna true se a verificação mudou.</summary>
     public static bool Verify(IWin32Window owner, ChatStore store, Contact contact)
     {

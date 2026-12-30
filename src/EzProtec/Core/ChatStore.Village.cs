@@ -1,10 +1,18 @@
 using System.IO;
+using EzProtec.Core.Rts;
 
 namespace EzProtec.Core;
 
 public sealed partial class ChatStore
 {
-    private string VillagePath => Path.Combine(_dir, "vila.dat");
+    /// <summary>A vila só deste computador fica em vila.dat; cada mundo com amigos, em um arquivo próprio.</summary>
+    private string VillagePath(string world) => Path.Combine(_dir, world == "" ? "vila.dat" : PlanetCard.IsId(world) ? $"vila-{world}.dat" : throw new ArgumentException("Mundo inválido."));
+
+    public string VillageLast
+    {
+        get { lock (_gate) return _state.VillageLast; }
+        set { lock (_gate) { if (_state.VillageLast == value) return; _state.VillageLast = value; SaveState(); } }
+    }
 
     /// <summary>Transparência escolhida no jogo de vila, em porcentagem.</summary>
     public int VillageFade
@@ -28,16 +36,38 @@ public sealed partial class ChatStore
     }
 
     /// <summary>O mundo salvo do jogo de vila, ou null se ainda não há.</summary>
-    public byte[]? LoadVillage()
+    public byte[]? LoadVillage(string world = "")
     {
-        lock (_gate) return File.Exists(VillagePath) ? Unseal(File.ReadAllBytes(VillagePath), "village") : null;
+        lock (_gate) return File.Exists(VillagePath(world)) ? Unseal(File.ReadAllBytes(VillagePath(world)), "village") : null;
     }
 
-    public void SaveVillage(byte[] world) { lock (_gate) SealedBox.WriteAtomic(VillagePath, Seal(world, "village")); }
+    public void SaveVillage(byte[] data, string world = "") { lock (_gate) SealedBox.WriteAtomic(VillagePath(world), Seal(data, "village")); }
+
+    /// <summary>Guarda uma versão que foi deixada de lado, sem tocar na que vale.</summary>
+    public void KeepVillageCopy(byte[] data, string world) { lock (_gate) SealedBox.WriteAtomic($"{VillagePath(world)}.copia-{DateTime.Now:yyyyMMddHHmmss}", Seal(data, "village")); }
+
+    public bool HasSoloVillage => File.Exists(VillagePath(""));
+
+    /// <summary>A vila passou a ser um mundo com amigos: já está gravada no arquivo dele.</summary>
+    public void RemoveSoloVillage() { lock (_gate) File.Delete(VillagePath("")); }
+
+    /// <summary>Mundos com amigos guardados aqui. Os que não abrem ficam de fora.</summary>
+    public List<PlanetCard> SharedVillages()
+    {
+        List<PlanetCard> found = [];
+        foreach (var path in Directory.GetFiles(_dir, "vila-*.dat"))
+        {
+            var id = Path.GetFileNameWithoutExtension(path)[5..];
+            if (!PlanetCard.IsId(id)) continue;
+            try { if (LoadVillage(id) is { } data && Planet.Peek(data) is { } card && card.Id == id) found.Add(card); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException) { }
+        }
+        return found;
+    }
 
     /// <summary>Tira do caminho um arquivo que não abre, sem apagá-lo. Se nem isso der, lança o erro: gravar por cima perderia a vila.</summary>
-    public void SetVillageAside()
+    public void SetVillageAside(string world = "")
     {
-        lock (_gate) File.Move(VillagePath, $"{VillagePath}.corrompido-{DateTime.Now:yyyyMMddHHmmss}", true);
+        lock (_gate) File.Move(VillagePath(world), $"{VillagePath(world)}.corrompido-{DateTime.Now:yyyyMMddHHmmss}", true);
     }
 }

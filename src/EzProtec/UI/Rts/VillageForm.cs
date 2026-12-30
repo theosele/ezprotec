@@ -54,12 +54,14 @@ internal sealed class VillageForm : GuardedForm
     private int _fade; // a do Modo Overlay
     public int Fade => _fade;
 
+    private readonly VillageLobby _lobby;
+    private SharedGame _game = null!;
     private Planet _planet = null!;
     private World _world = null!; // a região na tela
     private (int X, int Y) _destination;
     private bool _fresh;
     private int _me;
-    private double _last, _owed, _lastSave, _noteUntil;
+    private double _last, _lastSave, _noteUntil;
     private string _note = "";
     private bool _paused, _moved = true, _saveFailed;
     private int _quiet, _lastIdle;
@@ -85,9 +87,10 @@ internal sealed class VillageForm : GuardedForm
     private readonly Dictionary<BuildingKind, Bitmap> _pictures = [];
     private readonly Bitmap[] _icons = [.. Enum.GetValues<GameIcon>().Select(GameIcons.Draw)];
 
-    public VillageForm(ChatStore store)
+    /// <param name="game">Uma partida já aberta com amigos; null abre a vila deste computador.</param>
+    public VillageForm(ChatStore store, VillageLobby lobby, SharedGame? game = null)
     {
-        _store = store;
+        (_store, _lobby) = (store, lobby);
         Text = "EzProtec - Conquistadores";
         StartPosition = FormStartPosition.Manual;
         _view = store.VillageView;
@@ -147,7 +150,7 @@ internal sealed class VillageForm : GuardedForm
         _map.BackgroundChanged += RepaintPanels;
         _menu.Closing += (_, e) => { if (e.CloseReason == ToolStripDropDownCloseReason.ItemClicked && ModifierKeys.HasFlag(Keys.Shift)) e.Cancel = true; };
         Tell("F1: ajuda");
-        Open(LoadPlanet());
+        Attach(game ?? _lobby.Host(LoadPlanet()));
     }
 
     // ---------- Mundo ----------
@@ -176,15 +179,48 @@ internal sealed class VillageForm : GuardedForm
             catch (Exception e) when (attempt < 4 && e is IOException or UnauthorizedAccessException) { Thread.Sleep(150); }
     }
 
-    private void Open(Planet planet)
+    private void Attach(SharedGame game)
     {
         _news.Clear();
-        _planet = planet;
-        planet.Join(_store.Identity.Id, _store.MyName);
+        _mail.Clear();
+        _game = game;
+        game.Replaced += OnReplaced;
+        game.RosterChanged += () => { ShareScreen(); _moved = true; };
+        game.Note += News;
+        game.Refused += key => News($"{_store.NameOf(key)} recusou o convite.");
+        game.Answered += (command, problem) => { if (problem is not null) Tell(problem); else if (LessonOf(command) is { } lesson) Teach(lesson); _moved = true; };
+        game.PictureChanged += key =>
+        {
+            _picturesOf.Remove(key, out var old);
+            if (_backOf == key) _backOf = null;
+            ShowBackground();
+            old?.Dispose();
+        };
+        game.Ended += reason => BeginInvoke(() => { Dialogs.Notice(this, reason); Close(); });
+        var planet = _planet = game.Planet!;
+        ShareScreen();
         var (x, y) = planet.HomeOf(_store.Identity.Id)!.Value;
         View(x, y);
         // Se a vila ficou vazia, mostra onde há gente.
         if (_world.Units.Count == 0 && planet.Live.FirstOrDefault(w => WhyNotView(w.RegionX, w.RegionY) is null) is { } busy) View(busy.RegionX, busy.RegionY);
+    }
+
+    /// <summary>O mundo foi relido, igual ou quase: continua mostrando o mesmo lugar, com os mesmos escolhidos.</summary>
+    private void OnReplaced()
+    {
+        _planet = _game.Planet!;
+        var (x, y) = (_world.RegionX, _world.RegionY);
+        if (WhyNotView(x, y) is not null) { (x, y) = _planet.HomeOf(_store.Identity.Id)!.Value; View(x, y); return; }
+        _planet.Viewed = (x, y);
+        Show(_planet.Region(x, y));
+    }
+
+    private void Show(World world)
+    {
+        _world = world;
+        _me = IndexIn(world);
+        (_map.World, _map.Me, _map.Colors) = (world, _me, [.. world.Players.Select(p => _planet.NumberOf(p.Key))]);
+        _moved = true;
     }
 
     private int IndexIn(World world) => world.Players.FindIndex(p => p.Key == _store.Identity.Id);
@@ -196,9 +232,8 @@ internal sealed class VillageForm : GuardedForm
     private void View(int x, int y)
     {
         _planet.Viewed = _destination = (x, y);
-        _world = _planet.Region(x, y);
-        _me = IndexIn(_world);
-        (_map.World, _map.Me) = (_world, _me);
+        Show(_planet.Region(x, y));
+        ShowBackground();
         _map.SelectedAnimal = _map.SelectedArea = 0;
         _map.Selected.Clear();
         _map.SelectedBuilding = 0;
@@ -209,7 +244,7 @@ internal sealed class VillageForm : GuardedForm
     private void Save()
     {
         _lastSave = _clock.Elapsed.TotalSeconds;
-        try { _store.SaveVillage(_planet.Save()); _saveFailed = false; }
+        try { _lobby.Save(_game); _saveFailed = false; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             if (!_saveFailed) Tell("Não foi possível salvar a vila: " + e.Message);
@@ -219,16 +254,20 @@ internal sealed class VillageForm : GuardedForm
 
     private void NewWorld()
     {
-        if (Dialogs.NewVillage(this, _fresh ? "" : "Começar um mundo novo apaga a vila atual e tudo o que há nas outras regiões. Não é possível desfazer.\n\n") is not { } chosen) return;
-        Open(new Planet(chosen.Seed, chosen.Kind, chosen.Level));
+        // Um mundo com amigos fica guardado; o novo só ocupa o lugar da vila que é só deste computador.
+        var lost = !_fresh && (!_lobby.IsForFriends(_planet) || _lobby.HasSolo);
+        if (Dialogs.NewVillage(this, lost ? "Começar um mundo novo apaga a sua vila só deste PC e tudo o que há nas outras regiões dela. Não é possível desfazer.\n\n" : "") is not { } chosen) return;
+        if (_lobby.IsForFriends(_planet)) Save();
+        _game.Leave();
+        Attach(_lobby.Host(new Planet(chosen.Seed, chosen.Kind, chosen.Level)));
         Save();
         _moved = true;
     }
 
     private void Do(RtsCommand command)
     {
-        if (_world.Apply(_me, command) is { } problem) Tell(problem);
-        else if (LessonOf(command) is { } lesson) Teach(lesson);
+        if (_game.Do(_world, command) is { } problem) Tell(problem);
+        else if (!_game.IsShared && LessonOf(command) is { } lesson) Teach(lesson);
         _moved = true;
         ShowPanels();
     }
@@ -283,6 +322,57 @@ internal sealed class VillageForm : GuardedForm
         catch (Win32Exception) { picture.Dispose(); return null; } // tela bloqueada
     }
 
+    // Prints já decodificados dos amigos; null se a imagem não presta.
+    private readonly Dictionary<string, Bitmap?> _picturesOf = [];
+    private string? _backOf = ""; // de quem é o fundo na tela; vazio para o daqui
+    private Bitmap? _shot;
+    private bool _shared; // a imagem de agora já foi oferecida aos amigos
+
+    private void NewPicture()
+    {
+        var old = _shot;
+        _shot = _view == GameView.Overlay ? TakePicture() : null;
+        _shared = false;
+        _backOf = null;
+        ShowBackground();
+        old?.Dispose();
+        ShareScreen();
+    }
+
+    /// <summary>Na região de um amigo, o fundo é a tela dele; nas outras, a daqui.</summary>
+    private void ShowBackground()
+    {
+        var owner = _planet?.OwnerOf(_world.RegionX, _world.RegionY) is { } key && key != _store.Identity.Id && _view == GameView.Overlay && PictureOf(key) is not null ? key : "";
+        if (owner == _backOf) return;
+        _backOf = owner;
+        _map.SetBackground(owner == "" ? _shot : PictureOf(owner));
+        _moved = true;
+        RepaintPanels();
+    }
+
+    private Bitmap? PictureOf(string key)
+    {
+        if (_picturesOf.TryGetValue(key, out var have)) return have;
+        if (_game.PictureOf(key) is not { } data) return null;
+        return _picturesOf[key] = Pictures.Decode(new MemoryStream(data, 0, data.Length, false, true), new Size(MaxShared, MaxShared), 16_000_000);
+    }
+
+    private const int MaxShared = 1920;
+
+    /// <summary>O print vai só para quem está na partida, e nunca para o disco.</summary>
+    private void ShareScreen()
+    {
+        if (_game is not { IsShared: true } || _shared) return;
+        _shared = true;
+        if (_shot is null) { _game.ShowPicture([]); return; }
+        var scale = Math.Min(1, (double)MaxShared / Math.Max(_shot.Width, _shot.Height));
+        using var small = new Bitmap((int)(_shot.Width * scale), (int)(_shot.Height * scale), System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+        using (var g = Graphics.FromImage(small)) { g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear; g.DrawImage(_shot, 0, 0, small.Width, small.Height); }
+        using var data = new MemoryStream();
+        small.Save(data, System.Drawing.Imaging.ImageFormat.Jpeg);
+        _game.ShowPicture(data.ToArray());
+    }
+
     private void ToggleFull() => SetView(_view == GameView.Full ? GameView.Window : GameView.Full);
 
     public void SetView(GameView view)
@@ -323,7 +413,7 @@ internal sealed class VillageForm : GuardedForm
         _bar.View = _view;
         _map.Solid = _view != GameView.Overlay;
         _map.Fade = _map.Solid ? 0 : _fade;
-        _map.SetBackground(_map.Solid ? null : TakePicture());
+        NewPicture();
     }
 
     public void SetFade(int percent)
@@ -352,7 +442,7 @@ internal sealed class VillageForm : GuardedForm
             var changed = screen != _screen;
             _screen = screen;
             if (Bounds != screen) Bounds = screen;
-            if (changed && _view == GameView.Overlay) _map.SetBackground(TakePicture());
+            if (changed && _view == GameView.Overlay) NewPicture();
             _moved = true;
         });
     }
@@ -394,11 +484,39 @@ internal sealed class VillageForm : GuardedForm
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
-        if (!_fresh) return;
+        if (_fresh)
+        {
+            _paused = true;
+            NewWorld(); // cancelar fica com um mundo normal sorteado
+            _fresh = _paused = false;
+            _last = _clock.Elapsed.TotalSeconds;
+        }
+        if (_inviting) { _inviting = false; InviteFriends(); }
+    }
+
+    private bool _inviting = false;
+    public void InviteWhenShown() => _inviting = true;
+    public SharedGame Game => _game;
+
+    public void InviteFriends()
+    {
+        var room = World.MaxPlayers - _planet.Homes.Count - _planet.Invited.Count;
+        if (room <= 0) { Tell($"O mundo já tem os {World.MaxPlayers} jogadores."); return; }
+        var people = _lobby.Friends().Where(p => !_planet.Admits(p.Id)).ToArray();
+        if (people.Length == 0) { Dialogs.Notice(this, "Não há mais ninguém on-line para convidar."); return; }
+        var before = _paused;
         _paused = true;
-        NewWorld(); // cancelar fica com um mundo normal sorteado
-        _fresh = _paused = false;
+        if (Dialogs.PickFriends(this, people, room) is { } chosen)
+        {
+            if (!_lobby.IsForFriends(_planet)) Save(); // para o arquivo dela ser reconhecido quando o mundo mudar de lugar
+            foreach (var key in chosen) _game.Invite(key);
+            Save();
+            Tell(chosen.Length == 1 ? "Convite enviado." : "Convites enviados.");
+        }
+        _paused = before;
+        _held.Clear();
         _last = _clock.Elapsed.TotalSeconds;
+        ShowPanels();
     }
 
     private void Beat()
@@ -414,12 +532,12 @@ internal sealed class VillageForm : GuardedForm
             PlacePanels();
         }
 
-        var ticked = false;
-        if (!_paused)
-        {
-            for (_owed += passed * Rules.TicksPerSecond; _owed >= 1; _owed--) { _planet.Tick(); ticked = true; }
-            if (now - _lastSave > SaveEverySeconds) Save();
-        }
+        // Minimizado, só para no tempo se não houver ninguém jogando junto.
+        var still = (_paused || !Visible) && !_game.IsShared;
+        var ticked = _game.Step(passed, still);
+        if (IsDisposed || _game.Role == GameRole.Over) return;
+        if (ticked && now - _lastSave > SaveEverySeconds) Save();
+        if (!Visible && !_game.IsShared && !_lobby.IsForFriends(_planet)) { _timer.Stop(); return; }
         if (ticked)
         {
             foreach (var world in _planet.Live)
@@ -436,18 +554,19 @@ internal sealed class VillageForm : GuardedForm
                 if (key != _store.Identity.Id) continue; else if (region is null) News(text); else Keep(NewsKind.Good, text, region, -1);
             _planet.Notices.Clear();
         }
+        if (!Visible) return;
         if (ticked && _planet.Time % 3 == 0) ShowPanels(); // cliques e teclas já atualizam na hora
         else if (_moved) _minimap.Show(_world, _map.Visible01, _map.ShownLens);
-        if (!Visible || Guard == GuardLevel.None) return;
+        if (Guard == GuardLevel.None) return;
 
         // Com alguém andando, desenha sempre; com tudo parado, só para o fogo mexer.
         // Sem o foco, um quadro por passo basta: o jogo está ao lado enquanto a pessoa faz outra coisa.
         _quiet++;
-        var walking = !_paused && (_map.Lively || _world.Units.Exists(u => u.Walking));
+        var walking = !still && (_map.Lively || _world.Units.Exists(u => u.Walking));
         if (!(_moved || (active ? walking || (ticked && _quiet >= 3) : ticked))) return;
         _moved = false;
         _quiet = 0;
-        _map.Render(_paused ? 0 : (float)_owed);
+        _map.Render(still ? 0 : _game.Between);
         // O mapa aparece atrás destes.
         if (_alerts.Visible) _alerts.Invalidate();
         if (_letters.Visible) _letters.Invalidate();
@@ -794,7 +913,7 @@ internal sealed class VillageForm : GuardedForm
 
     private void Travel(int[] people, int[] cargo, int herd, Errand errand)
     {
-        if (_world.Apply(_me, new RtsCommand(CommandKind.Travel, people, _destination.X, _destination.Y, herd, X2: (int)errand, Cargo: cargo)) is { } refused) { Tell(refused); return; }
+        if (_game.Do(_world, new RtsCommand(CommandKind.Travel, people, _destination.X, _destination.Y, herd, X2: (int)errand, Cargo: cargo)) is { } refused) { Tell(refused); return; }
         Tell("Expedição saindo.");
         OpenTab(0);
     }
@@ -815,7 +934,7 @@ internal sealed class VillageForm : GuardedForm
         if (area is null) _map.SelectedArea = 0;
         var me = _world.Players[_me];
         var idle = _world.Resting(_me) ? 0 : _world.Units.Count(u => u.Owner == _me && u.Loafing);
-        _bar.Show(me, idle, _note, _paused, _world);
+        _bar.Show(me, idle, _note, _paused && !_game.IsShared, _world);
         _sky.Show(_world, idle, _map.ShownLens, _map.Outlines);
         _goals.Show(_world.CenterOf(_me) is null ? Goals.Count : me.Goal);
         ShowLetters(me);
@@ -887,6 +1006,7 @@ internal sealed class VillageForm : GuardedForm
         [
             new("Expedição", "Quem vai e o que leva", "", here ? "Clique em outra região." : null, () => { if (!here) { _trip.Open(_world, _me, _destination, _map.Selected); ShowPanels(); } }, Icon: IconOf(GameIcon.Travel)),
             new("Ver região", view is null ? "Abre na tela" : here ? "Na tela" : "Sem ninguém lá", "", view, () => { if (view is not null) Tell(view); else { OpenTab(0); View(x, y); } }, Icon: IconOf(GameIcon.View)),
+            new("Convidar", _game.IsShared ? $"{_game.Roster.Count} no jogo" : "Amigos on-line", "", null, InviteFriends, Icon: IconOf(GameIcon.NewPerson)),
         ];
     }
 
@@ -1121,7 +1241,7 @@ internal sealed class VillageForm : GuardedForm
 
     private void Cast(Miracle miracle, int x, int y, int person)
     {
-        if (_world.Apply(_me, new RtsCommand(CommandKind.Miracle, person == 0 ? null : [person], x, y, (int)miracle, X2: _choice)) is { } problem) Tell(problem);
+        if (_game.Do(_world, new RtsCommand(CommandKind.Miracle, person == 0 ? null : [person], x, y, (int)miracle, X2: _choice)) is { } problem) Tell(problem);
         else { _map.DropTool(); _page = ""; }
         _moved = true;
         ShowPanels();
@@ -1370,12 +1490,12 @@ internal sealed class VillageForm : GuardedForm
             case Keys.Delete when _world.FindBuilding(_map.SelectedBuilding) is { } b && b.Owner == _me && b.Kind is not (BuildingKind.Center or BuildingKind.Camp): Demolish(b); break;
             case Keys.M: OpenTab(_tab == WorldTab ? 0 : WorldTab); break;
             case Keys.F8: ToggleFold(); break;
-            case Keys.P: _paused = !_paused; break;
+            case Keys.P: if (_game.IsShared) Tell("Com amigos, o jogo não para."); else _paused = !_paused; break;
             case Keys.F1: ShowHelp(); break;
             case Keys.F11: ToggleFull(); return;
             case Keys.F9: SetView(_view == GameView.Overlay ? GameView.Window : GameView.Overlay); return;
             case Keys.F5 when _view != GameView.Overlay: Tell("Só no Overlay (F9)."); break;
-            case Keys.F5: _map.SetBackground(TakePicture()); Tell("Fundo trocado pela tela de agora."); break;
+            case Keys.F5 when _view == GameView.Overlay: NewPicture(); Tell("Fundo trocado pela tela de agora."); break;
             case Keys.F6: NextScreen(); break;
             case Keys.N when e.Control: NewWorld(); break;
             case Keys.Add or Keys.Oemplus: _map.Zoom++; break;
@@ -1386,10 +1506,10 @@ internal sealed class VillageForm : GuardedForm
         ShowPanels();
     }
 
-    /// <summary>Some da tela e para no tempo: ninguém ataca a vila sem o jogador ver. Volta pela aba Jogos ou pelo ícone perto do relógio.</summary>
+    /// <summary>Some da tela e, sem amigos no jogo, para no tempo: ninguém ataca a vila sem o jogador ver. Volta pela aba Jogos ou pelo ícone perto do relógio.</summary>
     private void PutAway()
     {
-        _timer.Stop();
+        if (!_lobby.IsForFriends(_planet)) _timer.Stop(); // com amigos, continua avisando que está aberto
         _held.Clear();
         Save();
         Hide();
@@ -1400,7 +1520,7 @@ internal sealed class VillageForm : GuardedForm
     {
         if (!Visible)
         {
-            if (_view == GameView.Overlay) _map.SetBackground(TakePicture());
+            if (_view == GameView.Overlay) NewPicture();
             _last = _clock.Elapsed.TotalSeconds;
             _moved = true;
             Show();
@@ -1414,7 +1534,7 @@ internal sealed class VillageForm : GuardedForm
     private void Unselect()
     {
         var waiting = _world.Units.Where(u => _map.Selected.Contains(u.Id) && (u.Holding || u is { Order: Order.Move, Auto: false, Post: < 0 })).Select(u => u.Id).ToArray();
-        if (waiting.Length > 0) _world.Apply(_me, new RtsCommand(CommandKind.Release, waiting));
+        if (waiting.Length > 0) _game.Do(_world, new RtsCommand(CommandKind.Release, waiting));
         _map.DropTool();
         _map.Selected.Clear();
         _map.SelectedBuilding = _map.SelectedAnimal = _map.SelectedArea = 0;
@@ -1430,6 +1550,7 @@ internal sealed class VillageForm : GuardedForm
             "PERIGO\n!: fugindo ou lutando. Gota: sangrando muito, precisa de cuidado\nOnças caçam animais e, famintas, gente. À noite, longe da luz, ousam mais\nAdultos juntos revidam juntos. Guardas espantam onças, mas às vezes elas se irritam\nAtaques são avisados antes e crescem com a vila\n\n" +
             "SATISFAÇÃO (rosto na barra de cima)\nAbaixo de 35% o trabalho fica mais lento; abaixo de 15% só se cuida da comida\nRei ou rainha: clique no centro da vila\n\n" +
             "EXPEDIÇÕES\nCom objetivo, juntam o que foram buscar e voltam sozinhas\nFora da vila só se monta o que é leve\n\n" +
+            "AMIGOS\nConvide na aba Mundo ou na aba Jogos. Cada um tem a própria região; para visitar, mande uma expedição\nA vila de quem sai fica parada e fechada. Com amigos, o jogo não pausa nem minimizado\n\n" +
             "NOTÍCIAS (borda direita)\nClique para ver, botão direito para dispensar\n\n" +
             "FÉ\nSantuários e templos juntam fé, que paga os milagres. À noite ela cresce mais rápido\nO nível conta a fé já ganha: gastar não o diminui\nDoutrinas dificultam a vida, mas dão mais fé e barateiam um milagre\n\n" +
             "TECLAS\n1 a 9: botões do painel   ·   Q e E: trocar de aba\nC: colonos   ·   M: mapa-múndi   ·   H: centro da vila\nTab: próximo à toa   ·   X: soltar tudo   ·   Z: parar   ·   L: liberar   ·   F2: renomear\nShift: escolher ou construir vários   ·   Delete: demolir ou apagar a área\nP: pausar   ·   F8: esconder o painel   ·   Ctrl+N: mundo novo   ·   Esc: minimizar   ·   Backspace: voltar\n" +
@@ -1455,6 +1576,7 @@ internal sealed class VillageForm : GuardedForm
     {
         _timer.Stop();
         Save();
+        _game.Leave();
         try { if (_store.VillageFade != _fade) _store.VillageFade = _fade; }
         catch (Exception x) when (x is IOException or UnauthorizedAccessException) { /* só uma preferência */ }
         base.OnFormClosed(e);
@@ -1468,6 +1590,8 @@ internal sealed class VillageForm : GuardedForm
             _menu.Dispose();
             foreach (var picture in _pictures.Values.Concat(_icons).Concat(_emblems.Values)) picture.Dispose();
             _horse?.Dispose();
+            _shot?.Dispose();
+            foreach (var picture in _picturesOf.Values) picture?.Dispose();
         }
         base.Dispose(disposing);
     }

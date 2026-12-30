@@ -17,6 +17,7 @@ internal sealed partial class MainForm : GuardedForm, IThemed
     // Além da aberta, ficam aqui as conversas com texto não enviado ou arquivo a caminho.
     private readonly Dictionary<string, ChatPane> _chats = [];
     private readonly PongLobby _pong;
+    private readonly Rts.VillageLobby _worlds;
     private long _lastInviteAlert = long.MinValue / 2;
 
     private readonly IconButton _railChats = new(Theme.Icons.Chats, "Conversas") { Under = () => Theme.Rail, Checked = true };
@@ -59,6 +60,7 @@ internal sealed partial class MainForm : GuardedForm, IThemed
         _shelf = new Shelf(store);
         _search.ApplyTheme(); // criada antes de o tema escolhido ser lido
         _pong = new PongLobby(store, node);
+        _worlds = new Rts.VillageLobby(store, node);
         _clock = new ClockSwitch(store.Folder);
         _clockItem.Checked = _clock.IsOn;
         _clockItem.Click += OnClock;
@@ -75,6 +77,9 @@ internal sealed partial class MainForm : GuardedForm, IThemed
         _games = new GamesPanel(_avatars) { Visible = false };
         _games.BackRequested += () => ShowGames(false);
         _games.VillageRequested += OpenVillage;
+        _games.FriendsRequested += () => { if (Village is { Visible: true } open) { open.Activate(); open.InviteFriends(); } else if (Village is { } hidden) { hidden.Return(); hidden.InviteFriends(); } else OpenVillage(true); };
+        _games.RealmRequested += id => { if (Village is { } open && _worlds.List(open.Game).Exists(r => r.Id == id && r.Here)) open.Return(); else OpenWorld(id); };
+        _games.RealmRefused += id => _worlds.Refuse(id);
         _games.ViewChosen += view => { if (Village is { } open) open.SetView(view); else _store.VillageView = view; FillGames(); };
         _games.FadeChosen += percent => { if (Village is { } open) open.SetFade(percent); else _store.VillageFade = percent; };
         _games.PongRequested += id => { _pong.Request(id); FillGames(); };
@@ -251,13 +256,18 @@ internal sealed partial class MainForm : GuardedForm, IThemed
     {
         base.OnLoad(e);
         if (_startHidden) Opacity = 0; // evita piscar antes de esconder
-        _node.ContactChanged += id => Post(() => { _pong.OnContactChanged(id); RefreshContact(id); });
+        _node.ContactChanged += id => Post(() => { _pong.OnContactChanged(id); _worlds.OnContactChanged(id); RefreshContact(id); });
         _node.GroupChanged += id => Post(() => RefreshContact(id));
         _node.FileProgress += (hash, percent) => Post(() => { foreach (var chat in _chats.Values.ToArray()) chat.OnFileProgress(hash, percent); });
         _node.PongReceived += (id, packet) => Post(() => _pong.OnPacket(id, packet));
         _node.PhotoReceived += (id, data) => Post(() => _avatars.Receive(id, data));
         _avatars.MineChanged += () => _ = _node.SetPhotoAsync(_avatars.ForSending());
         _ = _node.SetPhotoAsync(_avatars.ForSending());
+        _node.GameReceived += (id, packet) => Post(() => _worlds.OnPacket(id, packet));
+        _worlds.Changed += () => { MarkInvites(); if (_gamesOpen) FillGames(); };
+        _worlds.InviteArrived += NotifyInvite;
+        _worlds.Ready += game => ShowVillage(() => new Rts.VillageForm(_store, _worlds, game));
+        _worlds.Failed += reason => Dialogs.Notice(this, reason);
         _pong.InviteChanged += OnInvite;
         _pong.Note += (id, text) => { if (_chats.TryGetValue(id, out var chat)) chat.WriteNote(text); };
         _node.MessageAdded += (id, m) => Post(() => OnMessage(id, m));
@@ -404,7 +414,7 @@ internal sealed partial class MainForm : GuardedForm, IThemed
         _railGames.Invalidate();
     }
 
-    private void FillGames() => _games.Show(_store.VillageView, Village?.Fade ?? _store.VillageFade, Village is not null,
+    private void FillGames() => _games.Show(_store.VillageView, Village?.Fade ?? _store.VillageFade, Village is not null, _worlds.List(Village?.Game),
         [.. _store.Contacts.Where(c => _node.IsOnline(c.Id)).OrderByDescending(c => _pong.HasInvite(c.Id)).ThenByDescending(c => c.Added).ThenBy(c => c.Name, StringComparer.CurrentCultureIgnoreCase)
             .Select(c => new Rival(c.Id, c.Name, c.PongBest == 0 ? "on-line" : $"{PongForm.Hits(c.PongBest)}, {c.PongWins} x {c.PongLosses}", _pong.HasInvite(c.Id), _pong.IsPlaying(c.Id)))]);
 
@@ -650,12 +660,22 @@ internal sealed partial class MainForm : GuardedForm, IThemed
     private void OnInvite(string id, bool pending)
     {
         RefreshList();
-        _railGames.Dot = _store.Contacts.Any(c => _pong.HasInvite(c.Id));
-        _railGames.Invalidate();
+        MarkInvites();
         if (_gamesOpen) FillGames();
         if (_chats.TryGetValue(id, out var chat)) chat.ShowInvite(pending);
         // No máximo um alerta a cada 10 s, para ninguém incomodar repetindo convites.
-        if (!pending || Watching(id) || Environment.TickCount64 - _lastInviteAlert < 10_000) return;
+        if (pending && !Watching(id)) NotifyInvite();
+    }
+
+    private void MarkInvites()
+    {
+        _railGames.Dot = _worlds.HasInvite || _store.Contacts.Any(c => _pong.HasInvite(c.Id));
+        _railGames.Invalidate();
+    }
+
+    private void NotifyInvite()
+    {
+        if (Environment.TickCount64 - _lastInviteAlert < 10_000) return;
         _lastInviteAlert = Environment.TickCount64;
         Notify("Você recebeu um convite para jogar.");
     }
@@ -705,11 +725,32 @@ internal sealed partial class MainForm : GuardedForm, IThemed
         if (error is not null) Dialogs.Notice(this, error);
     }
 
-    private void OpenVillage()
+    private void OpenVillage() => OpenVillage(false);
+
+    /// <summary>Volta ao jogo aberto ou ao mundo em que se jogou por último.</summary>
+    private void OpenVillage(bool inviting)
     {
         if (Village is { } open) { open.Return(); return; }
+        if (_worlds.Last is { } last && !inviting) { OpenWorld(last); return; }
+        ShowVillage(() => { var form = new Rts.VillageForm(_store, _worlds); if (inviting) form.InviteWhenShown(); return form; });
+    }
+
+    /// <summary>Entra no mundo se alguém já o abriu; senão, abre a cópia daqui. Vazio é a vila só deste computador.</summary>
+    private void OpenWorld(string id)
+    {
+        Village?.Close();
+        if (id == "") { ShowVillage(() => new Rts.VillageForm(_store, _worlds)); return; }
+        try { _worlds.Enter(id); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException)
+        {
+            Dialogs.Notice(this, "Este mundo não pôde ser aberto agora. Ele não foi alterado.\n\nDetalhe: " + e.Message);
+        }
+    }
+
+    private void ShowVillage(Func<Rts.VillageForm> make)
+    {
         Rts.VillageForm form;
-        try { form = new Rts.VillageForm(_store); }
+        try { form = make(); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             Dialogs.Notice(this, "A vila salva está em uso por outro programa. Ela não foi alterada; tente de novo em instantes.\n\nDetalhe: " + e.Message);

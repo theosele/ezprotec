@@ -59,9 +59,9 @@ public sealed class Party
 {
     public int Id { get; init; }
     public int Owner { get; init; }
-    public int ToX { get; init; }
-    public int ToY { get; init; }
-    public Errand Errand { get; init; }
+    public int ToX { get; internal set; }
+    public int ToY { get; internal set; }
+    public Errand Errand { get; internal set; }
     public Stock Cargo { get; } = new();
     /// <summary>Por onde o último saiu: é ali que se entra na região vizinha.</summary>
     public int ExitX { get; internal set; } = World.Size / 2;
@@ -183,6 +183,7 @@ public sealed partial class World
     {
         if (Math.Abs(toX) > Planet.ReachX || Math.Abs(toY) > Planet.ReachY) return "Essa região fica fora do mundo.";
         if (toX == RegionX && toY == RegionY) return "Já estão nessa região.";
+        if (WhyClosed?.Invoke(toX, toY) is { } closed) return closed;
         if (units.Exists(u => u.Boat != 0)) return "Quem está em um barco precisa desembarcar antes.";
         if (units.Count == 0) return "Escolha quem vai viajar.";
         if (units.Exists(u => u.Bleed > 0)) return "Há alguém sangrando no grupo.";

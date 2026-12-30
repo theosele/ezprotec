@@ -9,6 +9,11 @@ namespace EzProtec.UI;
 /// <param name="Playing">Já há uma janela de partida com ela.</param>
 internal sealed record Rival(string Id, string Name, string Record, bool Invited, bool Playing);
 
+/// <summary>Um mundo do Conquistadores com amigos.</summary>
+/// <param name="Invited">É um convite ainda sem resposta.</param>
+/// <param name="Live">Alguém está jogando nele agora.</param>
+internal sealed record Realm(string Id, string Who, string About, bool Invited, bool Live, bool Here);
+
 /// <summary>Aba de jogos: cada um com o botão de jogar, os colegas para convidar e as configurações que tiver.</summary>
 internal sealed class GamesPanel : ScrollView
 {
@@ -19,11 +24,13 @@ internal sealed class GamesPanel : ScrollView
     private readonly List<Spot> _spots = []; // em coordenadas do conteúdo, sem a rolagem
     private Bitmap? _village;
     private List<Rival> _rivals = [];
+    private List<Realm> _realms = [];
     private GameView _view;
     private bool _villageOpen, _sliding;
     private int _fade, _over = -1, _cursor = -1;
 
-    public event Action? BackRequested, VillageRequested;
+    public event Action? BackRequested, VillageRequested, FriendsRequested;
+    public event Action<string>? RealmRequested, RealmRefused;
     public event Action<GameView>? ViewChosen;
     public event Action<int>? FadeChosen;
     public event Action<string>? PongRequested;
@@ -38,9 +45,9 @@ internal sealed class GamesPanel : ScrollView
         Controls.Add(_back);
     }
 
-    public void Show(GameView view, int fade, bool villageOpen, List<Rival> rivals)
+    public void Show(GameView view, int fade, bool villageOpen, List<Realm> realms, List<Rival> rivals)
     {
-        (_view, _villageOpen, _rivals) = (view, villageOpen, rivals);
+        (_view, _villageOpen, _realms, _rivals) = (view, villageOpen, realms, rivals);
         if (!_sliding) _fade = fade;
         SetContentHeight(Compose(null));
     }
@@ -59,7 +66,7 @@ internal sealed class GamesPanel : ScrollView
         _spots.Clear();
         int left = S(20), width = Width - S(40), y = S(76);
 
-        Header("Conquistadores", "1 jogador · estratégia");
+        Header("Conquistadores", "1 a 6 jogadores · estratégia");
         Button(new Rectangle(left + width - S(96), y - S(58), S(96), S(36)), _villageOpen ? "Voltar" : "Jogar", true, () => VillageRequested?.Invoke());
         var third = (width - S(16)) / 3;
         foreach (var (at, name, view) in ((int, string, GameView)[])[(0, "Overlay", GameView.Overlay), (1, "Janela", GameView.Window), (2, "Tela cheia", GameView.Full)])
@@ -83,6 +90,22 @@ internal sealed class GamesPanel : ScrollView
             }
             y += S(36);
         }
+        y += S(8);
+        foreach (var realm in _realms)
+        {
+            var id = realm.Id;
+            Button(new Rectangle(left + width - S(104), y + S(8), S(104), S(36)), realm.Here ? "Voltar" : realm.Invited ? "Aceitar" : realm.Live ? "Entrar" : "Abrir", realm.Invited || realm.Live && !realm.Here, () => RealmRequested?.Invoke(id));
+            if (realm.Invited) Button(new Rectangle(left + width - S(204), y + S(8), S(94), S(36)), "Recusar", false, () => RealmRefused?.Invoke(id));
+            if (g is not null)
+            {
+                var text = new Rectangle(left, y - Offset + S(6), width - (realm.Invited ? S(214) : S(114)), S(21));
+                Theme.Write(g, realm.Who, Theme.Font(S(15)), text, Theme.Text);
+                Theme.Write(g, realm.About, Theme.Font(S(13)), text with { Y = text.Bottom, Height = S(19) }, realm.Invited || realm.Live ? Theme.Accent : Theme.Muted);
+            }
+            y += S(52);
+        }
+        Button(new Rectangle(left, y, width, S(36)), "Convidar amigos", false, () => FriendsRequested?.Invoke());
+        y += S(36);
 
         y += S(14);
         if (g is not null) { using var line = new Pen(Theme.Line); g.DrawLine(line, left, y - Offset, left + width, y - Offset); }
