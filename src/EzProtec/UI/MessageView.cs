@@ -231,6 +231,8 @@ internal sealed class MessageView : ScrollView, IThemed
         _player.Begin();
         foreach (var item in _items)
         {
+            // Abrir um WebP pode fazer o Windows redesenhar no meio do carregamento, antes de os balões serem medidos.
+            if (item.MeasuredFor < 0) continue;
             var r = Place(item);
             if (r.Bottom < 0) continue;
             if (r.Y > Height) break;

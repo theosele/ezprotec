@@ -320,8 +320,8 @@ internal sealed partial class ChatPane : UserControl, IThemed
         var messages = _store.Messages(_id);
         if (messages.Count > HistoryShown) _view.AddNote($"Mostrando as últimas {HistoryShown} mensagens.");
         _view.SuspendArrange();
-        foreach (var message in messages.TakeLast(HistoryShown)) Add(message);
-        _view.ResumeArrange();
+        try { foreach (var message in messages.TakeLast(HistoryShown)) Add(message); }
+        finally { _view.ResumeArrange(); }
         RefreshStatus();
     }
 
