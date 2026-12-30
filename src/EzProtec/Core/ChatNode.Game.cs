@@ -8,7 +8,10 @@ public sealed partial class ChatNode
     public event Action<string, GamePacket>? GameReceived;
 
     /// <summary>Envia já e na ordem em que foi pedido, ou descarta se o contato estiver off-line.</summary>
-    public void SendGame(string contactId, GamePacket packet)
+    public void SendGame(string contactId, GamePacket packet) =>
+        SendInOrder(contactId, new Envelope("game", packet.World, packet.Action, packet.Number, Bytes: packet.Data));
+
+    private void SendInOrder(string contactId, Envelope envelope)
     {
         lock (_links)
         {
@@ -18,7 +21,7 @@ public sealed partial class ChatNode
             link.Game = Task.Run(async () =>
             {
                 await before;
-                try { await SendAsync(link, new Envelope("game", packet.World, packet.Action, packet.Number, Bytes: packet.Data)); }
+                try { await SendAsync(link, envelope); }
                 catch (Exception e) when (IsLinkFailure(e)) { link.Channel.Dispose(); }
             });
         }

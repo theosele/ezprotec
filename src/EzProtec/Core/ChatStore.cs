@@ -31,6 +31,8 @@ public sealed record ChatMessage(string Id, bool Mine, string Text, long Ts)
     /// <summary>Quem escreveu, nas mensagens recebidas em grupo.</summary>
     public string? From { get; init; }
     public Attachment? File { get; init; }
+    /// <summary>É o convite para esta partida de UNO; o texto só aparece em versões antigas.</summary>
+    public string? Uno { get; init; }
     /// <summary>Em mensagens enviadas a um grupo: para quem foi e quem ainda não recebeu.</summary>
     public string[] To { get; init; } = [];
     public string[] Waiting { get; set; } = [];
@@ -60,6 +62,8 @@ public sealed partial class ChatStore
         public bool VillageFull { get; set; }
         /// <summary>O mundo com amigos em que se jogou por último; vazio para a vila só deste computador.</summary>
         public string VillageLast { get; set; } = "";
+        public int UnoFade { get; set; }
+        public int[]? UnoPlace { get; set; }
         /// <summary>Null para o repositório padrão.</summary>
         public string? UpdateSource { get; set; }
         public List<Contact> Contacts { get; set; } = [];
@@ -67,7 +71,7 @@ public sealed partial class ChatStore
     }
     /// <param name="Peer">Em grupos: quem escreveu a mensagem ou quem confirmou o recebimento.</param>
     internal sealed record Record(string Kind, string Id, bool Mine = false, string Text = "", long Ts = 0,
-        string? Peer = null, string[]? To = null, Attachment? File = null);
+        string? Peer = null, string[]? To = null, Attachment? File = null, string? Uno = null);
 
     private readonly Lock _gate = new();
     private readonly string _dir;
@@ -244,7 +248,7 @@ public sealed partial class ChatStore
             var list = Load(contactId);
             if (list.Exists(m => m.Id == message.Id && m.Mine == message.Mine && m.From == message.From)) return false;
             Append(contactId, new Record("msg", message.Id, message.Mine, message.Text, message.Ts,
-                message.From, message.To.Length > 0 ? message.To : null, message.File));
+                message.From, message.To.Length > 0 ? message.To : null, message.File, message.Uno));
             list.Add(message);
             if (!message.Mine) SetUnread(contactId, n => n + 1);
             return true;
@@ -311,7 +315,7 @@ public sealed partial class ChatStore
                     if (record.Kind == "msg")
                         list.Add(new ChatMessage(record.Id, record.Mine, record.Text, record.Ts)
                         {
-                            From = record.Peer, File = record.File, To = record.To ?? [], Waiting = record.To ?? [],
+                            From = record.Peer, File = record.File, Uno = record.Uno, To = record.To ?? [], Waiting = record.To ?? [],
                         });
                     else if (list.Find(m => m.Mine && m.Id == record.Id) is { } acked)
                         ApplyAck(acked, record.Peer);
@@ -375,4 +379,6 @@ public sealed partial class ChatStore
 [JsonSerializable(typeof(ChatStore.State))]
 [JsonSerializable(typeof(ChatStore.Record))]
 [JsonSerializable(typeof(ChatNode.Envelope))]
+[JsonSerializable(typeof(Uno.UnoView))]
+[JsonSerializable(typeof(Uno.UnoMove))]
 internal sealed partial class AppJson : JsonSerializerContext;

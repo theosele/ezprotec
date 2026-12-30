@@ -4,7 +4,7 @@ using EzProtec.Core;
 
 namespace EzProtec.UI;
 
-/// <summary>Grupos e atualização pelo GitHub.</summary>
+/// <summary>Grupos, UNO e atualização pelo GitHub.</summary>
 internal sealed partial class MainForm
 {
     private Group? SelectedGroup => _menuId is { } id ? _store.FindGroup(id) : null;
@@ -35,6 +35,35 @@ internal sealed partial class MainForm
         _last.Remove(group.Id);
         _node.LeaveGroup(group.Id);
         RefreshList();
+    }
+
+    // ---------- UNO ----------
+
+    private readonly System.Windows.Forms.Timer _unoTimer = new() { Interval = 250 };
+
+    /// <summary>Pela aba de jogos: o convite vai para a conversa com cada pessoa escolhida.</summary>
+    private void NewUno()
+    {
+        (string, string)[] people = [.. _store.Contacts.Where(c => _node.IsOnline(c.Id)).Select(c => (c.Id, c.Name)).OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase)];
+        if (people.Length == 0) Dialogs.Notice(this, "Ninguém on-line agora.");
+        else if (Dialogs.PickFriends(this, people, Core.Uno.UnoGame.MaxPlayers - 1) is { } chosen) _uno.Create(chosen);
+    }
+
+    private static Uno.UnoForm[] UnoForms => [.. Application.OpenForms.OfType<Uno.UnoForm>()];
+
+    private void ShowUno(string id)
+    {
+        var form = Array.Find(UnoForms, f => f.Game == id) ?? new Uno.UnoForm(_store, _uno, _avatars, id);
+        form.Return();
+    }
+
+    private void OnUnoChanged()
+    {
+        _unoTimer.Enabled = _uno.List().Count > 0 || _uno.Busy;
+        foreach (var form in UnoForms) form.Renew();
+        foreach (var chat in _chats.Values) chat.RefreshInvites();
+        MarkInvites();
+        if (_gamesOpen) FillGames();
     }
 
     private void ClearBrowser()
@@ -79,7 +108,7 @@ internal sealed partial class MainForm
         {
             if (Environment.TickCount64 >= _nextCheck) CheckUpdate(false);
         }
-        else if (!_installing && !Visible && !_node.Transferring && !_browser.Busy
+        else if (!_installing && !Visible && !_node.Transferring && !_browser.Busy && !_uno.Busy
             && !_chats.Values.Any(c => c.HasDraft) && Application.OpenForms.Cast<Form>().All(f => f == this)) InstallUpdate(true);
     }
 

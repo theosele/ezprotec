@@ -40,10 +40,18 @@ O arquivo salvo fica fora do EzProtec, sem criptografia.
 
 ### Comandos
 
-Digite na conversa: `/ajuda`, `/pong`, `/conquistadores`, `/recorde`, `/verificar` ou `/atualizar`. Para enviar um texto que começa com barra, use `//`.
+Digite na conversa: `/ajuda`, `/pong`, `/uno`, `/conquistadores`, `/recorde`, `/verificar` ou `/atualizar`. Para enviar um texto que começa com barra, use `//`.
 
 `/pong`, ou a aba **Jogos** do menu lateral, convida a pessoa para uma partida em outra janela. Mouse, setas ou W/S movem a raquete, e ganha quem fizer 7 pontos.
 O recorde é a maior troca de bola com cada contato. Os dois precisam da versão 0.2.0 ou mais nova.
+
+### UNO
+
+`/uno` em uma conversa ou grupo cria uma partida e põe o convite ali; a aba **Jogos** também cria e mostra as abertas. De 2 a 10 pessoas entram, e quem criou começa.
+A mesa é uma janela transparente que fica por cima das outras: arraste-a por qualquer lugar vazio, mude o tamanho pelas beiradas e a transparência na barra de cima ou com Ctrl+roda. Esc esconde; ela volta pelo convite ou pela aba Jogos.
+Não se acumula +2 nem +4, e o +4 pode ser jogado sempre. Avise **UNO!** antes de jogar a penúltima carta ou logo depois; se alguém clicar em **Pegar** primeiro, você compra duas. Quem demora 60 segundos compra e passa; na terceira vez seguida, sai.
+Teclado: setas e Enter jogam, 1 a 4 escolhem a cor, C compra, P passa, U avisa UNO e G pega.
+O PC de quem criou embaralha e confere as jogadas, e manda a cada um só a própria mão. Se ele sair do jogo, os outros continuam; se fechar o EzProtec ou cair por mais de 20 segundos, a partida acaba. Quem cair tem os mesmos 20 segundos para voltar. Todos precisam desta versão ou mais nova.
 
 ### Conquistadores
 

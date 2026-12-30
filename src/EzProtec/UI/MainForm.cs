@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using EzProtec.Core;
+using EzProtec.Core.Uno;
 using EzProtec.Security;
 
 namespace EzProtec.UI;
@@ -18,6 +19,7 @@ internal sealed partial class MainForm : GuardedForm, IThemed
     private readonly Dictionary<string, ChatPane> _chats = [];
     private readonly PongLobby _pong;
     private readonly Rts.VillageLobby _worlds;
+    private readonly UnoLobby _uno;
     private long _nextNotice;
 
     private readonly IconButton _railChats = new(Theme.Icons.Chats, "Conversas") { Under = () => Theme.Rail, Checked = true };
@@ -62,6 +64,7 @@ internal sealed partial class MainForm : GuardedForm, IThemed
         _search.ApplyTheme(); // criada antes de o tema escolhido ser lido
         _pong = new PongLobby(store, node);
         _worlds = new Rts.VillageLobby(store, node);
+        _uno = new UnoLobby(store, node);
         _clock = new ClockSwitch(store.Folder);
         _clockItem.Checked = _clock.IsOn;
         _clockItem.Click += OnClock;
@@ -86,6 +89,8 @@ internal sealed partial class MainForm : GuardedForm, IThemed
         _games.FadeChosen += percent => { if (Village is { } open) open.SetFade(percent); else _store.VillageFade = percent; };
         _games.PongRequested += id => { _pong.Request(id); FillGames(); };
         _games.InviteAnswered += (id, accept) => { _pong.Answer(id, accept); FillGames(); };
+        _games.UnoRequested += NewUno;
+        _games.UnoEntered += _uno.Enter;
         var face = new AvatarButton(_avatars, store.Identity.Id, "Seu perfil") { Dock = DockStyle.Fill };
         _railFace.Controls.Add(face);
         _chatMenu = BuildChatMenu();
@@ -257,7 +262,7 @@ internal sealed partial class MainForm : GuardedForm, IThemed
     {
         base.OnLoad(e);
         if (_startHidden) Opacity = 0; // evita piscar antes de esconder
-        _node.ContactChanged += id => Post(() => { _pong.OnContactChanged(id); _worlds.OnContactChanged(id); RefreshContact(id); });
+        _node.ContactChanged += id => Post(() => { _pong.OnContactChanged(id); _worlds.OnContactChanged(id); _uno.OnContactChanged(id); RefreshContact(id); });
         _node.GroupChanged += id => Post(() => RefreshContact(id));
         _node.FileProgress += (hash, percent) => Post(() => { foreach (var chat in _chats.Values.ToArray()) chat.OnFileProgress(hash, percent); });
         _node.PongReceived += (id, packet) => Post(() => _pong.OnPacket(id, packet));
@@ -271,6 +276,10 @@ internal sealed partial class MainForm : GuardedForm, IThemed
         _worlds.InviteArrived += NotifyInvite;
         _worlds.Ready += game => ShowVillage(() => new Rts.VillageForm(_store, _worlds, game));
         _worlds.Failed += reason => Dialogs.Notice(this, reason);
+        _node.UnoReceived += (id, packet) => Post(() => _uno.OnPacket(id, packet));
+        _uno.Changed += OnUnoChanged;
+        _uno.Entered += ShowUno;
+        _unoTimer.Tick += (_, _) => _uno.Step();
         _pong.InviteChanged += OnInvite;
         _pong.Note += (id, text) => { if (_chats.TryGetValue(id, out var chat)) chat.WriteNote(text); };
         _node.MessageAdded += (id, m) => Post(() => OnMessage(id, m));
@@ -418,6 +427,7 @@ internal sealed partial class MainForm : GuardedForm, IThemed
     }
 
     private void FillGames() => _games.Show(_store.VillageView, Village?.Fade ?? _store.VillageFade, Village is not null, _worlds.List(Village?.Game),
+        [.. _uno.List().Select(i => new Table(i.Id, Uno.UnoText.Title(_store, i.Host), Uno.UnoText.Status(i, _store.Identity.Id), Uno.UnoText.Button(i), i.Joined))],
         [.. _store.Contacts.Where(c => _node.IsOnline(c.Id)).OrderByDescending(c => _pong.HasInvite(c.Id)).ThenByDescending(c => c.Added).ThenBy(c => c.Name, StringComparer.CurrentCultureIgnoreCase)
             .Select(c => new Rival(c.Id, c.Name, c.PongBest == 0 ? "on-line" : $"{PongForm.Hits(c.PongBest)}, {c.PongWins} x {c.PongLosses}", _pong.HasInvite(c.Id), _pong.IsPlaying(c.Id)))]);
 
@@ -556,11 +566,11 @@ internal sealed partial class MainForm : GuardedForm, IThemed
         if (LastOf(row.Id!) is not { } last) return row;
         var time = DateTimeOffset.FromUnixTimeMilliseconds(last.Ts).LocalDateTime;
         var who = group is null || last.Mine ? "" : _store.NameOf(last.From ?? "", group).Split(' ')[0] + ": ";
-        var text = last.File is { } file ? Shelf.IsSticker(file) ? "Figurinha" : Shelf.IsGif(file) ? "GIF" : file.IsImage ? "Foto" : file.Name : last.Text.Length > 200 ? last.Text[..200] : last.Text;
+        var text = last.Uno is not null ? "UNO" : last.File is { } file ? Shelf.IsSticker(file) ? "Figurinha" : Shelf.IsGif(file) ? "GIF" : file.IsImage ? "Foto" : file.Name : last.Text.Length > 200 ? last.Text[..200] : last.Text;
         return row with
         {
             Preview = who + text.ReplaceLineEndings(" "), Delivered = last.Mine ? last.Delivered : null,
-            Icon = last.File is null || who != "" ? null : Shelf.IsSticker(last.File) ? Theme.Icons.Sticker : last.File.IsImage ? Theme.Icons.Camera : Theme.Icons.File,
+            Icon = last.Uno is not null && who == "" ? Theme.Icons.Game : last.File is null || who != "" ? null : Shelf.IsSticker(last.File) ? Theme.Icons.Sticker : last.File.IsImage ? Theme.Icons.Camera : Theme.Icons.File,
             Time = time.Date == DateTime.Today ? time.ToString("HH:mm") : time.Date == DateTime.Today.AddDays(-1) ? "Ontem" : time.ToString("dd/MM/yyyy"),
         };
     }
@@ -589,7 +599,7 @@ internal sealed partial class MainForm : GuardedForm, IThemed
             _open = id;
             if (!_chats.TryGetValue(id, out var chat))
             {
-                _chats[id] = chat = new ChatPane(_store, _node, _avatars, _shelf, id) { Visible = false };
+                _chats[id] = chat = new ChatPane(_store, _node, _avatars, _shelf, _uno, id) { Visible = false };
                 chat.ContactEdited += () => RefreshContact(id);
                 chat.InfoRequested += () => ShowInfo(!_infoOpen);
                 chat.BackRequested += CloseChat;
@@ -660,6 +670,7 @@ internal sealed partial class MainForm : GuardedForm, IThemed
         if (Watching(id)) { MarkRead(id); return; }
 
         RefreshList();
+        if (message.Uno is not null) { NotifyInvite(); return; }
         // Sem nome nem texto: a notificação é do Windows e apareceria numa captura.
         Notify(_store.NotifyTexts.Message is { Length: > 0 } text ? text : ChatStore.DefaultNotifyMessage);
     }
@@ -675,7 +686,7 @@ internal sealed partial class MainForm : GuardedForm, IThemed
 
     private void MarkInvites()
     {
-        _railGames.Dot = _worlds.HasInvite || _store.Contacts.Any(c => _pong.HasInvite(c.Id));
+        _railGames.Dot = _worlds.HasInvite || _uno.HasInvite || _store.Contacts.Any(c => _pong.HasInvite(c.Id));
         _railGames.Invalidate();
     }
 
@@ -797,6 +808,7 @@ internal sealed partial class MainForm : GuardedForm, IThemed
             _tray.Remove();
             // Fecha o navegador antes, para os dados dele serem cifrados na saída.
             foreach (var form in Application.OpenForms.OfType<BrowserForm>().ToArray()) form.Close();
+            foreach (var form in Application.OpenForms.OfType<Uno.UnoForm>().ToArray()) form.CloseNow();
             foreach (var form in Application.OpenForms.OfType<Rts.VillageForm>().ToArray()) form.Close(); // salva a vila
             return;
         }
@@ -810,7 +822,7 @@ internal sealed partial class MainForm : GuardedForm, IThemed
     {
         if (disposing)
         {
-            _clock.Dispose(); _tray.Dispose(); _notifyPicture.Dispose(); _guardTimer.Dispose();
+            _clock.Dispose(); _tray.Dispose(); _notifyPicture.Dispose(); _guardTimer.Dispose(); _unoTimer.Dispose();
             foreach (var menu in (ContextMenuStrip[])[_systemMenu, _newMenu, _helpMenu, _chatMenu]) menu.Dispose();
         }
         base.Dispose(disposing);

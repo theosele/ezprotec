@@ -2,6 +2,7 @@ using System.Drawing.Drawing2D;
 using EzProtec.Core;
 using EzProtec.Core.Rts;
 using EzProtec.UI.Rts;
+using EzProtec.UI.Uno;
 
 namespace EzProtec.UI;
 
@@ -14,6 +15,9 @@ internal sealed record Rival(string Id, string Name, string Record, bool Invited
 /// <param name="Live">Alguém está jogando nele agora.</param>
 internal sealed record Realm(string Id, string Who, string About, bool Invited, bool Live, bool Here);
 
+/// <summary>Uma partida de UNO aberta.</summary>
+internal sealed record Table(string Id, string Title, string Status, string? Button, bool Joined);
+
 /// <summary>Aba de jogos: cada um com o botão de jogar, os colegas para convidar e as configurações que tiver.</summary>
 internal sealed class GamesPanel : ScrollView
 {
@@ -25,15 +29,16 @@ internal sealed class GamesPanel : ScrollView
     private Bitmap? _village;
     private List<Rival> _rivals = [];
     private List<Realm> _realms = [];
+    private List<Table> _tables = [];
     private GameView _view;
     private bool _villageOpen, _sliding;
     private int _fade, _over = -1, _cursor = -1;
 
-    public event Action? BackRequested, VillageRequested, FriendsRequested;
+    public event Action? BackRequested, VillageRequested, FriendsRequested, UnoRequested;
     public event Action<string>? RealmRequested, RealmRefused, RealmDeleted;
     public event Action<GameView>? ViewChosen;
     public event Action<int>? FadeChosen;
-    public event Action<string>? PongRequested;
+    public event Action<string>? PongRequested, UnoEntered;
     public event Action<string, bool>? InviteAnswered;
 
     public GamesPanel(Avatars avatars)
@@ -45,9 +50,9 @@ internal sealed class GamesPanel : ScrollView
         Controls.Add(_back);
     }
 
-    public void Show(GameView view, int fade, bool villageOpen, List<Realm> realms, List<Rival> rivals)
+    public void Show(GameView view, int fade, bool villageOpen, List<Realm> realms, List<Table> tables, List<Rival> rivals)
     {
-        (_view, _villageOpen, _realms, _rivals) = (view, villageOpen, realms, rivals);
+        (_view, _villageOpen, _realms, _tables, _rivals) = (view, villageOpen, realms, tables, rivals);
         if (!_sliding) _fade = fade;
         SetContentHeight(Compose(null));
     }
@@ -108,10 +113,23 @@ internal sealed class GamesPanel : ScrollView
         }
         Button(new Rectangle(left, y, width, S(36)), "Convidar amigos", false, () => FriendsRequested?.Invoke());
         y += S(36);
+        Separate();
 
-        y += S(14);
-        if (g is not null) { using var line = new Pen(Theme.Line); g.DrawLine(line, left, y - Offset, left + width, y - Offset); }
-        y += S(18);
+        Header("UNO", "2 a 10 jogadores · cartas");
+        Button(new Rectangle(left + width - S(96), y - S(58), S(96), S(36)), "Jogar", true, () => UnoRequested?.Invoke());
+        foreach (var table in _tables)
+        {
+            var id = table.Id;
+            if (table.Button is { } label) Button(new Rectangle(left + width - S(104), y + S(8), S(104), S(36)), label, !table.Joined, () => UnoEntered?.Invoke(id));
+            if (g is not null)
+            {
+                var text = new Rectangle(left, y - Offset + S(6), width - S(114), S(21));
+                Theme.Write(g, table.Title, Theme.Font(S(15)), text, Theme.Text);
+                Theme.Write(g, table.Status, Theme.Font(S(13)), text with { Y = text.Bottom, Height = S(19) }, table.Button is null ? Theme.Muted : Theme.Accent);
+            }
+            y += S(52);
+        }
+        Separate();
 
         Header("Pong", "2 jogadores · ganha quem fizer 7 pontos");
         if (_rivals.Count == 0) Line("Ninguém on-line agora. Quem abrir o EzProtec na mesma rede aparece aqui para você convidar.");
@@ -139,6 +157,13 @@ internal sealed class GamesPanel : ScrollView
         }
         return y + S(20);
 
+        void Separate()
+        {
+            y += S(14);
+            if (g is not null) { using var line = new Pen(Theme.Line); g.DrawLine(line, left, y - Offset, left + width, y - Offset); }
+            y += S(18);
+        }
+
         void Header(string name, string about)
         {
             if (g is not null)
@@ -155,8 +180,9 @@ internal sealed class GamesPanel : ScrollView
                     g.DrawImage(_village, new Rectangle(icon.X + (icon.Width - size.Width) / 2, icon.Y + (icon.Height - size.Height) / 2, size.Width, size.Height));
                     g.Restore(state);
                 }
+                else if (name == "UNO") UnoArt.Draw(g, new RectangleF(icon.X + S(13), icon.Y + S(7), S(26), S(38)), null);
                 else Theme.Glyph(g, Theme.Icons.Game, icon, S(26), Theme.Accent);
-                var text = new Rectangle(icon.Right + S(14), icon.Y, width - S(66) - (name == "Conquistadores" ? S(104) : 0), S(26));
+                var text = new Rectangle(icon.Right + S(14), icon.Y, width - S(66) - (name == "Pong" ? 0 : S(104)), S(26));
                 Theme.Write(g, name, Theme.Font(S(17), true), text, Theme.Text);
                 Theme.Write(g, about, Theme.Font(S(13)), text with { Y = text.Bottom, Height = S(22) }, Theme.Muted);
             }

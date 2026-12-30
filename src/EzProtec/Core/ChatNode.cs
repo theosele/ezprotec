@@ -5,6 +5,7 @@ using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Text.Json;
+using EzProtec.Core.Uno;
 
 namespace EzProtec.Core;
 
@@ -29,13 +30,13 @@ public sealed partial class ChatNode : IDisposable
     private static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(8);
 
     internal sealed record Envelope(string Type, string? Id = null, string? Text = null, long Ts = 0, float[]? Data = null,
-        string? Group = null, Attachment? File = null, byte[]? Bytes = null, SignedGroup? Signed = null);
+        string? Group = null, Attachment? File = null, byte[]? Bytes = null, SignedGroup? Signed = null, string? Uno = null);
 
     private sealed class Link(SecureChannel channel)
     {
         public SecureChannel Channel => channel;
         public HashSet<string> Sent { get; } = [];
-        /// <summary>O último pacote do jogo de vila; o seguinte espera por ele, para chegarem na ordem.</summary>
+        /// <summary>O último pacote dos jogos; o seguinte espera por ele, para chegarem na ordem.</summary>
         public Task Game { get; set; } = Task.CompletedTask;
         /// <summary>Arquivos pedidos pelo outro lado, enviados dois por vez.</summary>
         public HashSet<string> Serving { get; } = [];
@@ -102,10 +103,10 @@ public sealed partial class ChatNode : IDisposable
     public bool IsOnline(string id) { lock (_links) return _links.ContainsKey(id); }
 
     /// <summary>Guarda a mensagem e a envia já, ou assim que o contato ficar on-line.</summary>
-    public void Send(string conversationId, string text, Attachment? file = null)
+    public void Send(string conversationId, string text, Attachment? file = null, string? uno = null)
     {
         if (text.Length > MaxText || (text.Length == 0 && file is null)) throw new ArgumentException("Tamanho de mensagem inválido.");
-        var message = new ChatMessage(Guid.NewGuid().ToString("N"), true, text, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) { File = file };
+        var message = new ChatMessage(Guid.NewGuid().ToString("N"), true, text, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) { File = file, Uno = uno };
         if (ChatStore.IsGroup(conversationId))
         {
             if (_store.FindGroup(conversationId) is not { } group || !_store.IsActive(group))
@@ -267,7 +268,7 @@ public sealed partial class ChatNode : IDisposable
             case "msg" or "gmsg" when e.Id is { Length: > 0 and <= 64 } && e.File is null or { IsValid: true }
                     && (e.Text is { Length: > 0 and <= MaxText } || (e.File is not null && e.Text is null or "")):
                 var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                var message = new ChatMessage(e.Id!, false, e.File is null ? e.Text! : "", Math.Clamp(e.Ts, 0, now)) { File = e.File };
+                var message = new ChatMessage(e.Id!, false, e.File is null ? e.Text! : "", Math.Clamp(e.Ts, 0, now)) { File = e.File, Uno = e.File is null && UnoLobby.IsId(e.Uno) ? e.Uno : null };
                 if (e.Type == "gmsg")
                 {
                     if (e.Group is not null) await OnGroupMessage(id, link, e, message);
@@ -307,6 +308,9 @@ public sealed partial class ChatNode : IDisposable
             case "game" when Rts.PlanetCard.IsId(e.Id ?? "") && e.Text is { Length: > 0 and <= 16 }:
                 GameReceived?.Invoke(id, new Rts.GamePacket(e.Id!, e.Text, e.Ts, e.Bytes));
                 break;
+            case "uno" when UnoLobby.IsId(e.Id) && e.Text is { Length: > 0 and <= 16 } && e.Bytes is null or { Length: <= MaxUnoData }:
+                UnoReceived?.Invoke(id, new UnoPacket(e.Id!, e.Text!, e.Bytes));
+                break;
             case "photo" when e.Bytes is null or { Length: <= MaxPhoto }:
                 PhotoReceived?.Invoke(id, e.Bytes ?? []);
                 break;
@@ -335,7 +339,7 @@ public sealed partial class ChatNode : IDisposable
             if (link is null) return;
             foreach (var m in _store.Messages(id).Where(m => m.Mine && !m.Delivered))
                 if (link.Sent.Add(m.Id))
-                    await SendAsync(link, new Envelope("msg", m.Id, m.File is null ? m.Text : OldVersionText(m.File), m.Ts, File: m.File));
+                    await SendAsync(link, new Envelope("msg", m.Id, m.File is null ? m.Text : OldVersionText(m.File), m.Ts, File: m.File, Uno: m.Uno));
             await FlushGroupsAsync(id, link);
             await AnnounceGroupPhotosAsync(id, link);
         }

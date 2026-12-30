@@ -1,4 +1,6 @@
 using EzProtec.Core;
+using EzProtec.Core.Uno;
+using EzProtec.UI.Uno;
 
 namespace EzProtec.UI;
 
@@ -11,6 +13,7 @@ internal sealed partial class ChatPane : UserControl, IThemed
     private readonly ChatNode _node;
     private readonly Avatars _avatars;
     private readonly Shelf _shelf;
+    private readonly UnoLobby _uno;
     private readonly string _id;
     private readonly HashSet<string> _shown = [];
 
@@ -43,18 +46,20 @@ internal sealed partial class ChatPane : UserControl, IThemed
     public event Action? VillageRequested;
     public event Action<bool>? InviteAnswered;
 
-    public ChatPane(ChatStore store, ChatNode node, Avatars avatars, Shelf shelf, string id)
+    public ChatPane(ChatStore store, ChatNode node, Avatars avatars, Shelf shelf, UnoLobby uno, string id)
     {
         _store = store;
         _node = node;
         _avatars = avatars;
         _shelf = shelf;
+        _uno = uno;
         _id = id;
         _commands =
         [
             ("ajuda", "mostra esta lista", ShowHelp),
             ("recorde", "mostra os recordes do pong", ShowRecords),
             ("conquistadores", "abre o jogo de construir uma vila", () => VillageRequested?.Invoke()),
+            ("uno", "convida para uma partida de UNO", RequestUno),
             ("atualizar", "procura uma versão nova do EzProtec", () => UpdateRequested?.Invoke()),
         ];
         if (!IsGroup) _commands =
@@ -71,6 +76,8 @@ internal sealed partial class ChatPane : UserControl, IThemed
         _view.SaveFile += SaveFile;
         _view.KeepPicture += KeepPicture;
         _view.OpenMotion = OpenMotion;
+        _view.ReadInvite = m => UnoText.Card(_store, _uno.Find(m.Uno!), m.Mine ? _store.Identity.Id : m.From ?? _id, _store.FindGroup(_id));
+        _view.InviteClicked += _uno.Enter;
         _panel = new MediaPanel(shelf) { Visible = false };
         _panel.Chosen += SendMedia;
         _panel.EmojiChosen += InsertEmoji;
@@ -290,6 +297,16 @@ internal sealed partial class ChatPane : UserControl, IThemed
         if (_node.IsOnline(_id)) PongRequested?.Invoke();
         else WriteNote("Para jogar pong, a pessoa precisa estar on-line.");
     }
+
+    private void RequestUno()
+    {
+        var group = _store.FindGroup(_id);
+        if (!CanSend) return;
+        if (group is null ? _node.IsOnline(_id) : group.Members.Any(m => _node.IsOnline(m.Id))) _uno.Create(_id);
+        else WriteNote(group is null ? "Para jogar UNO, a pessoa precisa estar on-line." : "Ninguém do grupo está on-line.");
+    }
+
+    public void RefreshInvites() => _view.RefreshInvites();
 
     private void ShowRecords()
     {

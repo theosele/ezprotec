@@ -255,7 +255,7 @@ internal static class Dialogs
             Width = 320, Height = 220, CheckOnClick = true, IntegralHeight = false, BorderStyle = BorderStyle.None, BackColor = Theme.Field, ForeColor = Theme.Text, AccessibleName = "Quem convidar",
         });
         foreach (var person in people) list.Items.Add(person.Name);
-        form.Validate(() => list.CheckedIndices.Count == 0 ? "Escolha pelo menos uma pessoa." : list.CheckedIndices.Count > most ? $"Cabem mais {most} neste mundo." : null);
+        form.Validate(() => list.CheckedIndices.Count == 0 ? "Escolha pelo menos uma pessoa." : list.CheckedIndices.Count > most ? $"Cabem mais {most}." : null);
         form.Button("Cancelar", DialogResult.Cancel);
         form.Button("Convidar", DialogResult.OK);
         form.Shown += (_, _) => list.Focus();

@@ -1,4 +1,5 @@
 using EzProtec.Core;
+using EzProtec.UI.Uno;
 
 namespace EzProtec.UI;
 
@@ -27,6 +28,8 @@ internal sealed class MessageView : ScrollView, IThemed
         /// <summary>Só nos textos com emojis, que têm desenho próprio.</summary>
         public EmojiLayout? Layout;
         public Rectangle TextBox; // dentro do balão
+        /// <summary>Convite para o UNO: aparece no lugar do texto e acompanha a partida.</summary>
+        public InviteCard? Card;
     }
 
     private const TextFormatFlags Wrap = TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl;
@@ -46,6 +49,9 @@ internal sealed class MessageView : ScrollView, IThemed
     /// <summary>Abre um GIF para animar, enquanto ele está à vista.</summary>
     public Func<ChatMessage, Motion?>? OpenMotion;
     public event Action? SecurityClicked;
+    /// <summary>Como está a partida de um convite.</summary>
+    public Func<ChatMessage, InviteCard>? ReadInvite;
+    public event Action<string>? InviteClicked;
 
     public MessageView(Avatars avatars, bool group)
     {
@@ -95,9 +101,26 @@ internal sealed class MessageView : ScrollView, IThemed
         Add(new Item
         {
             Kind = Kind.Message, Message = message, Text = message.File is null ? message.Text.ReplaceLineEndings("\n") : "", Who = who, Picture = picture,
+            Card = message.Uno is null ? null : ReadInvite?.Invoke(message),
             Sticker = picture is not null && Shelf.IsSticker(message.File!),
             Time = time.ToString("HH:mm"), First = previous is null || previous.Mine != message.Mine || previous.From != message.From,
         });
+    }
+
+    /// <summary>As partidas mudaram: refaz os convites.</summary>
+    public void RefreshInvites()
+    {
+        var changed = false;
+        foreach (var item in _items.Where(i => i.Card is not null))
+        {
+            var card = ReadInvite!(item.Message!);
+            if (card with { Faces = item.Card!.Faces } == item.Card && card.Faces.SequenceEqual(item.Card.Faces)) continue;
+            (item.Card, item.MeasuredFor, changed) = (card, -1, true);
+        }
+        if (!changed) return;
+        var end = Pinned;
+        Arrange();
+        if (end) ScrollToEnd();
     }
 
     private static string DayName(DateTime day) => (DateTime.Today - day).Days switch
@@ -159,7 +182,13 @@ internal sealed class MessageView : ScrollView, IThemed
         var max = Math.Min(Width - Side * 2, Width * (Width < S(560) ? 84 : 65) / 100);
         var stamp = Theme.Width(g, item.Time, SmallFont) + (message.Mine ? S(22) : 0) + S(10);
         int padX = S(10), padY = S(6), name = item.Who is not null && item.First ? S(21) : 0;
-        if (item.Sticker)
+        if (item.Card is { } card)
+        {
+            var width = Math.Min(max, S(300));
+            item.TextBox = new Rectangle(padX, padY + name, width - padX * 2, S(50) + (card.Faces.Length > 0 ? S(56) : 0) + (card.Button is null ? 0 : S(44)));
+            item.Size = new Size(width, item.TextBox.Bottom + S(20));
+        }
+        else if (item.Sticker)
         {
             var side = Math.Min(max, S(170));
             var scale = Math.Min((double)side / item.Picture!.Width, (double)side / item.Picture.Height);
@@ -307,6 +336,7 @@ internal sealed class MessageView : ScrollView, IThemed
             Theme.Write(g, ChatPane.SizeText(file.Size), Theme.Font(S(12)), new Rectangle(left, box.Y + S(30), width, S(18)), stampColor);
             PaintSave(g, SaveButton(item, r), Theme.Mix(color, Theme.Text, _overSave && _over == item ? 0.2 : 0.1), Theme.Text);
         }
+        else if (item.Card is { } card) PaintInvite(g, item, card, box, color, stampColor);
         else if (item.Layout is { } layout) layout.Draw(g, box.Location, TextFont, Theme.Text);
         else TextRenderer.DrawText(g, item.Padded, TextFont, box, Theme.Text, Wrap);
 
@@ -319,6 +349,28 @@ internal sealed class MessageView : ScrollView, IThemed
             right -= S(21);
         }
         Theme.Write(g, item.Time, SmallFont, new Rectangle(right - S(60), line, S(60), S(17)), stampColor, TextFormatFlags.Right);
+    }
+
+    private Rectangle InviteButton(Item item, Rectangle bubble) => item.Card?.Button is null ? Rectangle.Empty
+        : Inside(bubble, item.TextBox) is var box ? new Rectangle(box.X, box.Bottom - S(38), box.Width, S(36)) : default;
+
+    private void PaintInvite(Graphics g, Item item, InviteCard card, Rectangle box, Color back, Color muted)
+    {
+        UnoArt.Draw(g, new RectangleF(box.X + S(2), box.Y + S(3), S(28), S(42)), null);
+        var text = new Rectangle(box.X + S(42), box.Y + S(3), box.Width - S(42), S(22));
+        Theme.Write(g, card.Title, Theme.Font(S(15), true), text, Theme.Text);
+        Theme.Write(g, card.Status, Theme.Font(S(13)), text with { Y = text.Bottom, Height = S(19) }, muted);
+        if (card.Faces.Length > 0)
+        {
+            var size = S(28);
+            var step = Math.Min(size + S(4), (box.Width - size) / Math.Max(1, card.Faces.Length - 1));
+            for (var i = 0; i < card.Faces.Length; i++) _avatars.Draw(g, card.Faces[i], new Rectangle(box.X + i * step, box.Y + S(53), size, size));
+            Theme.Write(g, card.Names, Theme.Font(S(12)), new Rectangle(box.X, box.Y + S(84), box.Width, S(18)), muted);
+        }
+        if (card.Button is null) return;
+        var button = new Rectangle(box.X, box.Bottom - S(38), box.Width, S(36));
+        Theme.Fill(g, button, button.Height / 2f, _over == item && _overSave ? Theme.Mix(Theme.Accent, Color.Black, 0.08) : Theme.Accent);
+        Theme.Write(g, card.Button, Theme.Font(S(14), true), button, Theme.OnAccent, TextFormatFlags.HorizontalCenter);
     }
 
     private void PaintSender(Graphics g, Item item, Rectangle r)
@@ -370,8 +422,9 @@ internal sealed class MessageView : ScrollView, IThemed
         if (Dragging) return;
         var down = !AtBottom && DownButton.Contains(e.Location);
         var over = down ? null : HitTest(e.Location);
-        var save = over is { Sticker: false, Message.File: not null } && SaveButton(over, Place(over)).Contains(e.Location);
-        Cursor = down || over is { Kind: Kind.Security } || over?.Message?.File is not null ? Cursors.Hand : Cursors.Default;
+        var save = over is { Sticker: false, Message.File: not null } && SaveButton(over, Place(over)).Contains(e.Location)
+            || over?.Card is not null && InviteButton(over, Place(over)).Contains(e.Location);
+        Cursor = down || over is { Kind: Kind.Security } || over?.Message?.File is not null || over?.Card is not null && save ? Cursors.Hand : Cursors.Default;
         if (over == _over && save == _overSave && down == _overDown) return;
         (_over, _overSave, _overDown) = (over, save, down);
         Invalidate();
@@ -390,6 +443,11 @@ internal sealed class MessageView : ScrollView, IThemed
         if (ScrollMouseDown(e)) return;
         if (!AtBottom && DownButton.Contains(e.Location)) { ScrollToEnd(); return; }
         if (HitTest(e.Location) is not { } item) return;
+        if (item.Card is not null)
+        {
+            if (e.Button == MouseButtons.Left && InviteButton(item, Place(item)).Contains(e.Location)) InviteClicked?.Invoke(item.Message!.Uno!);
+            return;
+        }
         if (e.Button == MouseButtons.Right) { ShowMenu(item, e.Location); return; }
         if (e.Button != MouseButtons.Left) return;
         if (item.Kind == Kind.Security) SecurityClicked?.Invoke();

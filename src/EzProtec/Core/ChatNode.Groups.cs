@@ -50,7 +50,7 @@ public sealed partial class ChatNode
             if (!_store.IsActive(group) || !group.Has(id)) continue;
             foreach (var m in _store.Messages(group.Id).Where(m => m.Mine && m.Waiting.Contains(id)))
                 if (link.Sent.Add(m.Id))
-                    await SendAsync(link, new Envelope("gmsg", m.Id, m.Text, m.Ts, Group: group.Id, File: m.File));
+                    await SendAsync(link, new Envelope("gmsg", m.Id, m.Text, m.Ts, Group: group.Id, File: m.File, Uno: m.Uno));
         }
     }
 
