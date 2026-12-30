@@ -43,5 +43,14 @@ jobs:
         run: |
           $hash = (Get-FileHash dist/EzProtec.exe -Algorithm SHA256).Hash
           $notes = "Para atualizar: com o EzProtec aberto, abra este EzProtec.exe e clique em **Atualizar**.`n`nSHA-256: ``$hash``"
-          gh release create $env:GITHUB_REF_NAME dist/EzProtec.exe --title "EzProtec $env:GITHUB_REF_NAME" --generate-notes --notes $notes
+          # Com <TestRelease>true</TestRelease> no projeto, sai como pré-lançamento.
+          $test = ([xml](Get-Content src/EzProtec/EzProtec.csproj)).Project.PropertyGroup.TestRelease -contains 'true'
+          $title = "EzProtec $env:GITHUB_REF_NAME"
+          $extra = @()
+          if ($test) {
+            $title += ' (teste)'
+            $extra = @('--prerelease')
+            $notes = "**Versão de teste.** O Conquistadores ainda está em desenvolvimento, e as vilas salvas podem deixar de abrir em versões futuras. Para jogar em grupo, todos precisam desta mesma versão.`n`n$notes"
+          }
+          gh release create $env:GITHUB_REF_NAME dist/EzProtec.exe --title $title --generate-notes --notes $notes @extra
           if ($LASTEXITCODE -ne 0) { throw 'Não foi possível criar a Release.' }

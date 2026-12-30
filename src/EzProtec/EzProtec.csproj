@@ -7,7 +7,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>EzProtec</RootNamespace>
     <AssemblyName>EzProtec</AssemblyName>
-    <Version>0.8.0</Version>
+    <Version>0.9.0</Version>
+    <!-- Versão de teste: a Release sai como pré-lançamento e o /atualizar não a oferece. -->
+    <TestRelease>true</TestRelease>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
