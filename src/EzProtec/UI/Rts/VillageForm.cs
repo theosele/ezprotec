@@ -503,7 +503,7 @@ internal sealed class VillageForm : GuardedForm
         int rest = height - Side - gap, tree = Math.Min(rest - gap - above - LogicalToDeviceUnits(36), LogicalToDeviceUnits(360));
         _tree.SetBounds(_panel.Left, rest - above - tree, _panel.Width, Math.Max(1, tree));
         _realm.Bounds = _people.Bounds = _tree.Bounds;
-        var trip = new Size(Math.Min(_tree.Width, LogicalToDeviceUnits(680)), Math.Min(_tree.Height, LogicalToDeviceUnits(320)));
+        var trip = new Size(Math.Min(_tree.Width, LogicalToDeviceUnits(680)), Math.Min(_tree.Height, LogicalToDeviceUnits(356)));
         _trip.SetBounds(_tree.Left + (_tree.Width - trip.Width) / 2, _tree.Top + (_tree.Height - trip.Height) / 2, trip.Width, trip.Height);
         _moved = true;
     }
@@ -553,7 +553,7 @@ internal sealed class VillageForm : GuardedForm
 
     private void GoHome()
     {
-        var home = _world.HomeOf(_me)!;
+        if (_world.HomeOf(_me) is not { } home) { var (x, y) = _planet.HomeOf(_store.Identity.Id)!.Value; View(x, y); return; } // todos saíram dali
         _map.LookAt(home.X + home.Spec.Size / 2f, home.Y + home.Spec.Size / 2f);
         _moved = true;
     }
@@ -778,10 +778,10 @@ internal sealed class VillageForm : GuardedForm
 
     private string? WhyNotTrain(Player me) => me.Units + _world.QueueOf(_me) >= me.Room ? "Falta moradia." : me.CanPay(Rules.VillagerCost) || me.Units + _world.QueueOf(_me) == 0 ? null : "Falta comida.";
 
-    private void Travel(int[] people, int[] cargo, int herd)
+    private void Travel(int[] people, int[] cargo, int herd, Errand errand)
     {
-        if (_world.Apply(_me, new RtsCommand(CommandKind.Travel, people, _destination.X, _destination.Y, herd, Cargo: cargo)) is { } refused) { Tell(refused); return; }
-        Tell("Caravana saindo.");
+        if (_world.Apply(_me, new RtsCommand(CommandKind.Travel, people, _destination.X, _destination.Y, herd, X2: (int)errand, Cargo: cargo)) is { } refused) { Tell(refused); return; }
+        Tell("Expedição saindo.");
         OpenTab(0);
     }
 
@@ -862,7 +862,7 @@ internal sealed class VillageForm : GuardedForm
     internal static string Lasting(int ticks) => ticks < 600 ? $"{ticks / 10} s" : ticks % 600 < 60 ? $"{ticks / 600} min" : $"{ticks / 600} min {ticks % 600 / 10} s";
 
     private (string Title, string Text) Trip() => (_planet.InfoOf(_destination.X, _destination.Y).Name,
-        string.Join("\n", _planet.Caravans.Where(c => c.Key == _store.Identity.Id).Take(5).Select(c => $"Caravana para {_planet.InfoOf(c.Group.ToX, c.Group.ToY).Name}: {Lasting(c.Left)}")));
+        string.Join("\n", _planet.Caravans.Where(c => c.Key == _store.Identity.Id).Take(5).Select(c => $"A caminho de {_planet.InfoOf(c.Group.ToX, c.Group.ToY).Name}: {Lasting(c.Left)}")));
 
     private PanelAction[] TravelActions()
     {
@@ -881,6 +881,7 @@ internal sealed class VillageForm : GuardedForm
 
     private PanelAction[] BuildActions(Player me)
     {
+        if (_world.CenterOf(_me) is null) return ErrandActions(me);
         var kinds = Enumerable.Range(0, Rules.BuildingCount).Select(i => (BuildingKind)i);
         if (_group == BuildingGroup.Water)
             return
@@ -896,6 +897,17 @@ internal sealed class VillageForm : GuardedForm
                 () => { _group = g.Key; ShowPanels(); }, Icon: PictureOf(g.First()))),
             new("Animais", "Cercas e pasto", "", null, () => { _group = BuildingGroup.Animals; ShowPanels(); }, Icon: IconOf(GameIcon.Fence))];
     }
+
+    private static readonly GameIcon[] ErrandIcons = [GameIcon.Stop, GameIcon.Stone, GameIcon.Bow, GameIcon.Wood, GameIcon.Mine, GameIcon.Basket];
+
+    /// <summary>Em uma expedição não se constrói: escolhe-se o que buscar e quando voltar.</summary>
+    private PanelAction[] ErrandActions(Player me) =>
+    [
+        new("Voltar", $"Carga {Math.Min(_world.LoadOf(_me), _world.LoadRoom(_me))}/{_world.LoadRoom(_me)}", "Todos voltam à vila com o que couber.", null, () => Do(new RtsCommand(CommandKind.Errand, X: -1)), Icon: IconOf(GameIcon.House)),
+        .. World.ErrandNames.Select((name, i) => new PanelAction(name, me.Errand == (Errand)i ? "✓ Objetivo" : "", i == 0 ? "Só fazem o que você mandar." : "", i == (int)Errand.Ruins && _world.Info.Ruins == 0 ? "Não há ruínas aqui." : null,
+            () => Do(new RtsCommand(CommandKind.Errand, X: i)), Icon: IconOf(ErrandIcons[i]))),
+        .. Enumerable.Range(0, Rules.BuildingCount).Where(i => Rules.IsPortable((BuildingKind)i)).Select(i => BuildAction(me, (BuildingKind)i)),
+    ];
 
     private Bitmap PictureOf(BuildingKind kind)
     {
@@ -1234,7 +1246,7 @@ internal sealed class VillageForm : GuardedForm
         }
         if (b.Kind == BuildingKind.Camp)
         {
-            _panel.Show(name, b.Spec.Help, Tabs, -1, "", [new PanelAction("Viajar", "Abre o mapa-múndi", "", null, () => OpenTab(WorldTab), Icon: IconOf(GameIcon.Travel))]);
+            _panel.Show(name, b.Spec.Help, Tabs, -1, "", ErrandActions(me));
             return;
         }
         var about = b.Kind switch
@@ -1321,7 +1333,7 @@ internal sealed class VillageForm : GuardedForm
                 else { _map.Selected.Clear(); _map.SelectedBuilding = _map.SelectedAnimal = _map.SelectedArea = 0; }
                 break;
             case Keys.Tab: NextIdle(); break;
-            case Keys.H: GoHome(); _map.Selected.Clear(); _map.SelectedBuilding = _world.HomeOf(_me)!.Id; break;
+            case Keys.H: GoHome(); _map.Selected.Clear(); _map.SelectedBuilding = _world.HomeOf(_me)?.Id ?? 0; break;
             case Keys.X: Unselect(); break;
             case Keys.Z when _map.Selected.Count > 0: Do(new RtsCommand(CommandKind.Stop, SelectedIds)); break;
             case Keys.L when _map.Selected.Count > 0: Do(new RtsCommand(CommandKind.Release, SelectedIds)); break;

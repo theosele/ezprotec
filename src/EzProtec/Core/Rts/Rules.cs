@@ -6,7 +6,7 @@ public enum NodeKind : byte { None, Tree, Berry, Stone, Metal, Fruit, Fish, Ruin
 public enum Ground : byte { Common, Fertile, Sand, Rock, Ford, Shallow, Deep }
 public enum Order : byte { Idle, Move, Gather, Tend, Build, Mine, Study, Fence, Capture, Hunt, Care, Board, Mount, Leave, Fight, Home, Plant, Flee, Stroll, Lounge, Treat, Clean, Craft }
 public enum BuildingKind : byte { Center, Hut, Storage, House, Workshop, Mine, School, Dock, Camp, Shrine, Temple, Torch, Bench }
-public enum CommandKind : byte { Order, Stop, Place, Train, CancelTrain, Rally, Demolish, Research, Work, Zone, Priority, Release, Animal, Mount, Dismount, Travel, Employ, Assign, AreaLevel, EraseArea, Rename, Miracle, Religion, Doctrine, Anoint, Replant, Welcome, SkipGoals, Forge }
+public enum CommandKind : byte { Order, Stop, Place, Train, CancelTrain, Rally, Demolish, Research, Work, Zone, Priority, Release, Animal, Mount, Dismount, Travel, Employ, Assign, AreaLevel, EraseArea, Rename, Miracle, Religion, Doctrine, Anoint, Replant, Welcome, SkipGoals, Forge, Errand }
 /// <summary>Áreas do mapa. As depois de <see cref="Guard"/> só existem como comando: fazer cerca, fazer cercado, marcar animais, fazer ponte, limpar e plantar árvores.</summary>
 public enum ZoneKind : byte { None, Grow, Fruit, Chop, Fish, Pasture, Mine, Guard, Fence, Pen, Capture, Hunt, Bridge, Clear, Plant }
 /// <summary>Tarefas que um colono livre escolhe sozinho.</summary>
@@ -27,6 +27,7 @@ public enum Difficulty : byte { Easy, Normal, Hard }
 /// Em <see cref="CommandKind.Miracle"/>, o <see cref="Miracle"/>, e <paramref name="X2"/> é o dom ou o id de quem revive. Em <see cref="CommandKind.Doctrine"/>, a <see cref="Doctrine"/>, e <paramref name="X"/> é 1 para adotar e -1 para largar; em <see cref="CommandKind.Anoint"/>, 1 para nomear o profeta e -1 para tirar.
 /// Em <see cref="CommandKind.Religion"/>, <paramref name="X"/> é o símbolo, <paramref name="Y"/>, a cor, e <paramref name="X2"/>, o presságio.
 /// Em <see cref="CommandKind.Replant"/>, o id da área, e <paramref name="X"/> é o <see cref="Rts.Replant"/>; em <see cref="CommandKind.Welcome"/>, <paramref name="X"/> é 1 para receber o viajante e -1 para recusar.
+/// Em <see cref="CommandKind.Errand"/>, <paramref name="X"/> é o <see cref="Rts.Errand"/>, ou -1 para voltar à vila; em <see cref="CommandKind.Travel"/>, ele vai em <paramref name="X2"/>.
 /// Em <see cref="CommandKind.Forge"/>, o id da bancada, <paramref name="X"/> é a <see cref="Weapon"/>, e <paramref name="Y"/>, 1 para encomendar e -1 para desistir.
 /// </summary>
 public sealed record RtsCommand(CommandKind Kind, int[]? Units = null, int X = 0, int Y = 0, int Arg = 0, int X2 = 0, int Y2 = 0, int[]? Cargo = null, string? Text = null, AreaLevel Level = AreaLevel.Preferred, Replant Replant = Replant.Always);
@@ -59,7 +60,7 @@ public static class Rules
         new(BuildingGroup.Production, "Mina", "Pedra e metal sem fim. Só em rocha.", 2, 250, 0, 0, false, 0, 60, 0, 0),
         new(BuildingGroup.Knowledge, "Casa do saber", "Até 3 estudam.", 2, 150, 0, 0, false, 0, 40, 0, 0),
         new(BuildingGroup.Water, "Cais", "Até 3 barcos. Recebe recursos.", 2, 200, 0, 0, true, 0, 60, 0, 0),
-        new(BuildingGroup.None, "Acampamento", "O que ficar aqui espera a próxima visita.", 2, 1, 6, 0, true, 0, 0, 0, 0),
+        new(BuildingGroup.None, "Acampamento", "Some quando todos saem. O que não couber fica por aqui.", 2, 1, 6, 0, true, 0, 0, 0, 0),
         new(BuildingGroup.Faith, "Santuário", "Fé de até 10 fiéis. Guarda 100.", 2, 200, 0, 0, false, 0, 40, 20, 0),
         new(BuildingGroup.Faith, "Templo", "Fé de até 30 fiéis. Guarda 200.", 3, 400, 0, 1, false, 0, 80, 80, 20),
         new(BuildingGroup.Light, "Tocha", "Luz para a noite.", 1, 40, 0, 0, false, 0, 10, 0, 0),
@@ -87,6 +88,8 @@ public static class Rules
     public static int Jaguars(Difficulty level) => 1 + (int)level;
 
     /// <summary>Quanto a construção guarda de cada recurso.</summary>
+    /// <summary>Leve o bastante para montar em uma expedição. As construções de defesa entram aqui quando existirem.</summary>
+    public static bool IsPortable(BuildingKind kind) => Of(kind).Group == BuildingGroup.Light;
     public static int SpaceIn(BuildingKind kind) => kind switch { BuildingKind.Center or BuildingKind.Storage => 250, BuildingKind.Camp => 200, _ => 0 };
 
     /// <summary>Tempo até nascer de novo depois de acabar, no nível tranquilo; 0 para o que não volta.</summary>

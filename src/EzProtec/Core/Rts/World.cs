@@ -5,8 +5,14 @@ public sealed class Player(string key, string name, int spotX, int spotY)
     /// <summary>Identidade no EzProtec.</summary>
     public string Key => key;
     public string Name { get; set; } = name;
-    public int SpotX => spotX;
-    public int SpotY => spotY;
+    public int SpotX { get; internal set; } = spotX;
+    public int SpotY { get; internal set; } = spotY;
+    /// <summary>Em uma região visitada: o que foram buscar e a região da vila, para onde voltam.</summary>
+    public Errand Errand { get; internal set; }
+    public int BaseX { get; internal set; }
+    public int BaseY { get; internal set; }
+    /// <summary>Segundos em que ninguém da expedição achou trabalho.</summary>
+    internal int Waiting { get; set; }
     public Stock Stock { get; } = new();
     /// <summary>Guardadas na vila, por <see cref="Weapon"/>.</summary>
     public int[] Arms { get; } = new int[Weapons.Count];
@@ -327,7 +333,7 @@ public sealed partial class World
     {
         var spec = Rules.Of(kind);
         if (kind is BuildingKind.Center or BuildingKind.Camp || spec.Era > Players[player].Era) return false;
-        if (kind is BuildingKind.School or BuildingKind.Shrine or BuildingKind.Temple && CenterOf(player) is null) return false;
+        if (CenterOf(player) is null && !Rules.IsPortable(kind)) return false;
         if (kind == BuildingKind.Dock && (!Players[player].Knows(Tech.Boats) || WaterBeside(x, y, spec.Size) < 0)) return false;
         for (var ty = y; ty < y + spec.Size; ty++)
             for (var tx = x; tx < x + spec.Size; tx++)
@@ -474,6 +480,12 @@ public sealed partial class World
                 return null;
             case CommandKind.Welcome: return Receive(player, c.X >= 0);
             case CommandKind.Forge when c.X > 0 && c.X < Weapons.Count: return Forge(player, building, (Weapon)c.X, c.Y >= 0);
+            case CommandKind.Errand when c.X < 0: return Homeward(player);
+            case CommandKind.Errand when c.X < ErrandNames.Length:
+                if (CenterOf(player) is not null) return "Só em uma expedição.";
+                (p.Errand, p.Waiting) = ((Errand)c.X, 0);
+                foreach (var u in Units) if (u.Owner == player && u.Auto) Quit(u);
+                return null;
             case CommandKind.SkipGoals:
                 p.Goal = Goals.Count;
                 return null;
@@ -495,7 +507,7 @@ public sealed partial class World
             case CommandKind.Dismount:
                 if (!units.Exists(u => u.Mounted)) return "Ninguém escolhido está a cavalo.";
                 return units.FindAll(u => !Dismount(u)).Count > 0 ? "Não há onde deixar o cavalo aqui." : null;
-            case CommandKind.Travel: return Travel(player, units, c.X, c.Y, c.Arg, c.Cargo);
+            case CommandKind.Travel: return Travel(player, units, c.X, c.Y, c.Arg, c.Cargo, (Errand)Math.Clamp(c.X2, 0, ErrandNames.Length - 1));
             case CommandKind.Stop:
                 foreach (var u in units) { Give(u, Order.Idle, -1); u.Wants = NodeKind.None; u.Holding = true; }
                 return null;
@@ -509,7 +521,8 @@ public sealed partial class World
                 return null;
             case CommandKind.Place when c.Arg > 0 && c.Arg < Rules.BuildingCount:
                 var kind = (BuildingKind)c.Arg;
-                if (!CanPlace(player, kind, c.X, c.Y)) return kind == BuildingKind.Mine ? "Só em solo rochoso, sem nada em cima." : kind == BuildingKind.Dock ? "Em terra, encostado na água." : kind is BuildingKind.School or BuildingKind.Shrine or BuildingKind.Temple && CenterOf(player) is null ? "Só na sua vila." : "Não cabe aí.";
+                if (CenterOf(player) is null && !Rules.IsPortable(kind)) return "Só na sua vila.";
+                if (!CanPlace(player, kind, c.X, c.Y)) return kind == BuildingKind.Mine ? "Só em solo rochoso, sem nada em cima." : kind == BuildingKind.Dock ? "Em terra, encostado na água." : "Não cabe aí.";
                 if (units.Count == 0) return "Ninguém disponível.";
                 if (!p.CanPay(Rules.Of(kind).Cost)) return "Faltam recursos.";
                 p.Pay(Rules.Of(kind).Cost);

@@ -60,6 +60,7 @@ public sealed class Party
     public int Owner { get; init; }
     public int ToX { get; init; }
     public int ToY { get; init; }
+    public Errand Errand { get; init; }
     public Stock Cargo { get; } = new();
     /// <summary>Por onde o último saiu: é ali que se entra na região vizinha.</summary>
     public int ExitX { get; internal set; } = World.Size / 2;
@@ -71,7 +72,7 @@ public sealed class Party
 
     internal void Write(BinaryWriter w)
     {
-        w.Write((sbyte)ToX); w.Write((sbyte)ToY); w.Write(Rafts); w.Write((byte)ExitX); w.Write((byte)ExitY);
+        w.Write((sbyte)ToX); w.Write((sbyte)ToY); w.Write((byte)Errand); w.Write(Rafts); w.Write((byte)ExitX); w.Write((byte)ExitY);
         Cargo.Write(w);
         w.Write((byte)People.Count);
         foreach (var t in People) t.Write(w);
@@ -81,7 +82,7 @@ public sealed class Party
 
     internal static Party Read(BinaryReader r, int id, int owner)
     {
-        var p = new Party { Id = id, Owner = owner, ToX = World.Range(r.ReadSByte(), -Planet.ReachX, Planet.ReachX), ToY = World.Range(r.ReadSByte(), -Planet.ReachY, Planet.ReachY), Rafts = r.ReadBoolean() };
+        var p = new Party { Id = id, Owner = owner, ToX = World.Range(r.ReadSByte(), -Planet.ReachX, Planet.ReachX), ToY = World.Range(r.ReadSByte(), -Planet.ReachY, Planet.ReachY), Errand = (Errand)World.Range(r.ReadByte(), 0, World.ErrandNames.Length - 1), Rafts = r.ReadBoolean() };
         (p.ExitX, p.ExitY) = (World.Range(r.ReadByte(), 0, World.Size - 1), World.Range(r.ReadByte(), 0, World.Size - 1));
         p.Cargo.Read(r);
         for (var n = World.Range(r.ReadByte(), 0, 250); n > 0; n--) p.People.Add(Traveler.Read(r));
@@ -177,7 +178,7 @@ public sealed partial class World
     /// <summary>Animais da vila que podem ir junto, guiados por quem viaja.</summary>
     public int HerdToTake(int player) => Animals.Count(a => a.Owner == player && a is { Dead: false, LedBy: 0 });
 
-    private string? Travel(int player, List<Unit> units, int toX, int toY, int animals, int[]? cargo)
+    private string? Travel(int player, List<Unit> units, int toX, int toY, int animals, int[]? cargo, Errand errand)
     {
         if (Math.Abs(toX) > Planet.ReachX || Math.Abs(toY) > Planet.ReachY) return "Essa região fica fora do mundo.";
         if (toX == RegionX && toY == RegionY) return "Já estão nessa região.";
@@ -191,7 +192,7 @@ public sealed partial class World
         if (cargo.Sum(n => (long)n) > CargoRoom(units)) return $"É carga demais: esse grupo leva até {CargoRoom(units)}.";
         if (animals < 0 || animals > units.Count * Rules.HerdPerTraveler) return $"Cada pessoa guia até {Rules.HerdPerTraveler} animais.";
         if (animals > HerdToTake(player)) return "Não há tantos animais na vila.";
-        var party = new Party { Id = _nextId++, Owner = player, ToX = toX, ToY = toY };
+        var party = new Party { Id = _nextId++, Owner = player, ToX = toX, ToY = toY, Errand = errand };
         for (var i = 0; i < 5; i++) p.Stock.Take(i, cargo[i], party.Cargo);
         // Cavalos primeiro: são os que mais servem em viagem.
         foreach (var a in Animals.Where(a => a.Owner == player && a is { Dead: false, LedBy: 0 }).OrderBy(a => a.Kind == AnimalKind.Horse ? 0 : 1).ThenBy(a => a.Id).Take(animals).ToArray()) { party.Herd.Add(a.Kind); Animals.Remove(a); }
@@ -269,6 +270,7 @@ public sealed partial class World
             p.Stock.AddAll(party.Cargo);
             Unload(party.Owner, party.Herd);
         }
+        if (Time % Rules.TicksPerSecond == 0 || Departed.Count > 0) BreakCamps();
     }
 
     // ---------- Chegada ----------
@@ -305,7 +307,7 @@ public sealed partial class World
         return true;
     }
 
-    /// <summary>Recebe um grupo vindo daquele lado. Quem chega pela primeira vez a uma região monta um acampamento.</summary>
+    /// <summary>Recebe um grupo vindo daquele lado. Sem acampamento ali, monta um.</summary>
     internal void Welcome(string key, string name, Party group, int fromX, int fromY)
     {
         int Side(int d, int exit) => d < 0 ? 3 : d > 0 ? Size - 4 : exit; // na mesma altura por onde saíram
@@ -314,7 +316,7 @@ public sealed partial class World
         var index = Players.FindIndex(p => p.Key == key);
         var seen = new bool[Size * Size];
         List<int> land;
-        if (index < 0)
+        if (index < 0 || HomeOf(index) is null)
         {
             // O pedaço de terra mais perto da chegada em que caiba viver um pouco.
             List<int>? best = null;
@@ -324,22 +326,21 @@ public sealed partial class World
                 if (seen[tile]) continue;
                 var piece = Reachable(tile, seen);
                 if (best is not null && piece.Count <= best.Count) continue;
-                var members = piece.ToHashSet();
-                var place = Array.Find(byDistance, t => members.Contains(t) && FitsCamp(t % Size, t / Size, 3));
-                if (place == 0) place = Array.Find(byDistance, t => members.Contains(t) && FitsCamp(t % Size, t / Size, 1));
-                if (place == 0) continue;
+                var place = CampFor(group.Errand, piece, byDistance);
+                if (place < 0) continue;
                 (best, camp) = (piece, place);
                 if (piece.Count >= 400) break;
             }
             if (camp < 0) camp = At(_home.X, _home.Y); // todo mapa tem este lugar livre
             land = best ?? [camp];
-            index = Players.Count;
-            Players.Add(new Player(key, name, camp % Size, camp / Size + 2));
+            if (index < 0) { index = Players.Count; Players.Add(new Player(key, name, 0, 0)); }
+            (Players[index].SpotX, Players[index].SpotY) = (camp % Size, camp / Size + 2);
             AddBuilding(new Building { Id = _nextId++, Owner = index, Kind = BuildingKind.Camp, X = camp % Size, Y = camp / Size, Work = 1 });
         }
         else land = Reachable(FreeNear(Players[index].SpotX, Players[index].SpotY, 0), seen);
         var player = Players[index];
         player.Name = name;
+        (player.Errand, player.Waiting) = (group.Errand, 0);
         var reach = land.ToHashSet();
         var entry = byDistance.Where(t => reach.Contains(t) && CanWalk(t % Size, t / Size)).Take(group.People.Count).DefaultIfEmpty(FreeNear(player.SpotX, player.SpotY, 0)).ToArray();
         for (var i = 0; i < group.People.Count; i++)

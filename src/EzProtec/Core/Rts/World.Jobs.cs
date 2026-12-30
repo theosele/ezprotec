@@ -78,6 +78,7 @@ public sealed partial class World
             else Give(u, Order.Move, FreeNear(Players[u.Owner].SpotX, Players[u.Owner].SpotY + 2, 0));
             return;
         }
+        if (RunErrand(u)) return;
         if (u.Job is { } job && Practice(u, job)) return;
         for (var level = 3; level > 0; level--)
         {

@@ -125,7 +125,7 @@ public sealed class Planet(uint realm, WorldKind kind, Difficulty level = Diffic
         var ticks = TravelTicks(Distance(from.RegionX, from.RegionY, group.ToX, group.ToY), group.People.TrueForAll(t => t.Mounted), group.Rafts);
         var key = from.Players[group.Owner].Key;
         Caravans.Add(new Caravan { Key = key, FromX = from.RegionX, FromY = from.RegionY, Group = group, Total = ticks, Left = ticks });
-        Notices.Add((key, $"A caravana partiu para {InfoOf(group.ToX, group.ToY).Name}{(group.Rafts ? ", de jangada" : "")}.", null));
+        Notices.Add((key, $"A expedição {(HomeOf(key) == (group.ToX, group.ToY) ? "tomou o caminho de casa" : $"partiu para {InfoOf(group.ToX, group.ToY).Name}")}{(group.Rafts ? ", de jangada" : "")}.", null));
     }
 
     private static void Eat(Party group, int passed)
@@ -138,11 +138,13 @@ public sealed class Planet(uint realm, WorldKind kind, Difficulty level = Diffic
     private void Arrive(Caravan c)
     {
         var world = Region(c.Group.ToX, c.Group.ToY);
-        var fresh = !world.Players.Exists(p => p.Key == c.Key);
+        // Dito antes de descarregar: o que trouxeram.
+        var brought = string.Join(", ", Enumerable.Range(0, Rules.ResourceNames.Length).Where(i => c.Group.Cargo[i] > 0).Select(i => $"{c.Group.Cargo[i]} {Rules.ResourceNames[i].ToLowerInvariant()}"));
         var home = _homes.TryGetValue(c.Key, out var at) ? Region(at.X, at.Y).Players.Find(p => p.Key == c.Key) : null;
         world.Welcome(c.Key, home?.Name ?? "", c.Group, c.FromX, c.FromY);
+        if (world.Players.Find(p => p.Key == c.Key) is { } there) (there.BaseX, there.BaseY) = at;
         ShareKnowledge();
-        Notices.Add((c.Key, $"A caravana chegou a {world.Info.Name}{(fresh ? " e montou um acampamento" : "")}.", (world.RegionX, world.RegionY)));
+        Notices.Add((c.Key, at == (world.RegionX, world.RegionY) ? $"A expedição voltou{(brought == "" ? "" : " com " + brought)}." : $"A expedição chegou a {world.Info.Name}.", (world.RegionX, world.RegionY)));
     }
 
     /// <summary>Só a vila pesquisa; quem está fora sabe o mesmo que ela.</summary>
@@ -169,7 +171,7 @@ public sealed class Planet(uint realm, WorldKind kind, Difficulty level = Diffic
         _left[place] = [.. world.Players.Select(p => (p.Key, p.Stock.ToArray()))];
     }
 
-    /// <summary>Onde mais a pessoa tem um recurso, fora da região dada: outras regiões e caravanas.</summary>
+    /// <summary>Onde mais a pessoa tem um recurso, fora da região dada: outras regiões e expedições.</summary>
     public IEnumerable<(string Where, int Amount)> Elsewhere(string key, int x, int y, int resource)
     {
         foreach (var world in _live.Values)

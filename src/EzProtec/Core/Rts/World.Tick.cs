@@ -14,7 +14,7 @@ public sealed partial class World
         AdvanceAnimals();
         if (Time % LookEvery == 0) { SpreadAlarm(); BleedAll(); }
         if (Time % Rules.BirthEvery == 0) CheckFamilies();
-        if (Time % Rules.TicksPerSecond == 0) { Regrow(); CheckHunger(); HandOutArms(); Worship(); FollowPlans(); CheckEvents(); }
+        if (Time % Rules.TicksPerSecond == 0) { Regrow(); CheckHunger(); HandOutArms(); Worship(); FollowPlans(); CheckEvents(); CheckErrands(); }
         if (Time % 100 == 0) CheckStumps();
         if (Time % 600 == 0) _unreachable.Clear();
     }

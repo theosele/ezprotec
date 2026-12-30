@@ -28,6 +28,7 @@ public sealed partial class World
             w.Write((byte)p.Era);
             p.Stock.Write(w);
             foreach (var kept in p.Arms) w.Write((short)kept);
+            w.Write((byte)p.Errand); w.Write((byte)p.Waiting); w.Write((sbyte)p.BaseX); w.Write((sbyte)p.BaseY);
             w.Write(p.Known);
             w.Write((sbyte)(p.Research is { } tech ? (int)tech : -1));
             foreach (var done in p.Progress) w.Write(done);
@@ -120,6 +121,7 @@ public sealed partial class World
                 var p = new Player(key, name, x, y) { Era = Range(r.ReadByte(), 0, Rules.Eras.Length - 1) };
                 p.Stock.Read(r);
                 for (var i = 0; i < Weapons.Count; i++) p.Arms[i] = Range(r.ReadInt16(), 0, i == 0 ? 0 : short.MaxValue);
+                (p.Errand, p.Waiting, p.BaseX, p.BaseY) = ((Errand)Range(r.ReadByte(), 0, ErrandNames.Length - 1), Range(r.ReadByte(), 0, GiveUpAfter), Range(r.ReadSByte(), -Planet.ReachX, Planet.ReachX), Range(r.ReadSByte(), -Planet.ReachY, Planet.ReachY));
                 Check(p.Key.Length <= 64 && p.Name.Length <= 64);
                 p.Known = Range(r.ReadInt32(), 0, (1 << Techs.Count) - 1);
                 p.Research = Range(r.ReadSByte(), -1, Techs.Count - 1) is >= 0 and var tech ? (Tech)tech : null;
@@ -264,7 +266,7 @@ public sealed partial class World
             for (var n = Range(r.ReadInt16(), 0, Size * Size); n > 0; n--) world._stumps.Add(Range(r.ReadUInt16(), 0, Size * Size - 1));
             for (var n = Range(r.ReadInt16(), 0, MaxBlood); n > 0; n--) world._blood[Range(r.ReadUInt16(), 0, Size * Size - 1)] = r.ReadInt32();
             (world._nextEvent, world._metMadman) = (r.ReadInt32(), r.ReadBoolean());
-            for (var i = 0; i < world.Players.Count; i++) Check(world.HomeOf(i) is not null);
+            for (var i = 0; i < world.Players.Count; i++) Check(world.HomeOf(i) is not null || !world.Units.Exists(u => u.Owner == i));
             world.Recount();
             world.CheckPens();
             return world;

@@ -7,7 +7,7 @@ internal sealed class TripPanel : VillageControl
 {
     private const int Herd = 5; // a linha dos animais, depois dos cinco recursos
     private readonly record struct Row(int Id, string Name, string Job, string Problem);
-    private enum Part { None, Close, Person, All, Slide, Amount, Go, View }
+    private enum Part { None, Close, Person, All, Slide, Amount, Errand, Go, View }
 
     private readonly HashSet<int> _going = [];
     private readonly int[] _load = new int[6], _most = new int[6];
@@ -17,6 +17,8 @@ internal sealed class TripPanel : VillageControl
     private Planet? _planet;
     private int _me, _top, _room, _ticks;
     private (int X, int Y) _to;
+    private Errand _errand;
+    private bool _homeward, _ruined; // indo para a vila; há ruínas lá
     private bool _packed, _viewable; // a carga já foi mexida; há gente lá
     private string? _problem;
     private (Part Part, int Index) _over;
@@ -24,8 +26,8 @@ internal sealed class TripPanel : VillageControl
     private bool _fresh; // o próximo número troca o que está na caixa
 
     public event Action? Closed, Viewed;
-    /// <summary>Quem vai, a carga de cada recurso e quantos animais.</summary>
-    public event Action<int[], int[], int>? Started;
+    /// <summary>Quem vai, a carga de cada recurso, quantos animais e o objetivo.</summary>
+    public event Action<int[], int[], int, Errand>? Started;
 
     public void Open(World world, int me, (int X, int Y) to, IEnumerable<int> chosen)
     {
@@ -34,6 +36,7 @@ internal sealed class TripPanel : VillageControl
         _going.Clear();
         foreach (var id in chosen) _going.Add(id);
         Array.Clear(_load);
+        _chosen = null;
         Visible = true;
     }
 
@@ -41,6 +44,9 @@ internal sealed class TripPanel : VillageControl
     {
         if (_world is null) return;
         (_planet, _viewable) = (planet, viewable);
+        _homeward = planet.HomeOf(_world.Players[_me].Key) == _to;
+        _ruined = planet.InfoOf(_to.X, _to.Y).Ruins > 0;
+        _errand = _homeward ? Errand.Free : _chosen ?? (_ruined ? Errand.Ruins : Errand.Wood);
         var mine = _world.Units.FindAll(u => u.Owner == _me);
         _rows = [.. mine.OrderBy(u => u.Child).ThenBy(u => u.Job is { } job ? (int)job : 98).ThenBy(u => u.Id).Select(u => new Row(u.Id, _world.PersonOf(u).Name,
             u.Child ? "Criança" : ColonistList.JobOf(u, _world.PersonOf(u).Woman), u.Boat != 0 ? "de barco" : u.Order == Order.Leave ? "de saída" : ""))];
@@ -51,7 +57,7 @@ internal sealed class TripPanel : VillageControl
         for (var i = 0; i < 5; i++) _most[i] = Math.Min(_world.Players[_me].Stock[i], _room);
         _most[Herd] = Math.Min(_world.HerdToTake(_me), going.Count * Rules.HerdPerTraveler);
         // Até alguém mexer na carga, sugere a comida do caminho.
-        if (!_packed) _load[0] = going.Count * (_ticks / Rules.MealEvery(_world.Level) + 2);
+        if (!_packed) _load[0] = going.Count * (((_homeward ? 1 : 2) * _ticks + (_homeward ? 0 : 900)) / Rules.MealEvery(_world.Level) + 2);
         for (var i = 0; i < 6; i++) _load[i] = Math.Min(_load[i], _most[i]);
         _problem = going.Count == 0 ? "Ninguém escolhido" : Load > _room ? "Carga demais" : null;
         _top = Math.Clamp(_top, 0, Math.Max(0, _rows.Count - Lines));
@@ -59,10 +65,12 @@ internal sealed class TripPanel : VillageControl
         foreach (var row in _rows) { hash.Add(row); hash.Add(_going.Contains(row.Id)); }
         foreach (var n in _load) hash.Add(n);
         foreach (var n in _most) hash.Add(n);
-        hash.Add(_to); hash.Add(_top); hash.Add(_ticks); hash.Add(_problem); hash.Add(viewable); hash.Add(_typing); hash.Add(_fresh); hash.Add(Size);
+        hash.Add(_to); hash.Add(_errand); hash.Add(_top); hash.Add(_ticks); hash.Add(_problem); hash.Add(viewable); hash.Add(_typing); hash.Add(_fresh); hash.Add(Size);
         ShowIfChanged(hash.ToHashCode());
     }
 
+    private Errand? _chosen;
+    private bool Offers(int errand) => errand != (int)Errand.Ruins || _ruined;
     private int Load => _load.Take(5).Sum();
 
     // ---------- Lugares ----------
@@ -77,6 +85,7 @@ internal sealed class TripPanel : VillageControl
     private Rectangle LineAt(int index) => new(Side + S(8), S(44) + index * S(31), Width - Side - S(20), S(29));
     private Rectangle TrackAt(int index) { var r = LineAt(index); return Rectangle.FromLTRB(r.X + S(34), r.Y, r.Right - S(112), r.Bottom); }
     private Rectangle AmountAt(int index) { var t = TrackAt(index); return new(t.Right + S(12), t.Y + S(2), S(50), t.Height - S(4)); }
+    private Rectangle ErrandAt(int index) { var r = LineAt(7); var w = r.Width / World.ErrandNames.Length; return new(r.X + index * w, r.Y + S(1), w - S(4), S(26)); }
     private Rectangle GoArea => new(Width - S(12) - S(120), Height - S(44), S(120), S(34));
     private Rectangle ViewArea => _viewable ? new(GoArea.X - S(128), GoArea.Y, S(120), S(34)) : Rectangle.Empty;
 
@@ -118,7 +127,8 @@ internal sealed class TripPanel : VillageControl
         var line = LineAt(6);
         Theme.Write(g, $"Carga {Load}/{_room}", Theme.Font(S(14), true), line, Load > _room ? Bad : Bright);
         Theme.Write(g, VillageForm.Lasting(_ticks), Theme.Font(S(14), true), line, Bright, TextFormatFlags.Right);
-        Button(GoArea, "Viajar", _problem is null, true, _over.Part == Part.Go);
+        for (var i = 0; i < World.ErrandNames.Length && !_homeward; i++) Chip(ErrandAt(i), World.ErrandNames[i], Offers(i), _errand == (Errand)i, _over == (Part.Errand, i));
+        Button(GoArea, "Partir", _problem is null, true, _over.Part == Part.Go);
         if (_viewable) Button(ViewArea, "Ver região", true, false, _over.Part == Part.View);
 
         void Check(Rectangle r, string name, string detail, bool on, bool usable, bool over)
@@ -129,6 +139,12 @@ internal sealed class TripPanel : VillageControl
             var text = Rectangle.FromLTRB(box.Right + S(8), r.Y, r.Right - S(6), r.Bottom);
             Theme.Write(g, name, Theme.Font(S(13), true), text, usable ? Bright : Dim);
             Theme.Write(g, detail, Theme.Font(S(12)), text with { X = text.X + S(88), Width = text.Width - S(88) }, Dim, TextFormatFlags.Right);
+        }
+
+        void Chip(Rectangle r, string text, bool usable, bool on, bool over)
+        {
+            Theme.Fill(g, r, S(5), on ? Gold : over && usable ? Line : Raised);
+            Theme.Write(g, text, Theme.Font(S(12), on), r, on ? Back : usable ? Bright : Dim, TextFormatFlags.HorizontalCenter);
         }
 
         void Button(Rectangle r, string text, bool usable, bool main, bool over)
@@ -144,6 +160,7 @@ internal sealed class TripPanel : VillageControl
     {
         if (CloseArea.Contains(p)) return (Part.Close, 0);
         if (AllArea.Contains(p)) return (Part.All, 0);
+        for (var i = 0; i < World.ErrandNames.Length && !_homeward; i++) if (ErrandAt(i).Contains(p)) return (Part.Errand, i);
         if (GoArea.Contains(p)) return (Part.Go, 0);
         if (ViewArea.Contains(p)) return (Part.View, 0);
         for (var i = _top; i < Math.Min(_rows.Count, _top + Lines); i++) if (RowAt(i).Contains(p)) return (Part.Person, i);
@@ -211,7 +228,8 @@ internal sealed class TripPanel : VillageControl
         {
             case Part.Close: Closed?.Invoke(); return;
             case Part.View: Viewed?.Invoke(); return;
-            case Part.Go: if (_problem is null) Started?.Invoke([.. _going], _load[..5], _load[Herd]); return;
+            case Part.Go: if (_problem is null) Started?.Invoke([.. _going], _load[..5], _load[Herd], _errand); return;
+            case Part.Errand: if (Offers(index)) _chosen = (Errand)index; break;
             case Part.Slide: _sliding = index; Slide(e.X); return;
             case Part.Person when _rows[index].Problem == "": if (!_going.Add(_rows[index].Id)) _going.Remove(_rows[index].Id); break;
             case Part.All:

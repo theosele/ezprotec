@@ -97,6 +97,37 @@ public sealed class PlanetTests(Xunit.Abstractions.ITestOutputHelper output)
         Assert.Equal(planet.Save(), Planet.Load(planet.Save()).Save());
     }
 
+    [Theory]
+    [InlineData(Errand.Ruins), InlineData(Errand.Wood), InlineData(Errand.Ore), InlineData(Errand.Food), InlineData(Errand.Hunt)]
+    public void Expedicao_junta_o_que_foi_buscar_volta_sozinha_e_nao_deixa_acampamento(Errand errand)
+    {
+        var planet = Start(5);
+        var home = planet.Region(0, 0);
+        home.Players[0].Stock[0] = 100;
+        var (x, y) = Find(planet, i => i is { Sea: 0, Ruins: > 0 });
+        var before = home.Players[0].Stock.ToArray();
+        Assert.Null(home.Apply(0, new RtsCommand(CommandKind.Travel, [.. home.Units.Take(2).Select(u => u.Id)], x, y, X2: (int)errand, Cargo: [40, 0, 0, 0, 0])));
+        Until(planet, () => planet.Visited(x, y), 9000);
+        var away = planet.Region(x, y);
+        Assert.Equal((BuildingKind.Camp, errand), (away.HomeOf(0)!.Kind, away.Players[0].Errand));
+        Assert.NotNull(away.Apply(0, new RtsCommand(CommandKind.Place, Ids(away), away.Players[0].SpotX, away.Players[0].SpotY + 2, (int)BuildingKind.Hut)));
+        Assert.Equal(planet.Save(), Planet.Load(planet.Save()).Save());
+        Until(planet, () => away.Units.Count == 0, 20000);
+        Assert.Null(away.HomeOf(0));
+        Assert.Equal(planet.Save(), Planet.Load(planet.Save()).Save());
+        Until(planet, () => planet.Caravans.Count == 0, 9000);
+        Assert.Equal(3, home.Units.Count);
+        var gained = Enumerable.Range(0, 5).Select(i => home.Players[0].Stock[i] - before[i]).ToArray();
+        output.WriteLine($"{errand}: {string.Join(", ", gained)} em {planet.Time} passos");
+        Assert.True(errand switch { Errand.Wood => gained[1] > 20, Errand.Ore => gained[2] + gained[3] > 20, Errand.Hunt => gained[4] > 0, Errand.Food => gained[0] > 0, _ => gained.Skip(1).Sum() > 20 });
+        // A segunda viagem à mesma região acampa de novo.
+        Assert.Null(home.Apply(0, new RtsCommand(CommandKind.Travel, [home.Units[0].Id], x, y)));
+        Until(planet, () => planet.Region(x, y).Units.Count == 1, 9000);
+        Assert.NotNull(planet.Region(x, y).HomeOf(0));
+        Assert.Null(planet.Region(x, y).Apply(0, new RtsCommand(CommandKind.Errand, X: -1)));
+        Until(planet, () => home.Units.Count == 3, 9000);
+    }
+
     [Fact]
     public void Outra_ordem_cancela_a_partida_e_devolve_a_carga()
     {
