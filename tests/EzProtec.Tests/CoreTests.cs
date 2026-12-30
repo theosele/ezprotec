@@ -280,12 +280,15 @@ public sealed class CoreTests : IDisposable
         store.Upsert(peer, "Bob", null);
         Assert.True(store.Notifications); // ligadas por padrão
         store.Notifications = false;
+        Assert.True(store.OpenAtStartup); // ligada por padrão
+        store.OpenAtStartup = false;
         store.SavePongBest(peer, 12);
         store.SavePongBest(peer, 5);
         store.AddPongResult(peer, true);
         store.AddPongResult(peer, false);
         var contact = Store("alice").Find(peer)!;
         Assert.False(Store("alice").Notifications);
+        Assert.False(Store("alice").OpenAtStartup);
         Assert.Equal((12, 1, 1), (contact.PongBest, contact.PongWins, contact.PongLosses));
     }
 

@@ -62,7 +62,7 @@ internal static class Program
         ChatStore store;
         try
         {
-            if (Unlock(dataDir, Updater.ReceiveKey(args)) is not { } opened) return;
+            if (Unlock(dataDir, Updater.ReceiveKey(args), args.Contains(Startup.Argument) ? showSignal : null) is not { } opened) return;
             store = opened;
         }
         catch (Exception e) when (e is CryptographicException or IOException or UnauthorizedAccessException or JsonException)
@@ -80,9 +80,16 @@ internal static class Program
             if (store.MyName == "") store.MyName = Environment.MachineName;
         }
 
+        // Perfis de teste e a versão de desenvolvimento não abrem com o Windows.
+        var startupAvailable = profile == "";
+#if DEBUG
+        startupAvailable = false;
+#endif
+        if (startupAvailable) Startup.Set(store.OpenAtStartup, Updater.InstalledPath(dataDir)); // se falhar, tenta na próxima vez
+
         using var node = new ChatNode(store);
         var browser = new BrowserData(store);
-        using var main = new MainForm(store, node, browser, args.Contains(Updater.TrayArgument));
+        using var main = new MainForm(store, node, browser, args.Contains(Updater.TrayArgument), startupAvailable);
         var registration = ThreadPool.RegisterWaitForSingleObject(showSignal,
             (_, _) => main.Post(main.ShowFromTray), null, Timeout.Infinite, false);
         Application.Run(main);
@@ -104,8 +111,9 @@ internal static class Program
         }
     }
 
+    /// <param name="minimizedUntil">Se não for null, o PIN começa minimizado e aparece com este sinal.</param>
     /// <returns>Null se o usuário desistiu.</returns>
-    private static ChatStore? Unlock(string dataDir, byte[]? key)
+    private static ChatStore? Unlock(string dataDir, byte[]? key, WaitHandle? minimizedUntil)
     {
         if (key is not null)
         {
@@ -117,6 +125,7 @@ internal static class Program
             var state = Vault.StateOf(dataDir);
             if (state != VaultState.Locked)
             {
+                if (minimizedUntil is not null) return null; // sem PIN criado, não interrompe quem acabou de ligar o PC
                 var pin = Dialogs.NewPin((state == VaultState.New ? "Escolha de 4 a 8 números." : "Escolha de 4 a 8 números. Suas conversas continuam aqui.")
                     + "\nRedefinir o PIN exclui o histórico de conversas e configurações.");
                 return pin is null ? null : ChatStore.Open(dataDir, pin);
@@ -126,7 +135,8 @@ internal static class Program
             {
                 try { store = ChatStore.Open(dataDir, pin); return true; }
                 catch (WrongPinException) { return false; }
-            });
+            }, minimizedUntil);
+            minimizedUntil = null;
             if (result == DialogResult.OK) return store;
             if (result != DialogResult.Retry) return null;
             if (!Dialogs.Confirm(null, "Sem o PIN não dá para recuperar os dados. Redefinir apaga deste computador o histórico, os contatos, " +

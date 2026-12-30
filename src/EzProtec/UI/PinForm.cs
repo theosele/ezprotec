@@ -25,6 +25,8 @@ internal sealed class PinForm : GuardedForm
     private readonly Button _ok;
     private string _pin = "";
     private int _step;
+    private WaitHandle? _restoreSignal;
+    private RegisteredWaitHandle? _restoreWait;
 
     public PinForm(string title, IWin32Window? owner, Step[] steps, string? forgot = null)
     {
@@ -82,7 +84,26 @@ internal sealed class PinForm : GuardedForm
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
-        Activate();
+        if (_restoreSignal is null) { Activate(); return; }
+        _restoreWait = ThreadPool.RegisterWaitForSingleObject(_restoreSignal, (_, _) =>
+        {
+            try { BeginInvoke(() => { WindowState = FormWindowState.Normal; Activate(); }); }
+            catch (InvalidOperationException) { /* fechando */ }
+        }, null, Timeout.Infinite, false);
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        _restoreWait?.Unregister(null);
+        base.OnFormClosed(e);
+    }
+
+    /// <summary>Abre só como botão na barra de tarefas, até o clique nele ou o sinal de que abriram o programa de novo.</summary>
+    public void StartMinimized(WaitHandle restoreSignal)
+    {
+        _restoreSignal = restoreSignal;
+        MinimizeBox = true;
+        WindowState = FormWindowState.Minimized;
     }
 
     private void GoTo(int step, string error)

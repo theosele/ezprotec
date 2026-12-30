@@ -49,6 +49,7 @@ public sealed partial class ChatStore
         public string MyName { get; set; } = "";
         // Até a 0.3.0 havia "Notifications", desligado por padrão; o nome novo faz todos voltarem ao padrão ligado.
         public bool NotificationsOff { get; set; }
+        public bool StartupOff { get; set; }
         public bool BrowserPrivate { get; set; }
         public int VillageFade { get; set; }
         public int VillageTips { get; set; }
@@ -135,6 +136,13 @@ public sealed partial class ChatStore
     {
         get { lock (_gate) return !_state.NotificationsOff; }
         set { lock (_gate) { _state.NotificationsOff = !value; SaveState(); } }
+    }
+
+    /// <summary>Abrir junto com o Windows.</summary>
+    public bool OpenAtStartup
+    {
+        get { lock (_gate) return !_state.StartupOff; }
+        set { lock (_gate) { _state.StartupOff = !value; SaveState(); } }
     }
 
     /// <summary>Navegador sem salvar nada. Mudar por <see cref="BrowserData.SetPrivateAsync"/>, que também apaga os dados.</summary>

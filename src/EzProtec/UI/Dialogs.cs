@@ -187,7 +187,7 @@ internal static class Dialogs
     }
 
     /// <returns>OK se abriu; Retry para redefinir o PIN; Cancel se desistiu.</returns>
-    public static DialogResult AskPin(Func<string, bool> open)
+    public static DialogResult AskPin(Func<string, bool> open, WaitHandle? minimizedUntil = null)
     {
         var failures = 0;
         long blockedUntil = 0;
@@ -199,6 +199,7 @@ internal static class Dialogs
             if (++failures >= 5) blockedUntil = Environment.TickCount64 + 30_000;
             return "PIN incorreto.";
         }, 0)], "Esqueci o PIN");
+        if (minimizedUntil is not null) form.StartMinimized(minimizedUntil);
         return form.ShowDialog();
     }
 

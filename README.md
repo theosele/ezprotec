@@ -17,6 +17,9 @@ quando há algo não lido, e o Windows mostra uma notificação. Notificações 
 nem texto; para desligar, desmarque Configurações > Mostrar notificações do Windows.
 Mensagens para quem está off-line ficam guardadas no seu PC e seguem quando os dois estiverem abertos.
 
+O EzProtec abre junto com o Windows, minimizado na barra de tarefas; clique nele e digite o PIN para começar a receber mensagens.
+Para desligar, desmarque Configurações > Abrir com o Windows.
+
 ### PIN
 
 O PIN é pedido sempre que o EzProtec é aberto (não ao voltar do ícone perto do relógio). Para trocar, use Configurações > Alterar PIN.

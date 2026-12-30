@@ -39,7 +39,7 @@ internal sealed partial class MainForm : GuardedForm, IThemed
     private readonly ClockSwitch _clock;
     private readonly ToolStripMenuItem _privateItem = new("Usar navegador em modo privado");
     private readonly ToolStripMenuItem _clockItem = new("Corrigir hora");
-    private readonly bool _startHidden;
+    private readonly bool _startHidden, _startupAvailable;
     private bool _exiting, _trayHintShown, _narrow, _infoOpen, _profileOpen, _gamesOpen;
 
     private readonly Dictionary<string, ChatMessage?> _last = [];
@@ -48,8 +48,9 @@ internal sealed partial class MainForm : GuardedForm, IThemed
     private Rectangle _rail, _side, _main, _footer;
 
     /// <param name="startHidden">Abre sem mostrar a janela (reinício após atualizar).</param>
-    public MainForm(ChatStore store, ChatNode node, BrowserData browser, bool startHidden)
+    public MainForm(ChatStore store, ChatNode node, BrowserData browser, bool startHidden, bool startupAvailable)
     {
+        _startupAvailable = startupAvailable;
         _browser = browser;
         _startHidden = startHidden;
         _store = store;
@@ -127,6 +128,20 @@ internal sealed partial class MainForm : GuardedForm, IThemed
         var notify = new ToolStripMenuItem("Mostrar notificações do Windows") { Checked = _store.Notifications, CheckOnClick = true };
         notify.CheckedChanged += (_, _) => _store.Notifications = notify.Checked;
         _systemMenu.Items.Add(notify);
+        if (_startupAvailable)
+        {
+            var startup = new ToolStripMenuItem("Abrir com o Windows") { Checked = _store.OpenAtStartup };
+            startup.Click += (_, _) =>
+            {
+                if (Startup.Set(!startup.Checked, Updater.InstalledPath(_store.Folder)) is { } error)
+                {
+                    Dialogs.Notice(this, "Não foi possível mudar a abertura com o Windows.\n\nDetalhe: " + error);
+                    return;
+                }
+                _store.OpenAtStartup = startup.Checked = !startup.Checked;
+            };
+            _systemMenu.Items.Add(startup);
+        }
         _systemMenu.Items.Add(_clockItem);
         _systemMenu.Items.Add(new ToolStripSeparator());
         _systemMenu.Items.Add("Navegador protegido", null, (_, _) => new BrowserForm(_browser).Show());

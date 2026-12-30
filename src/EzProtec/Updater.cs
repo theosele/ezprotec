@@ -40,7 +40,7 @@ public static class Updater
     {
         for (var i = 0; i < args.Length; i++)
             if (args[i] == InstallArgument) i++;
-            else if (args[i] is not (KeyArgument or TrayArgument)) yield return args[i];
+            else if (args[i] is not (KeyArgument or TrayArgument or Startup.Argument)) yield return args[i];
     }
 
     private static void Start(string path, IEnumerable<string> args, string? key)
@@ -123,6 +123,18 @@ public static class Updater
                 "Se ela estiver em uma pasta protegida, como Arquivos de Programas, abra este arquivo como administrador.\n\nDetalhe: " + e.Message);
             return true;
         }
+    }
+
+    /// <summary>O programa instalado, mesmo que este seja uma cópia aberta de outro lugar, como um pendrive.</summary>
+    public static string InstalledPath(string dataDir)
+    {
+        try
+        {
+            var saved = File.ReadAllText(Path.Combine(dataDir, "programa.txt"));
+            if (File.Exists(saved)) return saved;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* ainda não anotado */ }
+        return Environment.ProcessPath!;
     }
 
     private static bool IsOldName(string path) => Path.GetFileName(path).StartsWith(OldName, StringComparison.OrdinalIgnoreCase);
