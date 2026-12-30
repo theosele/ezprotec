@@ -20,10 +20,20 @@ public sealed class Traveler
     public int Growth { get; init; }
     public int Hunger { get; internal set; }
     public bool Mounted { get; init; }
+    public Duty? Job { get; init; }
+    public Gift Gift { get; init; }
+    public string? Name { get; init; }
+    public uint Mother { get; init; }
+    public uint Father { get; init; }
+    public int Health { get; init; } = Unit.MaxHealth;
+    public bool Prophet { get; init; }
+    public Gift Blessing { get; init; }
+    public int BlessLeft { get; init; }
 
     internal void Write(BinaryWriter w)
     {
-        w.Write(Face); w.Write(Interests); w.Write(Priorities); w.Write((short)Growth); w.Write((short)Hunger); w.Write(Mounted);
+        w.Write(Face); w.Write(Interests); w.Write(Priorities); w.Write((short)Growth); w.Write((short)Hunger); w.Write(Mounted); w.Write((byte)Health);
+        w.Write((sbyte)(Job is { } job ? (int)job : -1)); w.Write((byte)Gift); w.Write(Name ?? ""); w.Write(Mother); w.Write(Father); w.Write(Prophet); w.Write((byte)Blessing); w.Write((short)BlessLeft);
         foreach (var done in Experience) w.Write(done);
     }
 
@@ -33,7 +43,9 @@ public sealed class Traveler
         var t = new Traveler
         {
             Face = r.ReadUInt32(), Interests = World.Range(r.ReadInt32(), 0, levels), Priorities = World.Range(r.ReadInt32(), 0, levels),
-            Growth = World.Range(r.ReadInt16(), 0, Rules.ChildTicks), Hunger = World.Range(r.ReadInt16(), 0, Rules.HungryTicks), Mounted = r.ReadBoolean(),
+            Growth = World.Range(r.ReadInt16(), 0, Rules.ChildTicks), Hunger = World.Range(r.ReadInt16(), 0, Rules.HungryTicks), Mounted = r.ReadBoolean(), Health = World.Range(r.ReadByte(), 1, Unit.MaxHealth),
+            Job = World.ReadJob(r), Gift = (Gift)World.Range(r.ReadByte(), 0, (int)Gift.Genius), Name = World.ReadName(r), Mother = r.ReadUInt32(), Father = r.ReadUInt32(),
+            Prophet = r.ReadBoolean(), Blessing = (Gift)World.Range(r.ReadByte(), 0, (int)Gift.Genius), BlessLeft = World.Range(r.ReadInt16(), 0, Beliefs.BlessTicks),
         };
         for (var i = 0; i < t.Experience.Length; i++) t.Experience[i] = World.Range(r.ReadInt32(), 0, Unit.MaxExperience);
         return t;
@@ -72,7 +84,7 @@ public sealed class Party
         (p.ExitX, p.ExitY) = (World.Range(r.ReadByte(), 0, World.Size - 1), World.Range(r.ReadByte(), 0, World.Size - 1));
         p.Cargo.Read(r);
         for (var n = World.Range(r.ReadByte(), 0, 250); n > 0; n--) p.People.Add(Traveler.Read(r));
-        for (var n = World.Range(r.ReadByte(), 0, 250); n > 0; n--) p.Herd.Add((AnimalKind)World.Range(r.ReadByte(), 0, AnimalSpec.Count - 1));
+        for (var n = World.Range(r.ReadByte(), 0, 250); n > 0; n--) p.Herd.Add((AnimalKind)World.Range(r.ReadByte(), 0, AnimalSpec.Tame - 1));
         return p;
     }
 }
@@ -98,7 +110,7 @@ public sealed partial class World
         var sea = share < 6 ? 0 : share < 55 ? 1 : 2;
         var names = share > 90 ? SeaNames : sea == 0 ? LandNames : sea == 1 ? CoastNames : IsleNames;
         // Na primeira região não há cavalos de sobra: é um motivo para viajar.
-        var likes = (AnimalKind)((dice >> 8) % (uint)(start ? AnimalSpec.Count - 1 : AnimalSpec.Count));
+        var likes = (AnimalKind)((dice >> 8) % (uint)(start ? AnimalSpec.Tame - 1 : AnimalSpec.Tame));
         return new RegionInfo($"{names[more % names.Length]} {Endings[(more >> 8) % Endings.Length]}", sea, start || share > 80 ? 0 : (int)((dice >> 16) % 3), likes);
     }
 
@@ -155,11 +167,11 @@ public sealed partial class World
     }
 
     /// <summary>A cavalo só se anda, captura, caça e cuida de animais; para o resto, desce ali mesmo.</summary>
-    private static bool FitsRiding(Unit u) => u.Returning || u.Order is Order.Idle or Order.Move or Order.Capture or Order.Hunt or Order.Care or Order.Leave or Order.Mount;
+    private static bool FitsRiding(Unit u) => u.Returning || u.Order is Order.Idle or Order.Move or Order.Capture or Order.Hunt or Order.Care or Order.Leave or Order.Mount or Order.Fight or Order.Flee or Order.Stroll;
 
     // ---------- Partida ----------
 
-    public static int CargoRoom(IEnumerable<Unit> units) => units.Sum(u => (u.Child ? Rules.TravelLoad / 2 : Rules.TravelLoad) + (u.Mounted ? Rules.HorseLoad : 0));
+    public static int CargoRoom(IEnumerable<Unit> units) => units.Sum(u => Rules.TravelLoad * (u.Has(Gift.Strong) ? 3 : 2) / (u.Child ? 4 : 2) + (u.Mounted ? Rules.HorseLoad : 0));
 
     /// <summary>Animais da vila que podem ir junto, guiados por quem viaja.</summary>
     public int HerdToTake(int player) => Animals.Count(a => a.Owner == player && a is { Dead: false, LedBy: 0 });
@@ -170,6 +182,7 @@ public sealed partial class World
         if (toX == RegionX && toY == RegionY) return "Já estão nessa região.";
         if (units.Exists(u => u.Boat != 0)) return "Quem está em um barco precisa desembarcar antes.";
         if (units.Count == 0) return "Escolha quem vai viajar.";
+        if (units.Exists(u => u.Bleed > 0)) return "Há alguém sangrando no grupo.";
         var p = Players[player];
         cargo ??= new int[5];
         if (cargo.Length != 5 || cargo.Any(n => n < 0)) return "Carga inválida.";
@@ -182,6 +195,7 @@ public sealed partial class World
         // Cavalos primeiro: são os que mais servem em viagem.
         foreach (var a in Animals.Where(a => a.Owner == player && a is { Dead: false, LedBy: 0 }).OrderBy(a => a.Kind == AnimalKind.Horse ? 0 : 1).ThenBy(a => a.Id).Take(animals).ToArray()) { party.Herd.Add(a.Kind); Animals.Remove(a); }
         Parties.Add(party);
+        p.Travelled = true;
         foreach (var u in units)
         {
             Obey(u);
@@ -205,11 +219,34 @@ public sealed partial class World
             u.ClearPath();
             party.Rafts = true;
         }
-        var t = new Traveler { Face = u.Face, Interests = u.Interests, Priorities = u.Priorities, Growth = u.Growth, Hunger = Math.Min(u.Hunger, Rules.HungryTicks), Mounted = u.Mounted };
-        u.Experience.CopyTo(t.Experience, 0);
-        party.People.Add(t);
+        party.People.Add(Pack(u));
         (party.ExitX, party.ExitY) = (u.X, u.Y);
         _left.Add(u);
+    }
+
+    private static Traveler Pack(Unit u)
+    {
+        var t = new Traveler
+        {
+            Face = u.Face, Interests = u.Interests, Priorities = u.Priorities, Growth = u.Growth, Hunger = Math.Min(u.Hunger, Rules.HungryTicks), Mounted = u.Mounted, Health = Math.Max(1, u.Health), Job = u.Job, Gift = u.Gift, Name = u.Name,
+            Mother = u.Mother, Father = u.Father, Prophet = u.Prophet, Blessing = u.Blessing, BlessLeft = u.BlessLeft,
+        };
+        u.Experience.CopyTo(t.Experience, 0);
+        return t;
+    }
+
+    private Unit Unpack(Traveler t, int owner, int tile)
+    {
+        var u = new Unit
+        {
+            Id = _nextId++, Owner = owner, X = tile % Size, Y = tile / Size, FromX = tile % Size, FromY = tile / Size, Face = t.Face, Growth = t.Growth, Hunger = t.Hunger, Mounted = t.Mounted, Health = t.Health, Job = t.Job, Gift = t.Gift, Name = t.Name,
+            Mother = t.Mother, Father = t.Father, Blessing = t.Blessing, BlessLeft = t.BlessLeft,
+            Prophet = t.Prophet && !Units.Exists(o => o.Owner == owner && o.Prophet), // escolheram outro enquanto isso
+        };
+        (u.Interests, u.Priorities) = (t.Interests, t.Priorities);
+        t.Experience.CopyTo(u.Experience, 0);
+        Units.Add(u);
+        return u;
     }
 
     /// <summary>Tira do mapa quem saiu e despacha os grupos completos; se todos desistiram, a carga volta.</summary>
@@ -307,10 +344,7 @@ public sealed partial class World
         for (var i = 0; i < group.People.Count; i++)
         {
             var (t, tile) = (group.People[i], entry[i % entry.Length]);
-            var u = new Unit { Id = _nextId++, Owner = index, X = tile % Size, Y = tile / Size, FromX = tile % Size, FromY = tile / Size, Face = t.Face, Growth = t.Growth, Hunger = t.Hunger, Mounted = t.Mounted };
-            (u.Interests, u.Priorities) = (t.Interests, t.Priorities);
-            t.Experience.CopyTo(u.Experience, 0);
-            Units.Add(u);
+            var u = Unpack(t, index, tile);
             Give(u, Order.Move, FreeNear(player.SpotX, player.SpotY + 1, i));
         }
         player.Stock.AddAll(group.Cargo);
@@ -323,6 +357,7 @@ public sealed partial class World
     internal void Teach(int player, Player home)
     {
         var p = Players[player];
+        p.Faith.Follow(home.Faith);
         if (p.Known == home.Known && p.Era == home.Era) return;
         (p.Known, p.Era) = (home.Known, home.Era);
         home.Progress.CopyTo(p.Progress, 0);

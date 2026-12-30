@@ -121,6 +121,49 @@ internal sealed unsafe class Frame : IDisposable
         }
     }
 
+    private ushort[] _shade = [];
+
+    /// <summary>Anoitece: escurece o que já foi desenhado, menos onde há luz. A luz passa suave de uma casa do mapa para a outra.</summary>
+    /// <param name="light">Uma por casa, de 0 a 1, em linhas de <paramref name="columns"/>.</param>
+    /// <param name="offsetX">Onde fica, na tela, o canto da primeira casa.</param>
+    /// <param name="dark">Quanto sobra de cada cor sem luz nenhuma, de 0 a 256.</param>
+    public void Darken(ReadOnlySpan<float> light, int columns, int cellWidth, int cellHeight, int offsetX, int offsetY, (int R, int G, int B) dark)
+    {
+        const int block = 4;
+        var rows = light.Length / columns;
+        if (_shade.Length < (Width + block) * 4) _shade = new ushort[(Width + block) * 4];
+        for (var y = 0; y < Height; y += block)
+        {
+            var fy = Math.Clamp((y + block / 2f - offsetY) / cellHeight - 0.5f, 0, rows - 1.001f);
+            int row = (int)fy;
+            var down = fy - row;
+            var full = true;
+            for (var x = 0; x < Width; x += block)
+            {
+                var fx = Math.Clamp((x + block / 2f - offsetX) / cellWidth - 0.5f, 0, columns - 1.001f);
+                int column = (int)fx, at = row * columns + column;
+                var right = fx - column;
+                var lit = (light[at] * (1 - right) + light[at + 1] * right) * (1 - down) + (light[at + columns] * (1 - right) + light[at + columns + 1] * right) * down;
+                full &= lit >= 0.999f;
+                ushort r = (ushort)(dark.R + (256 - dark.R) * lit), g = (ushort)(dark.G + (256 - dark.G) * lit), b = (ushort)(dark.B + (256 - dark.B) * lit);
+                for (var i = x * 4; i < (x + block) * 4; i += 4) { _shade[i] = b; _shade[i + 1] = g; _shade[i + 2] = r; _shade[i + 3] = 256; }
+            }
+            if (full) continue;
+            for (var line = y; line < Math.Min(Height, y + block); line++)
+            {
+                var bytes = MemoryMarshal.AsBytes(_pixels.AsSpan(line * Width, Width));
+                var to = MemoryMarshal.Cast<byte, Vector<byte>>(bytes);
+                var by = MemoryMarshal.Cast<ushort, Vector<ushort>>(_shade.AsSpan(0, Width * 4));
+                for (var i = 0; i < to.Length; i++)
+                {
+                    Vector.Widen(to[i], out var a, out var b);
+                    to[i] = Vector.Narrow((a * by[2 * i]) >> 8, (b * by[2 * i + 1]) >> 8);
+                }
+                for (var i = to.Length * Vector<byte>.Count; i < bytes.Length; i++) bytes[i] = (byte)(bytes[i] * _shade[i] >> 8);
+            }
+        }
+    }
+
     /// <summary>Mistura um pedaço do fundo por cima de um painel já pintado, para ele também ficar transparente.</summary>
     public void FadePanel(Graphics g, Rectangle place, int percent)
     {
@@ -132,12 +175,13 @@ internal sealed unsafe class Frame : IDisposable
 
     public void Dispose() => _backImage?.Dispose();
 
-    public void Show(Graphics g)
+    /// <param name="left">Quanto fica de fora à esquerda, para pintar só o pedaço atrás de um painel.</param>
+    public void Show(Graphics g, int left = 0, int top = 0)
     {
         if (_pixels.Length == 0) return;
         var info = new BitmapInfo { Size = 40, Width = Width, Height = -Height, Planes = 1, Bits = 32 };
         var dc = g.GetHdc();
-        fixed (uint* bits = _pixels) SetDIBitsToDevice(dc, 0, 0, Width, Height, 0, 0, 0, (uint)Height, bits, &info, 0);
+        fixed (uint* bits = _pixels) SetDIBitsToDevice(dc, -left, -top, Width, Height, 0, 0, 0, (uint)Height, bits, &info, 0);
         g.ReleaseHdc(dc);
     }
 }

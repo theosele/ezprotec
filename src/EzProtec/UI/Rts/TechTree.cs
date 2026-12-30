@@ -36,7 +36,8 @@ internal sealed class TechTree : VillageControl
             var part = (float)_player.Progress[i] / Techs.Of(tech).Work;
             var percent = $"{(int)(part * 100)}%";
             _state[i] = _player.Knows(tech) ? ("Pronta", Good, 0) : _player.Research == tech ? ("Estudando  " + percent, Gold, part)
-                : _problem[i] is null ? (part > 0 ? "Parada em " + percent : "Disponível", Bright, part) : ("Bloqueada", Dim, 0);
+                : _player.Plan.IndexOf(tech) is >= 0 and var place ? ($"Na fila  {place + 1}", Gold, part)
+                : _problem[i] is null ? (part > 0 ? "Parada em " + percent : "Disponível", Bright, part) : (part > 0 ? "Parada em " + percent : "", Dim, part);
             hash.Add(_state[i].State); hash.Add(_problem[i]);
         }
         ShowIfChanged(hash.ToHashCode());
@@ -83,7 +84,7 @@ internal sealed class TechTree : VillageControl
             Theme.Write(g, state, Theme.Font(S(12)), text with { Y = text.Y + text.Height / 2, Height = text.Height / 2 }, color);
         }
         var foot = Rectangle.FromLTRB(S(14), Height - S(46), Width - S(14), Height - S(6));
-        if (_over < 0) { Theme.Write(g, "Clique no que a vila deve estudar. Trocar não perde o que já foi feito.", Theme.Font(S(14)), foot, Dim); return; }
+        if (_over < 0) return;
         var cost = Techs.Of((Tech)_over).Cost;
         var price = cost.Sum() == 0 || _player.Progress[_over] > 0 ? "" : "  Custa " + string.Join(", ", cost.Select((n, i) => (n, i)).Where(c => c.n > 0).Select(c => $"{c.n} de {Rules.ResourceNames[c.i].ToLowerInvariant()}")) + ".";
         Theme.Write(g, Techs.Of((Tech)_over).Help + price, Theme.Font(S(14)), foot with { Height = foot.Height / 2 }, Bright);

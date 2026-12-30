@@ -1,3 +1,4 @@
+using EzProtec.Core;
 using EzProtec.Core.Rts;
 
 namespace EzProtec.UI.Rts;
@@ -21,16 +22,62 @@ internal abstract class VillageControl : Control
     {
         if (content == _shown) return;
         _shown = content;
+        Redraw();
+    }
+
+    /// <summary>O conteúdo mudou. Em um painel de vidro, <see cref="Control.Invalidate()"/> sozinho só troca o fundo.</summary>
+    protected void Redraw()
+    {
+        _layer?.Dispose();
+        _layer = null;
         Invalidate();
     }
+
+    /// <summary>Painel de vidro: o texto já desenhado sobre transparente, para custar pouco a cada quadro do mapa.</summary>
+    private Bitmap? _layer;
 
     /// <summary>O mapa embaixo da barra, de onde vem a transparência.</summary>
     public MapView? Under;
 
+    /// <summary>O mapa aparece por trás; quem é assim se redesenha junto com ele.</summary>
+    protected virtual bool Glass => false;
+
     protected abstract void Draw(Graphics g);
+
+    private static readonly StringFormat Wrapping = new(StringFormat.GenericTypographic) { Trimming = StringTrimming.EllipsisWord };
+
+    /// <summary>Texto legível sobre qualquer fundo, que quebra a linha quando não cabe.</summary>
+    protected void GlassText(Graphics g, string text, Font font, RectangleF r)
+    {
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+        using (var shade = new SolidBrush(Color.FromArgb(20, 14, 22))) g.DrawString(text, font, shade, r with { X = r.X + S(1), Y = r.Y + S(1) }, Wrapping);
+        using var brush = new SolidBrush(Bright);
+        g.DrawString(text, font, brush, r, Wrapping);
+    }
+
+    protected Size GlassSize(Graphics g, string text, Font font, int width)
+    {
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+        return Size.Ceiling(g.MeasureString(text, font, width, Wrapping));
+    }
+
+    protected override void Dispose(bool disposing) { if (disposing) _layer?.Dispose(); base.Dispose(disposing); }
 
     protected sealed override void OnPaint(PaintEventArgs e)
     {
+        if (Glass)
+        {
+            if (_layer?.Size != Size)
+            {
+                _layer?.Dispose();
+                _layer = new Bitmap(Width, Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                using var g = Graphics.FromImage(_layer);
+                Draw(g);
+            }
+            Under?.ShowBehind(e.Graphics, Bounds);
+            e.Graphics.DrawImageUnscaled(_layer, 0, 0);
+            return;
+        }
         var state = e.Graphics.Save();
         Draw(e.Graphics);
         e.Graphics.Restore(state);
@@ -45,30 +92,31 @@ internal sealed class ResourceBar : VillageControl
 {
     private readonly Bitmap[] _icons = [.. Enumerable.Range(0, 6).Select(i => GameIcons.Draw((GameIcon)i))];
     private readonly int[] _values = new int[5];
-    private (int Units, int Room, int Era, int Idle, string Note, bool Paused, bool Starving) _state;
+    private (int Units, int Room, int Era, int Idle, string Note, bool Paused, bool Starving, int Space, int Hour, int Day) _state;
 
     public event Action? CloseRequested;
 
-    // No Modo Janela a própria janela já tem o botão de fechar, e não há transparência.
-    private bool Windowed => Under?.Solid == true;
+    // A janela comum já tem o botão de fechar; a transparência é só do Overlay.
+    public GameView View;
+    private bool Windowed => View == GameView.Window;
     private Rectangle CloseArea => Windowed ? Rectangle.Empty : new(Width - Height, 0, Height, Height);
     private Rectangle ModeArea => new(Width - Height * (Windowed ? 1 : 2), 0, Height, Height);
 
-    /// <summary>Trocar entre Overlay e Janela.</summary>
+    /// <summary>Entrar ou sair da tela cheia.</summary>
     public event Action? ModeRequested;
 
     /// <summary>Transparência escolhida na barra ou por Ctrl + roda do mouse.</summary>
     public event Action<int>? FadeChosen;
 
     private bool _sliding;
-    private Rectangle Track => Windowed ? Rectangle.Empty : new(ModeArea.X - S(108), 0, S(96), Height);
+    private Rectangle Track => View != GameView.Overlay ? Rectangle.Empty : new(ModeArea.X - S(108), 0, S(96), Height);
 
     private void Slide(int x) => FadeChosen?.Invoke(Math.Clamp((x - Track.X) * MapView.MaxFade / Track.Width, 0, MapView.MaxFade));
 
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
-        if (Windowed || e.Button != MouseButtons.Left || !Rectangle.Inflate(Track, S(8), 0).Contains(e.Location)) return;
+        if (View != GameView.Overlay || e.Button != MouseButtons.Left || !Rectangle.Inflate(Track, S(8), 0).Contains(e.Location)) return;
         _sliding = true;
         Slide(e.X);
     }
@@ -100,7 +148,7 @@ internal sealed class ResourceBar : VillageControl
 
     private int DrawTrack(Graphics g)
     {
-        if (Windowed) return ModeArea.X - S(4);
+        if (View != GameView.Overlay) return ModeArea.X - S(4);
         var r = Track;
         int thick = S(4), knob = S(12), x = r.X + r.Width * (Under?.Fade ?? 0) / MapView.MaxFade;
         Theme.Fill(g, new Rectangle(r.X, (Height - thick) / 2, r.Width, thick), thick / 2f, Line);
@@ -121,10 +169,13 @@ internal sealed class ResourceBar : VillageControl
         else if (ModeArea.Contains(e.Location)) ModeRequested?.Invoke();
     }
 
-    public void Show(Player p, int idle, string note, bool paused)
+    /// <summary>Sem lugar ao lado do minimapa: o relógio e quem está à toa ficam aqui.</summary>
+    public bool Crowded;
+
+    public void Show(Player p, int idle, string note, bool paused, World world)
     {
         for (var i = 0; i < _values.Length; i++) _values[i] = p.Stock[i];
-        _state = (p.Units, p.Room, p.Era, idle, note, paused, p.Starving);
+        _state = (p.Units, p.Room, p.Era, Crowded ? idle : 0, note, paused, p.Starving, p.Space, Crowded ? world.Hour / 60 * 60 : -1, world.Day);
         ShowIfChanged(HashCode.Combine(_values[0], _values[1], _values[2], _values[3], _values[4], _state));
     }
 
@@ -140,14 +191,16 @@ internal sealed class ResourceBar : VillageControl
             g.DrawImage(_icons[i], new Rectangle(x, (Height - icon) / 2, icon, icon));
             x += icon + S(6);
             var text = i < 5 ? _values[i].ToString() : $"{_state.Units}/{_state.Room}";
-            Theme.Write(g, text, font, new Rectangle(x, 0, S(64), Height), i == 5 && _state.Units >= _state.Room || i == 0 && _state.Starving ? Bad : Bright);
+            Theme.Write(g, text, font, new Rectangle(x, 0, S(64), Height), i == 5 && _state.Units >= _state.Room || i == 0 && _state.Starving ? Bad : i < 5 && _values[i] >= _state.Space ? Gold : Bright);
             x += S(i == 5 ? 60 : 52);
         }
         var right = $"{Rules.Eras[_state.Era]}{(_state.Idle > 0 ? $"  ·  {_state.Idle} à toa" : "")}{(_state.Paused ? "  ·  PAUSADO" : "")}";
         if (!Windowed) Theme.Glyph(g, Theme.Icons.Close, CloseArea, S(14), Bright);
         Theme.Glyph(g, Windowed ? Theme.Icons.FullScreen : Theme.Icons.Window, ModeArea, S(14), Bright);
+        if (_state.Hour >= 0) right = $"Dia {_state.Day}  ·  {right}";
         var width = Theme.Width(g, right, font) + S(20) + Width - DrawTrack(g);
         Theme.Write(g, right, font, new Rectangle(Width - width, 0, width, Height), Gold);
+        if (_state.Hour >= 0) { width += S(32); SkyPanel.Dial(g, new Rectangle(Width - width, (Height - S(24)) / 2, S(24), S(24)), _state.Hour); }
         if (Width - width - x > S(80)) Theme.Write(g, _state.Note, Theme.Font(S(14)), new Rectangle(x, 0, Width - width - x - S(12), Height), Dim);
     }
 
@@ -167,7 +220,7 @@ internal sealed record PanelAction(string Name, string Detail, string Help, stri
 /// </summary>
 internal sealed class VillagePanel : VillageControl
 {
-    private readonly record struct Spot(int Kind, int Index); // 0 nada, 1 aba, 2 botão, 3 voltar
+    private readonly record struct Spot(int Kind, int Index); // 0 nada, 1 aba, 2 botão, 3 voltar, 4 título
 
     private string _title = "", _text = "", _inside = "";
     private string[] _tabs = [];
@@ -177,6 +230,10 @@ internal sealed class VillagePanel : VillageControl
 
     public event Action<int>? TabChosen;
     public event Action? BackChosen;
+    /// <summary>Clique no nome de alguém, para trocá-lo. Só com <see cref="Renames"/>.</summary>
+    public event Action? TitleChosen;
+    public bool Renames;
+    private Rectangle TitleArea => new(S(12), S(10), TextWidth - S(16), S(24));
 
     /// <param name="tab">Aba aberta, ou -1 se os botões são da construção selecionada.</param>
     /// <param name="inside">Nome do grupo aberto dentro da aba, ou vazio.</param>
@@ -192,14 +249,18 @@ internal sealed class VillagePanel : VillageControl
     public void Press(int index, bool less)
     {
         if (index >= _actions.Length) return;
+        Pressed = ButtonAt(index);
         if (!less) _actions[index].Run();
         else _actions[index].Less?.Invoke();
     }
 
+    /// <summary>Botão apertado por último; é nele que os menus abrem.</summary>
+    public Rectangle Pressed { get; private set; }
+
     private int TextWidth => Math.Min(S(290), Width * 2 / 5);
     private int Left0 => TextWidth + S(12);
 
-    private int TabWidth => Math.Min(S(98), (Width - Left0 - S(110)) / Math.Max(1, _tabs.Length));
+    private int TabWidth => Math.Min(S(104), (Width - Left0 - S(110)) / Math.Max(1, _tabs.Length));
     private Rectangle TabAt(int index) => new(Left0 + index * TabWidth, S(8), TabWidth - S(4), S(28));
     private Rectangle BackArea => _inside == "" ? Rectangle.Empty : new(Left0 + _tabs.Length * TabWidth + S(2), S(8), Width - Left0 - _tabs.Length * TabWidth - S(8), S(28));
 
@@ -215,8 +276,8 @@ internal sealed class VillagePanel : VillageControl
         g.Clear(Back);
         var over = _over.Kind == 2 && _over.Index < _actions.Length ? _actions[_over.Index] : null;
         var area = new Rectangle(S(12), S(10), TextWidth - S(16), Height - S(20));
-        Theme.Write(g, over?.Name ?? _title, Theme.Font(S(16), true), area with { Height = S(24) }, Bright);
-        TextRenderer.DrawText(g, over is null ? _text : over.Help + (over.Problem is null ? "" : "\n" + over.Problem), Theme.Font(S(13)),
+        Theme.Write(g, over?.Name ?? _title, Theme.Font(S(16), true), area with { Height = S(24) }, over is null && _over.Kind == 4 ? Gold : Bright);
+        TextRenderer.DrawText(g, over is null ? _text : (over.Help + (over.Problem is null ? "" : "\n" + over.Problem)).Trim(), Theme.Font(S(13)),
             Rectangle.FromLTRB(area.Left, area.Top + S(26), area.Right, area.Bottom), over?.Problem is null ? Dim : Bad,
             TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
 
@@ -224,7 +285,7 @@ internal sealed class VillagePanel : VillageControl
         {
             var r = TabAt(i);
             Theme.Fill(g, r, S(6), i == _tab ? Gold : _over == new Spot(1, i) ? Line : Raised);
-            Theme.Write(g, _tabs[i], Theme.Font(S(TabWidth < S(98) ? 12 : 14), true), r, i == _tab ? Back : Bright, TextFormatFlags.HorizontalCenter);
+            Theme.Write(g, _tabs[i], Theme.Font(S(TabWidth < S(96) ? 12 : 14), true), r, i == _tab ? Back : Bright, TextFormatFlags.HorizontalCenter);
         }
         if (_inside != "")
         {
@@ -253,7 +314,9 @@ internal sealed class VillagePanel : VillageControl
                 text = Rectangle.FromLTRB(box.Right + S(6), r.Top, r.Right - S(6), r.Bottom);
             }
             var half = r.Height / 2;
-            Theme.Write(g, $"{i + 1}  {a.Name}", Theme.Font(S(14), true), text with { Y = r.Top + S(3), Height = half }, usable ? Bright : Dim);
+            // Nome comprido diminui um pouco em vez de ser cortado.
+            var label = $"{i + 1}  {a.Name}";
+            Theme.Write(g, label, Theme.Font(S(Theme.Width(g, label, Theme.Font(S(14), true)) > text.Width - S(6) ? 12 : 14), true), text with { Y = r.Top + S(3), Height = half }, usable ? Bright : Dim);
             Theme.Write(g, a.Detail, Theme.Font(S(12)), text with { Y = r.Top + half - S(2), Height = half }, usable ? Gold : Dim);
         }
     }
@@ -271,7 +334,7 @@ internal sealed class VillagePanel : VillageControl
         for (var i = 0; i < _tabs.Length; i++) if (TabAt(i).Contains(p)) return new Spot(1, i);
         if (BackArea.Contains(p)) return new Spot(3, 0);
         for (var i = 0; i < _actions.Length; i++) if (ButtonAt(i).Contains(p)) return new Spot(2, i);
-        return default;
+        return Renames && TitleArea.Contains(p) ? new Spot(4, 0) : default;
     }
 
     protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); Hover(Find(e.Location)); }
@@ -284,6 +347,7 @@ internal sealed class VillagePanel : VillageControl
         else if (e.Button != MouseButtons.Left) return;
         else if (spot.Kind == 1) TabChosen?.Invoke(spot.Index);
         else if (spot.Kind == 3) BackChosen?.Invoke();
+        else if (spot.Kind == 4) TitleChosen?.Invoke();
     }
 }
 
@@ -344,10 +408,13 @@ internal sealed class Minimap : VillageControl
             foreach (var u in team) g.FillRectangle(brush, r.X + u.X * r.Width / World.Size, r.Y + u.Y * r.Height / World.Size, dot, dot);
         }
         foreach (var a in _world.Animals)
-            if (!a.Dead) g.FillRectangle(a.Owner < 0 ? Brushes.White : Brushes.SandyBrown, r.X + a.X * r.Width / World.Size, r.Y + a.Y * r.Height / World.Size, dot, dot);
+            // A onça só aparece aqui depois do aviso de que ronda alguém.
+            if (a is { Fierce: true, Dead: false }) { if (a.Human || a.Prey != 0 && a.Warned) g.FillRectangle(Brushes.Red, r.X + a.X * r.Width / World.Size - dot / 2, r.Y + a.Y * r.Height / World.Size - dot / 2, 2 * dot, 2 * dot); }
+            else if (!a.Dead) g.FillRectangle(a.Owner < 0 ? Brushes.White : Brushes.SandyBrown, r.X + a.X * r.Width / World.Size, r.Y + a.Y * r.Height / World.Size, dot, dot);
         g.SetClip(r);
         using var pen = new Pen(Color.White, S(1));
         g.DrawRectangle(pen, r.X + _view.X * r.Width, r.Y + _view.Y * r.Height, _view.Width * r.Width, _view.Height * r.Height);
+        g.ResetClip();
     }
 
     private void Go(MouseEventArgs e)

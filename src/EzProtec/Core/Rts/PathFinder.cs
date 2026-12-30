@@ -20,6 +20,11 @@ internal sealed class PathFinder(World world)
     /// <summary>Casas examinadas desde a última vez que foi zerado; limita o trabalho por passo.</summary>
     public int Spent { get; set; }
 
+    /// <summary>As mesmas marcas, para quem só quer saber por onde já passou.</summary>
+    public int NewMark() => ++_search;
+    /// <returns>Falso se a casa já tinha essa marca.</returns>
+    public bool Mark(int tile, int mark) { if (_stamp[tile] == mark) return false; _stamp[tile] = mark; return true; }
+
     /// <param name="path">Recebe as casas até o destino ou, se for inalcançável, até a mais próxima dele.</param>
     public bool Find<TGoal>(int start, ref TGoal goal, List<int> path, int maxCost = int.MaxValue) where TGoal : struct, IGoal
     {

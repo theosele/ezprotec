@@ -1,6 +1,6 @@
 namespace EzProtec.Core.Rts;
 
-public enum AnimalKind : byte { Chicken, Cow, Sheep, Goat, Horse }
+public enum AnimalKind : byte { Chicken, Cow, Sheep, Goat, Horse, Jaguar, Madman, Raider }
 public enum AnimalTask : byte { None, Capture, Hunt }
 
 /// <param name="Price">Comida para atrair um selvagem.</param>
@@ -18,9 +18,14 @@ public sealed record AnimalSpec(string Name, string Plural, string Help, int Hea
         new("Ovelha", "ovelhas", "Dá lã sempre, sem abater.", 6, 10, 65, 20, 4, 6, Resource.Hide, 4, 1200, 4800, 4800, 4),
         new("Bode", "bodes", "Dá leite, pasta até em areia e rocha e ajuda a vila a carregar peso.", 6, 8, 55, 18, 3, 4, Resource.Food, 5, 900, 4800, 4800, 4),
         new("Cavalo", "cavalos", "Muito veloz: a pé é difícil de laçar. Domado, serve de montaria e anda o dobro.", 8, 12, 12, 30, 5, 10, Resource.Food, 0, 30000, 6000, 6000, 4),
+        new("Onça", "onças", "Solitária. Atacada, luta até a morte: vá com guardas ou arcos.", 36, 0, 0, 0, 0, 0, Resource.Food, 0, 1, 1, 1, 1),
+        new("Maluco da clava", "malucos", "Bate, mas não mata.", 12, 0, 0, 0, 0, 0, Resource.Food, 0, 1, 1, 1, 1),
+        new("Saqueador", "saqueadores", "Mata e leva comida.", 18, 0, 0, 0, 0, 0, Resource.Food, 0, 1, 1, 1, 1),
     ];
     public static AnimalSpec Of(AnimalKind kind) => All[(int)kind];
     public static int Count => All.Length;
+    /// <summary>Os que se pode ter na vila; as onças vêm depois deles.</summary>
+    public static int Tame => (int)AnimalKind.Jaguar;
 }
 
 public sealed class Animal
@@ -28,6 +33,10 @@ public sealed class Animal
     public int Id { get; init; }
     public AnimalKind Kind { get; init; }
     public AnimalSpec Spec => AnimalSpec.Of(Kind);
+    /// <summary>Ataca pessoas: onças e gente de fora.</summary>
+    public bool Fierce => Kind >= AnimalKind.Jaguar;
+    /// <summary>Gente que ataca a vila; anda pelo mapa com as mesmas regras das feras.</summary>
+    public bool Human => Kind > AnimalKind.Jaguar;
     public int X { get; internal set; }
     public int Y { get; internal set; }
     public int FromX { get; internal set; }
@@ -38,7 +47,7 @@ public sealed class Animal
 
     /// <summary>Dono, ou -1 se é selvagem.</summary>
     public int Owner { get; internal set; } = -1;
-    /// <summary>Id do aldeão que o leva pela corda, ou 0.</summary>
+    /// <summary>Id do colono que o leva pela corda, ou 0.</summary>
     public int LedBy { get; internal set; }
     public AnimalTask Task { get; internal set; }
     /// <summary>Quem deu a tarefa.</summary>
@@ -64,6 +73,16 @@ public sealed class Animal
     internal int FleeUntil, FleeFrom;
     /// <summary>Ninguém conseguiu chegar nele: esquecido até este passo.</summary>
     internal int AvoidUntil;
+
+    /// <summary>Da onça: quem ela persegue, ou 0.</summary>
+    public int Prey { get; internal set; }
+    /// <summary>A vila já foi avisada desta caçada.</summary>
+    public bool Warned { get; internal set; }
+    internal int Appetite, GiveUpAt, BiteAt;
+    /// <summary>Furiosa até este passo.</summary>
+    internal int Rage;
+    internal readonly List<int> Path = [];
+    internal int PathAt;
 
     internal int Tile => World.At(X, Y);
 }
@@ -105,7 +124,7 @@ public sealed partial class World
         if (x1 > x2) (x1, x2) = (x2, x1);
         if (y1 > y2) (y1, y2) = (y2, y1);
         var p = Players[player];
-        if (pasture && (x2 - x1 < 4 || y2 - y1 < 4)) return "O cercado precisa de pelo menos 5 casas de lado.";
+        if (pasture && (x2 - x1 < 4 || y2 - y1 < 4)) return "Mínimo de 5 casas de lado.";
         List<int> tiles = [];
         for (var y = y1; y <= y2; y++)
             for (var x = x1; x <= x2; x += y == y1 || y == y2 || x2 == x1 ? 1 : x2 - x1)
@@ -116,9 +135,9 @@ public sealed partial class World
                     && (_zone[tile] == 0 || _zone[tile] >> 3 == player)) tiles.Add(tile);
             }
         if (tiles.Count == 0 && !pasture) return "Não dá para cercar aí.";
-        if (p.Fences.Count + tiles.Count > Rules.MaxFences) return $"A vila pode ter até {Rules.MaxFences} casas de cerca.";
-        if (p.Stock[(int)Resource.Wood] < tiles.Count) return $"Faltam recursos: a cerca precisa de {tiles.Count} de madeira.";
-        if (pasture && DrawZone(player, ZoneKind.Pasture, x1 + 1, y1 + 1, x2 - 1, y2 - 1) is { } problem) return problem;
+        if (p.Fences.Count + tiles.Count > Rules.MaxFences) return $"Limite: {Rules.MaxFences} casas de cerca.";
+        if (p.Stock[(int)Resource.Wood] < tiles.Count) return $"Falta madeira: {tiles.Count}.";
+        if (pasture && DrawZone(player, ZoneKind.Pasture, x1 + 1, y1 + 1, x2 - 1, y2 - 1, AreaLevel.Preferred) is { } problem) return problem;
         p.Stock[(int)Resource.Wood] -= tiles.Count;
         foreach (var tile in tiles) { SetZone(tile, player, ZoneKind.None); SetFence(tile, player, 1); }
         MapVersion++;
@@ -244,7 +263,7 @@ public sealed partial class World
     }
 
     public string? WhyNoPen(int player) => Players[player].Pen >= 0 ? null
-        : Players[player].Zones[(int)ZoneKind.Pasture].Count == 0 ? "Faça um cercado antes, na aba Animais."
+        : Players[player].Zones[(int)ZoneKind.Pasture].Count == 0 ? "Falta um cercado."
         : Players[player].Planned.Count > 0 ? "O cercado ainda está em obras." : "O cercado está aberto em algum lugar ou é pequeno demais.";
 
     // ---------- Vida dos animais ----------
@@ -253,13 +272,15 @@ public sealed partial class World
 
     private void AdvanceAnimals()
     {
-        if (!_stocked) { _stocked = true; for (var i = 0; i < 8; i++) NewHerd(i, border: false); }
+        if (!_stocked) { _stocked = true; for (var i = 0; i < 8; i++) NewHerd(i, border: false); NewJaguar(border: false); if (Dice(3, 9) % 100 < 40) NewJaguar(border: false); }
         for (var i = Animals.Count - 1; i >= 0; i--)
         {
             var a = Animals[i];
             if (a.Walking) a.Step++;
             if (a.Walking) continue;
             if (a.Dead) { if (Time >= a.NextMove) Animals.RemoveAt(i); continue; }
+            if (a.Kind == AnimalKind.Jaguar) { Prowl(a); continue; }
+            if (a.Human) { Assault(a); continue; }
             if (a.LedBy != 0)
             {
                 if (Units.Find(u => u.Id == a.LedBy) is { Order: Order.Capture } u && u.Target == a.Id) continue;
@@ -327,7 +348,7 @@ public sealed partial class World
             if (!CanGraze(x, y) || Players.Exists(p => PathFinder.Distance(p.SpotX - x, p.SpotY - y) < 140)) continue;
             _penRound++;
             if (Closed(At(x, y))) continue; // ilha ou clareira fechada
-            var kind = (dice >> 24) % 100 < 40 ? Info.Likes : (AnimalKind)((dice >> 8) % AnimalSpec.Count);
+            var kind = (dice >> 24) % 100 < 40 ? Info.Likes : (AnimalKind)((dice >> 8) % AnimalSpec.Tame);
             var count = 2 + (int)(dice >> 16 & 15) % (AnimalSpec.Of(kind).Herd - 1);
             for (var i = 0; i < count; i++)
             {
@@ -360,9 +381,12 @@ public sealed partial class World
     private void Tend()
     {
         CheckPens();
+        foreach (var u in Units) if (!u.Hungry && u.Bleed == 0) u.Health = Math.Min(Unit.MaxHealth, u.Health + 1);
         foreach (var a in Animals)
         {
             if (a.Dead) continue;
+            if (a.Kind == AnimalKind.Jaguar) { TendJaguar(a); continue; }
+            if (a.Human) continue;
             a.Age = Math.Min(a.Spec.Grow, a.Age + HerdPass);
             if (a.Owner < 0)
             {
@@ -394,23 +418,26 @@ public sealed partial class World
             else if (a.Task == AnimalTask.None) (a.Task, a.MarkedBy) = (AnimalTask.Capture, a.Owner); // alguém busca, assim que houver cercado
         }
         for (var i = 0; i < Players.Count; i++)
-            for (var k = 0; k < AnimalSpec.Count; k++)
+            for (var k = 0; k < AnimalSpec.Tame; k++)
             {
                 if (Time % AnimalSpec.Of((AnimalKind)k).Breed != 0 || Players[i].Fed < 100 || Players[i].Herd >= MaxHerd) continue;
                 var adults = Animals.FindAll(a => a.Owner == i && a.Kind == (AnimalKind)k && !a.Dead && a.Adult && a.LedBy == 0 && a.Task == AnimalTask.None && IsPenned(a.X, a.Y));
                 for (var n = 0; n < adults.Count / 2 && n < 3; n++) NewAnimal((AnimalKind)k, adults[n].Tile).Owner = i;
                 if (adults.Count > 1) Notices.Add((i, $"Nasceram filhotes: {adults[0].Spec.Plural}."));
             }
-        if (Time % 1800 == 0 && Dice(Time, 3) % 100 < 65 && Animals.Count(a => a.Owner < 0 && !a.Dead) < MaxWild) NewHerd(0, border: true);
+        if (Time % 1800 == 0 && Dice(Time, 3) % 100 < 65 && Animals.Count(a => a.Owner < 0 && !a.Dead && !a.Fierce) < MaxWild) NewHerd(0, border: true);
+        if (Time % 3600 == 0 && Dice(Time, 4) % 100 < 50) NewJaguar(border: true);
     }
 
     // ---------- Ordens ----------
 
-    /// <summary>Marca o animal e, se vierem aldeões, já os manda.</summary>
+    /// <summary>Marca o animal e, se vierem colonos, já os manda.</summary>
     private string? OrderAnimal(int player, Animal a, AnimalTask task, List<Unit> units)
     {
         if (a.Owner >= 0 && a.Owner != player) return "Esse animal é de outra vila.";
         if (a.Dead) task = AnimalTask.Hunt;
+        else if (task == AnimalTask.Hunt && a.Owner < 0 && !a.Human && Players[player].Faith.Follows(Doctrine.Mercy)) return NoHunting;
+        if (a.Fierce && task == AnimalTask.Capture) return a.Human ? "Não dá para capturar." : "Onças não podem ser domadas.";
         if (task == AnimalTask.Capture)
         {
             if (a.Owner == player && IsKept(a)) return "Já está no cercado.";
@@ -422,6 +449,7 @@ public sealed partial class World
             Give(units[0], Order.Care, a.Id);
             return null;
         }
+        if (a.Fierce && task == AnimalTask.Hunt && !a.Dead && units.TrueForAll(u => u.Child)) return "Ninguém disponível.";
         (a.Task, a.MarkedBy, a.AvoidUntil) = (task, player, 0);
         if (task == AnimalTask.None || units.Count == 0) return null;
         if (task == AnimalTask.Capture) units = [units.MinBy(u => PathFinder.Distance(u.X - a.X, u.Y - a.Y))!];
@@ -430,15 +458,18 @@ public sealed partial class World
         return null;
     }
 
+    private const string NoHunting = "Sua religião não permite caçar.";
+
     private string? MarkAnimals(int player, AnimalTask task, int x1, int y1, int x2, int y2)
     {
+        if (task == AnimalTask.Hunt && Players[player].Faith.Follows(Doctrine.Mercy)) return NoHunting;
         if (x1 > x2) (x1, x2) = (x2, x1);
         if (y1 > y2) (y1, y2) = (y2, y1);
         var found = 0;
         foreach (var a in Animals)
         {
             // Os da vila só um a um, para ninguém abater o rebanho sem querer.
-            if (a.Dead || a.X < x1 || a.X > x2 || a.Y < y1 || a.Y > y2 || a.Owner >= 0 && (a.Owner != player || task != AnimalTask.None)) continue;
+            if (a.Dead || a.Fierce && task != AnimalTask.None || a.X < x1 || a.X > x2 || a.Y < y1 || a.Y > y2 || a.Owner >= 0 && (a.Owner != player || task != AnimalTask.None)) continue;
             if (task == AnimalTask.None && a.MarkedBy != player) continue;
             (a.Task, a.MarkedBy, a.AvoidUntil) = (task, player, 0);
             found++;
@@ -454,7 +485,8 @@ public sealed partial class World
         int best = -1, nearest = int.MaxValue;
         foreach (var a in Animals)
         {
-            var wanted = duty == Duty.Hunt ? a.Task == AnimalTask.Hunt && a.MarkedBy == u.Owner
+            // Ninguém vai atrás de uma onça por conta própria: iriam um por um.
+            var wanted = !a.Fierce && duty == Duty.Hunt ? a.Task == AnimalTask.Hunt && a.MarkedBy == u.Owner
                 : !a.Dead && (a.Task == AnimalTask.Capture ? a.MarkedBy == u.Owner && a.LedBy == 0 && Players[u.Owner].Pen >= 0 : a.Task == AnimalTask.None && a.Owner == u.Owner && a.Ready);
             if (!wanted || Time < a.AvoidUntil || _claimed.Contains(-a.Id) || PathFinder.Distance(a.X - u.X, a.Y - u.Y) is var d && d >= nearest) continue;
             (best, nearest) = (a.Id, d);
@@ -462,7 +494,7 @@ public sealed partial class World
         return best;
     }
 
-    // ---------- Aldeões com os animais ----------
+    // ---------- Colonos com os animais ----------
 
     /// <summary>Chega perto de um alvo que anda: refaz o caminho ao fim dele, se o animal já não está lá.</summary>
     private bool Approach(Unit u, Animal a, int reach)
@@ -471,7 +503,7 @@ public sealed partial class World
         if (goal.Reached(u.X, u.Y)) return true;
         if (Time >= a.FleeUntil && goal.Estimate(u.X, u.Y) < 40) a.NextMove = Math.Max(a.NextMove, Time + 20); // olha quem chega
         if (_paths.Spent >= SearchBudget) return false;
-        if (Route(u, ref goal, AnimalRange)) { u.PathAt = 0; return false; }
+        if (a.Fierce ? RouteThroughWoods(u, ref goal) : Route(u, ref goal, AnimalRange)) { u.PathAt = 0; return false; }
         LetGo(u, a);
         return false;
     }
@@ -528,7 +560,7 @@ public sealed partial class World
         (a.LedBy, a.FleeUntil) = (u.Id, 0);
     }
 
-    /// <summary>O animal na corda ocupa a casa que o aldeão deixou.</summary>
+    /// <summary>O animal na corda ocupa a casa que o colono deixou.</summary>
     private void Pull(Unit u)
     {
         if (FindAnimal(u.Target) is { } a && a.LedBy == u.Id) StepTo(a, u.FromX, u.FromY, u.StepLength);
@@ -538,14 +570,22 @@ public sealed partial class World
     {
         if (u.Child || FindAnimal(u.Target) is not { } a || a.Owner >= 0 && a.Owner != u.Owner && !a.Dead) { Rest(u); return; }
         if (a.Dead) { Butcher(u, a); return; }
-        if (a.Task != AnimalTask.Hunt) { Rest(u); return; }
+        if (a.Owner < 0 && !a.Human && Players[u.Owner].Faith.Follows(Doctrine.Mercy) || a.Task != AnimalTask.Hunt && !(u.Auto && u.Job == Duty.Hunt && a is { Owner: < 0, Task: AnimalTask.None })) { Rest(u); return; }
         if (!Approach(u, a, Players[u.Owner].Knows(Tech.Bows) ? 4 : 1)) return;
         u.Working = true;
         if ((u.Work += Effort(u, Duty.Hunt)) < Rules.HitWork) return;
         u.Work = 0;
+        if (a.Fierce) { Provoke(a, u, Strike(u)); if (a.Dead) Rest(u); return; }
         a.Health -= 1 + u.SkillIn(Duty.Hunt) / 3;
+        Spill(a.Tile);
         if (!a.Dead) { Scare(a, u.Tile); return; }
+        Fell(a, u.Owner);
+    }
+
+    private void Fell(Animal a, int player)
+    {
         a.Health = a.LedBy = 0;
+        (a.Task, a.MarkedBy) = (AnimalTask.Hunt, player); // o que sobrar, alguém busca
         (a.Meat, a.Hide) = a.Adult ? (a.Spec.Meat, a.Spec.Hide) : (a.Spec.Meat / 3, a.Spec.Hide / 3);
         a.NextMove = Time + 6000; // o que ninguém buscar se perde
     }
@@ -580,39 +620,5 @@ public sealed partial class World
         if (u.Auto) Rest(u); else BringHome(u);
     }
 
-    // ---------- Crianças ----------
-
-    private int CapacityOf(Unit u) => (u.Child ? Players[u.Owner].Capacity / 2 : Players[u.Owner].Capacity) + (u.Boat != 0 ? Rules.BoatLoad : 0);
-
-    /// <summary>Com casa, espaço e comida sobrando, nascem crianças.</summary>
-    private void CheckFamilies()
-    {
-        for (var i = 0; i < Players.Count; i++)
-        {
-            var p = Players[i];
-            var adults = Units.FindAll(u => u.Owner == i && !u.Child);
-            if (p.Starving || p.Stock[(int)Resource.Food] < Rules.BirthFood * 3 || p.Units + (CenterOf(i)?.Queue ?? 0) >= p.Room || p.Units - adults.Count >= adults.Count / 4) continue;
-            if (!adults.Exists(u => PersonOf(u).Woman) || !adults.Exists(u => !PersonOf(u).Woman)) continue;
-            var homes = Buildings.FindAll(b => b.Owner == i && b.Done && b.Spec.Group == BuildingGroup.Housing);
-            if (homes.Count == 0 || !Spawn(homes[(int)(Dice(Time, i) % homes.Count)])) continue;
-            var child = Units[^1];
-            (child.Growth, child.Interests) = (Rules.ChildTicks, 0);
-            p.Stock[(int)Resource.Food] -= Rules.BirthFood;
-            Notices.Add((i, $"{PersonOf(child).Name} nasceu! O que fizer enquanto cresce vira gosto."));
-        }
-    }
-
-    /// <summary>O que mais fez na infância vira gosto; quem não fez nada tem os seus, como qualquer um.</summary>
-    private void GrowUp(Unit u)
-    {
-        var done = Enumerable.Range(0, Rules.DutyCount).Where(d => u.Experience[d] >= 200).OrderByDescending(d => u.Experience[d]).Take(2).ToArray();
-        if (done.Length == 0) GiveInterests(u);
-        else
-        {
-            u.SetInterest((Duty)done[0], u.Experience[done[0]] >= 2000 ? 2 : 1);
-            if (done.Length > 1) u.SetInterest((Duty)done[1], 1);
-        }
-        var best = Enumerable.Range(0, Rules.DutyCount).MaxBy(d => u.InterestIn((Duty)d));
-        Notices.Add((u.Owner, $"{PersonOf(u).Name} cresceu e gosta de {Rules.DutyNames[best]}."));
-    }
+    private int CapacityOf(Unit u) => Players[u.Owner].Capacity * (u.Has(Gift.Strong) ? 3 : 2) / (u.Child ? 4 : 2) + (u.Boat != 0 ? Rules.BoatLoad : 0);
 }

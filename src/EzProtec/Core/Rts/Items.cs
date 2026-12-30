@@ -70,6 +70,14 @@ public sealed class Stock : IEnumerable<int>
         }
     }
 
+    /// <summary>Uma refeição, entre o que é permitido (um bit por <see cref="Item"/>).</summary>
+    internal bool Eat(int diet)
+    {
+        foreach (var item in Items.Spending)
+            if (Items.Of(item) == Resource.Food && _items[(int)item] > 0 && (diet >> (int)item & 1) != 0) { _items[(int)item]--; return true; }
+        return false;
+    }
+
     internal void AddAll(Stock other) { for (var i = 0; i < _items.Length; i++) Add((Item)i, other._items[i]); }
     public void Clear() => Array.Clear(_items);
 

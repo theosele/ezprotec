@@ -43,16 +43,22 @@ O recorde é a maior troca de bola com cada contato. Os dois precisam da versão
 
 ### Conquistadores
 
-A aba **Jogos**, no menu lateral, ou `/conquistadores` em qualquer conversa, abre um jogo de estratégia: comece com uma fogueira e três aldeões, colete recursos,
-construa e estude: a árvore de tecnologias melhora o trabalho aos poucos e leva à próxima era. Cada aldeão tem gostos e fica melhor no que faz. O mapa tem rios, lagos com peixes, pomares e tipos de solo, que a aba Visualizador mostra: plantar rende mais em solo fértil, e a mina só fica em rocha. Marque áreas de cultivo, frutas, derrubada e pesca, e os aldeões livres trabalham nelas conforme as prioridades. Eles comem: sem comida, trabalham na metade da velocidade. Por enquanto é para uma pessoa; F1 mostra os controles e Esc fecha.
-Galinhas, vacas, ovelhas e bodes andam soltos em bandos que variam. Na aba Animais, faça um cercado e marque quem capturar: um aldeão atrai o animal com comida e o traz pela corda.
-As pessoas pulam a cerca, os animais não; se ela abrir, eles podem fugir. Com casa e comida sobrando nascem crianças, que crescem gostando do que mais fizeram.
-Um grupo pode viajar para outras regiões do mapa-múndi, com carga e animais, monta acampamento e revira assentamentos abandonados; cavalos domados servem de montaria. Ao criar a vila se escolhe a seed e o tipo de mundo: normal ou com vários oceanos. Na água rasa se anda a um terço da velocidade; a funda só se cruza de barco ou ponte. Com as pesquisas certas, pontes atravessam rios e lagos, e o cais faz barcos: eles pescam no fundo e levam uma pessoa à outra margem.
+A aba **Jogos**, no menu lateral, ou `/conquistadores` em qualquer conversa, abre um jogo de estratégia: comece com uma fogueira e três colonos, colete recursos,
+construa e estude: a árvore de tecnologias melhora o trabalho aos poucos e leva à próxima era. Cada colono tem gostos e fica melhor no que faz. O mapa tem rios, lagos com peixes, pomares e tipos de solo, que a tecla Alt ou o botão Visualizar mostram: plantar rende mais em solo fértil, e a mina só fica em rocha. Dê profissões aos colonos na aba Colonos e eles trabalham sozinhos; marque áreas de cultivo, frutas, derrubada, pesca, mineração e guarda para dizer onde, e clique em uma para definir se é preferida, importante ou exclusiva. Eles comem: sem comida, trabalham na metade da velocidade. Por enquanto é para uma pessoa; F1 mostra os controles e Esc fecha.
+Galinhas, vacas, ovelhas e bodes andam soltos em bandos que variam. Faça um cercado (Construções > Animais) e marque quem capturar em Ações: um colono atrai o animal com comida e o traz pela corda.
+As pessoas pulam a cerca, os animais não; se ela abrir, eles podem fugir. Com casa e comida sobrando, casais têm filhos parecidos com os dois, que crescem gostando do que mais fizeram.
+Onças vivem sozinhas, longe da vila, e não podem ser domadas. Caçam outros animais e, só com muita fome, pessoas: quem está só e longe pode morrer; em dupla, a cavalo ou de barco elas não atacam, e perto das construções só ferem e fogem. Quem corre perigo foge com um "!", menos em área exclusiva. Guardas as espantam, mas às vezes elas se irritam; caçar uma sem guardas ou arcos custa vidas.
+O estoque tem limite, que cresce com depósitos. Em Ações, Limpar corta árvores de vez e Plantar árvores faz novas onde você marcar; cada área de derrubada diz se replanta sempre, só quando todas caírem ou nunca. Avisos na borda esquerda mostram o que pede atenção, e notícias na direita guardam pesquisas, nascimentos e mortes; um clique leva até lá. Há três níveis de dificuldade, escolhidos ao criar a vila; a seta (F8) recolhe a barra de baixo.
+O dia dura 8 minutos, 2 deles de noite. No escuro se trabalha menos e as onças ousam mais; tochas iluminam em volta, e a fé cresce mais rápido. Às vezes a vila é atacada, sempre com aviso, ou alguém pede para morar nela. Feridas podem sangrar, e as graves precisam de cuidado logo. Um objetivo por vez aparece no canto e pode ser dispensado.
 
-Há dois modos, escolhidos na aba Jogos, na barra de cima ou com F11:
+Santuários e templos juntam fé, que paga milagres como apressar a colheita, curar, abençoar, lançar um raio ou reviver alguém. A religião sobe de nível e ganha nome, símbolo, profeta e doutrinas, que dificultam a vida em troca de mais fé.
+Clique em uma região do mapa-múndi para escolher quem viaja e o que leva, inclusive animais. O grupo monta acampamento e revira assentamentos abandonados; cavalos domados servem de montaria. Ao criar a vila se escolhe a seed e o tipo de mundo: normal ou com vários oceanos. Na água rasa se anda a um terço da velocidade; a funda só se cruza de barco ou ponte. Com as pesquisas certas, pontes atravessam rios e lagos, e o cais faz barcos: eles pescam no fundo e levam uma pessoa à outra margem.
 
-- **Overlay** (padrão): ocupa a tela inteira, e o fundo é um print dela tirado ao abrir, que fica só na memória; F5 tira outro. O solo fica quase invisível.
+Há três modos, escolhidos na aba Jogos ou pelo teclado:
+
+- **Overlay** (padrão, F9): ocupa a tela inteira, e o fundo é um print dela tirado ao abrir, que fica só na memória; F5 tira outro. O solo fica quase invisível.
 - **Janela**: uma janela comum, com o chão de grama, areia e rocha desenhado.
+- **Tela cheia** (F11): igual à janela, ocupando a tela inteira.
 
 No Overlay, se o jogo mudar de monitor (F6 ou Win+Shift+seta), o fundo passa a ser o do monitor novo. A barra de cima tem um controle de transparência. As janelas do EzProtec não aparecem no print.
 A vila é salva cifrada a cada minuto e ao fechar. Com a janela fechada, o tempo não passa.

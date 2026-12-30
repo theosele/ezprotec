@@ -13,11 +13,18 @@ public sealed partial class ChatStore
         set { lock (_gate) { _state.VillageFade = value; SaveState(); } }
     }
 
-    /// <summary>Modo Janela, em vez de tela cheia por cima da tela.</summary>
-    public bool VillageWindowed
+    /// <summary>Um bit por balão de dica já mostrado.</summary>
+    public int VillageTips
     {
-        get { lock (_gate) return _state.VillageWindowed; }
-        set { lock (_gate) { _state.VillageWindowed = value; SaveState(); } }
+        get { lock (_gate) return _state.VillageTips; }
+        set { lock (_gate) { _state.VillageTips = value; SaveState(); } }
+    }
+
+    /// <summary>Como o jogo aparece na tela.</summary>
+    public GameView VillageView
+    {
+        get { lock (_gate) return !_state.VillageWindowed ? GameView.Overlay : _state.VillageFull ? GameView.Full : GameView.Window; }
+        set { lock (_gate) { (_state.VillageWindowed, _state.VillageFull) = (value != GameView.Overlay, value == GameView.Full); SaveState(); } }
     }
 
     /// <summary>O mundo salvo do jogo de vila, ou null se ainda não há.</summary>

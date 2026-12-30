@@ -18,13 +18,13 @@ public sealed class Caravan
 /// O mundo inteiro: uma grade de regiões, cada uma um <see cref="World"/>. Só as que têm gente andam no tempo; as outras
 /// ficam guardadas como foram deixadas, e as nunca visitadas nem existem: saem da seed quando alguém chega.
 /// </summary>
-public sealed class Planet(uint realm, WorldKind kind)
+public sealed class Planet(uint realm, WorldKind kind, Difficulty level = Difficulty.Normal)
 {
     /// <summary>Até onde vai o mundo, em regiões, a partir da primeira.</summary>
     public const int ReachX = 6, ReachY = 4;
     /// <summary>Distância máxima entre duas vilas quaisquer.</summary>
     public const int HomeRange = 3;
-    private const byte Marker = 0xC0, FormatVersion = 2;
+    private const byte Marker = 0xC0, FormatVersion = 7;
 
     private readonly Dictionary<(int X, int Y), World> _live = [];
     private readonly Dictionary<(int X, int Y), byte[]> _stored = [];
@@ -32,10 +32,14 @@ public sealed class Planet(uint realm, WorldKind kind)
 
     public uint Realm => realm;
     public WorldKind Kind => kind;
+    public Difficulty Level => level;
+    /// <summary>Repassado a cada região: <see cref="World.Lively"/>.</summary>
+    public bool Lively { get; init; } = true;
     public int Time { get; private set; }
     public List<Caravan> Caravans { get; } = [];
     /// <summary>Avisos sobre viagens, pela identidade de quem os recebe; quem lê, esvazia.</summary>
-    public List<(string Key, string Text)> Notices { get; } = [];
+    /// <summary>Com região, é notícia para guardar.</summary>
+    public List<(string Key, string Text, (int X, int Y)? Region)> Notices { get; } = [];
     /// <summary>A região na tela não é guardada, mesmo vazia.</summary>
     public (int X, int Y)? Viewed { get; set; }
 
@@ -51,8 +55,9 @@ public sealed class Planet(uint realm, WorldKind kind)
     public World Region(int x, int y)
     {
         if (_live.TryGetValue((x, y), out var world)) return world;
-        world = _stored.Remove((x, y), out var data) ? World.Load(data) : new World(realm, x, y, kind);
+        world = _stored.Remove((x, y), out var data) ? World.Load(data) : new World(realm, x, y, kind, level);
         _left.Remove((x, y));
+        world.Lively = Lively;
         return _live[(x, y)] = world;
     }
 
@@ -98,7 +103,8 @@ public sealed class Planet(uint realm, WorldKind kind)
         Time++;
         foreach (var world in _live.Values.ToArray())
         {
-            if (world.Units.Count == 0 && world.Parties.Count == 0) continue;
+            // Uma vila que perdeu todos ainda pode estar criando alguém.
+            if (world.Units.Count == 0 && world.Parties.Count == 0 && !world.Buildings.Exists(b => World.Trains(b) && b.Queue > 0)) continue;
             world.Tick();
             foreach (var group in world.Departed) Depart(world, group);
             world.Departed.Clear();
@@ -106,7 +112,7 @@ public sealed class Planet(uint realm, WorldKind kind)
         for (var i = Caravans.Count - 1; i >= 0; i--)
         {
             var c = Caravans[i];
-            if (--c.Left > 0) { if (c.Left % Rules.MealTicks == 0) Eat(c.Group); continue; }
+            if (--c.Left > 0) { if (c.Left % Rules.MealEvery(level) == 0) Eat(c.Group, Rules.MealEvery(level)); continue; }
             Caravans.RemoveAt(i);
             Arrive(c);
         }
@@ -119,14 +125,14 @@ public sealed class Planet(uint realm, WorldKind kind)
         var ticks = TravelTicks(Distance(from.RegionX, from.RegionY, group.ToX, group.ToY), group.People.TrueForAll(t => t.Mounted), group.Rafts);
         var key = from.Players[group.Owner].Key;
         Caravans.Add(new Caravan { Key = key, FromX = from.RegionX, FromY = from.RegionY, Group = group, Total = ticks, Left = ticks });
-        Notices.Add((key, $"A caravana partiu para {InfoOf(group.ToX, group.ToY).Name}{(group.Rafts ? ", de jangada" : "")}."));
+        Notices.Add((key, $"A caravana partiu para {InfoOf(group.ToX, group.ToY).Name}{(group.Rafts ? ", de jangada" : "")}.", null));
     }
 
-    private static void Eat(Party group)
+    private static void Eat(Party group, int passed)
     {
         foreach (var t in group.People)
             if (group.Cargo[(int)Resource.Food] > 0) { group.Cargo[(int)Resource.Food]--; t.Hunger = 0; }
-            else t.Hunger = Math.Min(Rules.HungryTicks, t.Hunger + Rules.MealTicks);
+            else t.Hunger = Math.Min(Rules.HungryTicks, t.Hunger + passed);
     }
 
     private void Arrive(Caravan c)
@@ -136,7 +142,7 @@ public sealed class Planet(uint realm, WorldKind kind)
         var home = _homes.TryGetValue(c.Key, out var at) ? Region(at.X, at.Y).Players.Find(p => p.Key == c.Key) : null;
         world.Welcome(c.Key, home?.Name ?? "", c.Group, c.FromX, c.FromY);
         ShareKnowledge();
-        Notices.Add((c.Key, $"A caravana chegou a {world.Info.Name}{(fresh ? " e montou um acampamento" : "")}."));
+        Notices.Add((c.Key, $"A caravana chegou a {world.Info.Name}{(fresh ? " e montou um acampamento" : "")}.", (world.RegionX, world.RegionY)));
     }
 
     /// <summary>Só a vila pesquisa; quem está fora sabe o mesmo que ela.</summary>
@@ -180,7 +186,7 @@ public sealed class Planet(uint realm, WorldKind kind)
     {
         using var stream = new MemoryStream();
         using var w = new BinaryWriter(stream, Encoding.UTF8);
-        w.Write(Marker); w.Write(FormatVersion); w.Write(realm); w.Write((byte)kind); w.Write(Time);
+        w.Write(Marker); w.Write(FormatVersion); w.Write(realm); w.Write((byte)kind); w.Write((byte)level); w.Write(Time);
         w.Write((byte)_homes.Count);
         foreach (var (key, (x, y)) in _homes) { w.Write(key); w.Write((sbyte)x); w.Write((sbyte)y); }
         w.Write((byte)(_live.Count + _stored.Count));
@@ -200,14 +206,15 @@ public sealed class Planet(uint realm, WorldKind kind)
             World.Check(r.ReadByte() == Marker && r.ReadByte() == FormatVersion);
             (int X, int Y) Place() => (World.Range(r.ReadSByte(), -ReachX, ReachX), World.Range(r.ReadSByte(), -ReachY, ReachY));
             string Key() { var key = r.ReadString(); World.Check(key.Length is > 0 and <= 64); return key; }
-            var planet = new Planet(r.ReadUInt32(), (WorldKind)World.Range(r.ReadByte(), 0, (int)WorldKind.Oceans)) { Time = World.Range(r.ReadInt32(), 0, int.MaxValue) };
+            var planet = new Planet(r.ReadUInt32(), (WorldKind)World.Range(r.ReadByte(), 0, (int)WorldKind.Oceans), (Difficulty)World.Range(r.ReadByte(), 0, (int)Difficulty.Hard)) { Time = World.Range(r.ReadInt32(), 0, int.MaxValue) };
             for (var n = World.Range(r.ReadByte(), 0, World.MaxPlayers); n > 0; n--) { var key = Key(); World.Check(planet._homes.TryAdd(key, Place())); }
             for (var n = (int)r.ReadByte(); n > 0; n--)
             {
                 var place = Place();
                 var bytes = r.ReadBytes(World.Range(r.ReadInt32(), 1, 1 << 24));
                 var world = World.Load(bytes);
-                World.Check(world.Realm == planet.Realm && world.Kind == planet.Kind && (world.RegionX, world.RegionY) == place && !planet.Visited(place.X, place.Y));
+                world.Lively = planet.Lively;
+                World.Check(world.Realm == planet.Realm && world.Kind == planet.Kind && world.Level == planet.Level && (world.RegionX, world.RegionY) == place && !planet.Visited(place.X, place.Y));
                 if (world.Units.Count + world.Parties.Count > 0 || planet._homes.ContainsValue(place)) planet._live[place] = world; else planet.Store(place, world, bytes);
             }
             foreach (var (key, home) in planet._homes) World.Check(planet._live[home].Players.FindIndex(p => p.Key == key) is >= 0 and var i && planet._live[home].CenterOf(i) is not null);

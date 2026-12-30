@@ -2,7 +2,7 @@ using EzProtec.Core.Rts;
 
 namespace EzProtec.UI.Rts;
 
-/// <summary>Mapa-múndi, aberto sobre o mapa com a aba Mundo: as regiões, onde há gente e quem está viajando. Clicar escolhe um destino.</summary>
+/// <summary>Mapa-múndi, aberto sobre o mapa com a aba Mundo: as regiões, onde há gente e quem está viajando. Clicar em uma região monta a expedição para lá.</summary>
 internal sealed class RealmMap : VillageControl
 {
     private const int Columns = 2 * Planet.ReachX + 1, Rows = 2 * Planet.ReachY + 1, CellW = 24, CellH = 18;
@@ -14,7 +14,7 @@ internal sealed class RealmMap : VillageControl
     private (int X, int Y) _here, _chosen;
     private (int X, int Y)? _over;
 
-    public event Action<int, int>? Chosen, Opened;
+    public event Action<int, int>? Chosen;
 
     public void Show(Planet planet, string key, (int X, int Y) here, (int X, int Y) chosen)
     {
@@ -110,9 +110,9 @@ internal sealed class RealmMap : VillageControl
         var (sx, sy) = _over ?? _chosen;
         var text = Rectangle.FromLTRB(area.Right + S(18), S(14), Width - S(12), Height - S(10));
         Theme.Write(g, _planet.InfoOf(sx, sy).Name, Theme.Font(S(17), true), text with { Height = S(26) }, Bright);
-        TextRenderer.DrawText(g, About(_planet, sx, sy, _key) + "\n\nVerde: a região na tela.\nDourado: o destino escolhido.\n⌂ vila   ▲ ruínas   nº: pessoas\n\nDois cliques abrem uma região onde você tem gente.\nTrocar e atacar também exigem ir até lá.",
+        TextRenderer.DrawText(g, About(_planet, sx, sy, _key) + "\n\n⌂ vila   ▲ ruínas   nº: pessoas",
             Theme.Font(S(13)), text with { Y = text.Y + S(32), Height = text.Height - S(62) }, Dim, TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
-        Theme.Write(g, $"Seed {_planet.Realm}  ·  {(_planet.Kind == WorldKind.Oceans ? "vários oceanos" : "mundo normal")}", Theme.Font(S(13)), text with { Y = text.Bottom - S(24), Height = S(22) }, Gold);
+        Theme.Write(g, $"Seed {_planet.Realm}  ·  {(_planet.Kind == WorldKind.Oceans ? "vários oceanos" : "terra firme")}  ·  {Rules.Levels[(int)_planet.Level]}", Theme.Font(S(13)), text with { Y = text.Bottom - S(24), Height = S(22) }, Gold);
 
         void Frame((int X, int Y) at, Color color, int thick) { using var pen = new Pen(color, thick); var r = CellAt(at.X, at.Y); g.DrawRectangle(pen, r.X + thick / 2, r.Y + thick / 2, r.Width - thick, r.Height - thick); }
         void Label(Rectangle cell, string what, Color color, ContentAlignment where)
@@ -145,7 +145,6 @@ internal sealed class RealmMap : VillageControl
         base.OnMouseDown(e);
         if (e.Button != MouseButtons.Left || Find(e.Location) is not { } cell) return;
         Chosen?.Invoke(cell.X, cell.Y);
-        if (e.Clicks == 2) Opened?.Invoke(cell.X, cell.Y);
     }
 
     protected override void Dispose(bool disposing) { if (disposing) _land?.Dispose(); base.Dispose(disposing); }

@@ -121,21 +121,27 @@ internal static class Dialogs
         return form.ShowDialog(owner) == DialogResult.OK && box.Text.Trim() != "" ? box.Text.Trim() : null;
     }
 
-    /// <summary>Seed e tipo do mundo novo; null se cancelado. Texto que não é número também serve de seed.</summary>
-    public static (uint Seed, Core.Rts.WorldKind Kind)? NewVillage(IWin32Window? owner, string text)
+    /// <summary>Seed, tipo e dificuldade do mundo novo; null se cancelado. Texto que não é número também serve de seed.</summary>
+    public static (uint Seed, Core.Rts.WorldKind Kind, Core.Rts.Difficulty Level)? NewVillage(IWin32Window? owner, string text)
     {
         using var form = new DialogForm("Nova vila", owner);
-        form.Label(text + "Seed do mundo. A mesma seed gera sempre o mesmo mundo; deixe vazia para sortear.");
+        form.Label(text + "Seed (vazia: sorteia)");
         var box = form.Put(Field(new TextBox { Width = 320, MaxLength = 40, AccessibleName = "Seed do mundo" }));
-        form.Label("Tipo de mundo");
-        RadioButton Choice(string name) => form.Put(new RadioButton { Text = name, AutoSize = true, ForeColor = Theme.Text, Margin = new Padding(6, 0, 3, 6) });
-        var normal = Choice("Normal: terra firme, rios e lagos");
-        var oceans = Choice("Vários oceanos: litorais e ilhas");
-        normal.Checked = true;
+        // Cada grupo em um painel próprio, para as escolhas de um não desmarcarem as do outro.
+        RadioButton[] Choices(string title, int chosen, params string[] names)
+        {
+            form.Label(title);
+            var group = form.Put(new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = new Padding(3, 0, 3, 8) });
+            RadioButton[] made = [.. names.Select((name, i) => new RadioButton { Text = name, AutoSize = true, Checked = i == chosen, ForeColor = Theme.Text, Margin = new Padding(3, 0, 10, 0) })];
+            group.Controls.AddRange(made);
+            return made;
+        }
+        var kinds = Choices("Mundo", 0, "Terra firme", "Oceanos e ilhas");
+        var levels = Choices("Dificuldade", (int)Core.Rts.Difficulty.Normal, Core.Rts.Rules.Levels);
         form.Button("Cancelar", DialogResult.Cancel);
         form.Button("Criar vila", DialogResult.OK);
         form.Shown += (_, _) => box.Focus();
-        return form.ShowDialog(owner) == DialogResult.OK ? (SeedFrom(box.Text), oceans.Checked ? Core.Rts.WorldKind.Oceans : Core.Rts.WorldKind.Normal) : null;
+        return form.ShowDialog(owner) == DialogResult.OK ? (SeedFrom(box.Text), (Core.Rts.WorldKind)Array.FindIndex(kinds, k => k.Checked), (Core.Rts.Difficulty)Array.FindIndex(levels, l => l.Checked)) : null;
     }
 
     internal static uint SeedFrom(string text)

@@ -12,8 +12,10 @@ public sealed partial class World
         CheckParties();
         for (var i = 0; i < Buildings.Count; i++) Advance(Buildings[i]);
         AdvanceAnimals();
+        if (Time % LookEvery == 0) { SpreadAlarm(); BleedAll(); }
         if (Time % Rules.BirthEvery == 0) CheckFamilies();
-        if (Time % Rules.TicksPerSecond == 0) { Regrow(); CheckHunger(); }
+        if (Time % Rules.TicksPerSecond == 0) { Regrow(); CheckHunger(); Worship(); FollowPlans(); CheckEvents(); }
+        if (Time % 100 == 0) CheckStumps();
         if (Time % 600 == 0) _unreachable.Clear();
     }
 
@@ -39,7 +41,7 @@ public sealed partial class World
             if (b.Training < Rules.TrainTicks) b.Training++;
             else if (Launch(b)) { b.Queue--; b.Training = 0; }
         }
-        if (b.Kind != BuildingKind.Center) return;
+        if (!Trains(b)) return;
         var p = Players[b.Owner];
         if (b.Queue > 0)
         {
@@ -49,7 +51,7 @@ public sealed partial class World
         }
     }
 
-    // ---------- Aldeões ----------
+    // ---------- Colonos ----------
 
     private void Advance(Unit u)
     {
@@ -57,13 +59,15 @@ public sealed partial class World
         Eat(u);
         if (u.Child && --u.Growth == 0) GrowUp(u);
         if (u.Walking && ++u.Step < u.StepLength) return;
+        Watch(u);
+        if (u.Order is Order.Stroll or Order.Lounge && Time >= u.NextLook) LookForWork(u); // passeando, continua de olho
         if (u.PathAt < u.Path.Count)
         {
             var next = u.Path[u.PathAt];
-            _throughWoods = u.Squeezing;
+            _throughWoods = _throughWalls = u.Squeezing;
             _afloat = u.Boat != 0;
             var open = CanWalk(next % Size, next / Size, u.Tile);
-            _throughWoods = _afloat = false;
+            _throughWoods = _throughWalls = _afloat = false;
             if (open) { StepTo(u, next); u.PathAt++; if (u.Boat != 0) Sail(u); if (u.Order == Order.Capture) Pull(u); return; }
             u.ClearPath(); // algo surgiu no caminho
         }
@@ -76,7 +80,7 @@ public sealed partial class World
             case Order.Idle: LookForWork(u); break;
             case Order.Move:
                 // Depois de andar, espera um pouco antes de procurar o que fazer: pode vir outra ordem.
-                if (u.Tried || u.Tile == u.Target) { Give(u, Order.Idle, -1); u.NextLook = Time + WaitAfterMove; }
+                if (u.Tried || u.Tile == u.Target) { Give(u, Order.Idle, -1); u.Auto = false; u.NextLook = Time + WaitAfterMove; }
                 else GoTo(u, new NearRect(u.Target % Size, u.Target / Size, 1, 0));
                 break;
             case Order.Gather when u.Returning: Deliver(u); break;
@@ -91,6 +95,14 @@ public sealed partial class World
             case Order.Hunt when u.Returning: Deliver(u); break;
             case Order.Hunt: Hunt(u); break;
             case Order.Care: Care(u); break;
+            case Order.Fight: Fight(u); break;
+            case Order.Home: StayHome(u); break;
+            case Order.Plant: PlantTree(u); break;
+            case Order.Flee: Flee(u); break;
+            case Order.Stroll: Stroll(u); break;
+            case Order.Lounge: Lounge(u); break;
+            case Order.Treat: Treat(u); break;
+            case Order.Clean: Clean(u); break;
         }
     }
 
@@ -100,7 +112,9 @@ public sealed partial class World
         (u.X, u.Y) = (tile % Size, tile / Size);
         u.Step = 0;
         u.StepLength = u.X != u.FromX && u.Y != u.FromY ? Rules.DiagonalStep : Rules.StraightStep;
+        if (u.Has(Gift.Swift)) u.StepLength--;
         if (IsWading(u)) u.StepLength *= Rules.WadeSlowdown;
+        else if (u.Order == Order.Stroll) u.StepLength *= 2;
         if (u.Mounted) u.StepLength /= 2;
     }
 
@@ -115,18 +129,26 @@ public sealed partial class World
     private void GoTo(Unit u, NearRect goal)
     {
         if (_paths.Spent >= SearchBudget) return;
-        var found = Route(u, ref goal);
+        // Um recurso no miolo da mata não vale abrir caminho; o resto, sim.
+        (_throughWoods, _throughWalls) = (u.Order != Order.Gather, true);
+        var hopeless = u.Boat == 0 && IsClosed(goal.X, goal.Y, goal.Size, u.Tile);
+        _throughWoods = _throughWalls = false;
+        var found = false;
+        if (!hopeless) found = Route(u, ref goal, closed: u.Boat == 0 && IsClosed(goal.X, goal.Y, goal.Size, u.Tile));
+        else if (u.Order == Order.Move) { u.Squeezing = false; _paths.Find(u.Tile, ref goal, u.Path); } // chega o mais perto que der
+        else u.ClearPath();
         u.PathAt = 0;
         u.Tried = true;
         if (!found && u.Auto) GiveUp(u); // numa ordem direta, vai até onde der
     }
 
-    private bool _throughWoods;
+    private bool _throughWoods, _throughWalls;
 
     /// <summary>
-    /// As árvores renascem e podem fechar alguém na mata. Se a busca falha dentro de um espaço pequeno, tenta de novo abrindo caminho por elas.
+    /// As árvores renascem e podem fechar alguém na mata. Se a busca falha dentro de um espaço pequeno, tenta de novo abrindo caminho por elas
+    /// e, por fim, entre as construções. O mesmo se é o objetivo que está fechado.
     /// </summary>
-    private bool Route<TGoal>(Unit u, ref TGoal goal, int maxCost = int.MaxValue) where TGoal : struct, IGoal
+    private bool Route<TGoal>(Unit u, ref TGoal goal, int maxCost = int.MaxValue, bool closed = false) where TGoal : struct, IGoal
     {
         if (u.Boat != 0)
         {
@@ -138,13 +160,57 @@ public sealed partial class World
         const int pocket = 300;
         var before = _paths.Spent;
         u.Squeezing = false;
+        if (closed)
+        {
+            // Já se sabe que só entre as construções: poupa uma busca pelo mapa inteiro.
+            _throughWoods = _throughWalls = true;
+            u.Squeezing = _paths.Find(u.Tile, ref goal, u.Path, maxCost);
+            _throughWoods = _throughWalls = false;
+            return u.Squeezing;
+        }
         if (_paths.Find(u.Tile, ref goal, u.Path, maxCost)) return true;
-        if (_paths.Spent - before > pocket) return false;
+        if (_paths.Spent - before > pocket)
+        {
+            // Quem procura está solto; o lugar é que pode estar fechado por construções coladas.
+            if (maxCost < int.MaxValue || _paths.Spent >= SearchBudget) return false;
+            _throughWalls = true;
+            u.Squeezing = _paths.Find(u.Tile, ref goal, u.Path, maxCost);
+            _throughWalls = false;
+            return u.Squeezing;
+        }
         _throughWoods = true;
         u.Squeezing = _paths.Find(u.Tile, ref goal, u.Path, maxCost);
+        if (!u.Squeezing)
+        {
+            _throughWalls = true;
+            u.Squeezing = _paths.Find(u.Tile, ref goal, u.Path, maxCost);
+            _throughWalls = false;
+        }
         _throughWoods = false;
         if (!u.Squeezing) _paths.Find(u.Tile, ref goal, u.Path, maxCost); // fica com o caminho até onde dá
         return u.Squeezing;
+    }
+
+    private readonly int[] _ring = new int[300];
+
+    /// <summary>O lugar está em um pedaço pequeno sem saída, e quem quer chegar nele está fora.</summary>
+    private bool IsClosed(int x, int y, int size, int from)
+    {
+        int count = 0, first = _paths.NewMark();
+        for (var ty = y - 1; ty <= y + size; ty++)
+            for (var tx = x - 1; tx <= x + size; tx++) if (!Visit(tx, ty)) return false;
+        for (var i = 0; i < count; i++)
+            for (var side = 0; side < 4; side++)
+                if (!Visit(_ring[i] % Size + (side == 0 ? -1 : side == 1 ? 1 : 0), _ring[i] / Size + (side == 2 ? -1 : side == 3 ? 1 : 0))) return false;
+        return true;
+
+        bool Visit(int tx, int ty)
+        {
+            if (!CanWalk(tx, ty) || !_paths.Mark(At(tx, ty), first)) return true;
+            if (count == _ring.Length || At(tx, ty) == from) return false;
+            _ring[count++] = At(tx, ty);
+            return true;
+        }
     }
 
     private void Gather(Unit u)
@@ -152,6 +218,14 @@ public sealed partial class World
         if (u.Target < 0) { Rest(u); return; }
         int tx = u.Target % Size, ty = u.Target / Size;
         var beside = Math.Max(Math.Abs(tx - u.X), Math.Abs(ty - u.Y)) <= 1;
+        if (beside && u.Wants == NodeKind.Tree && _kinds[u.Target] == NodeKind.Fruit && _treeMarks.TryGetValue(u.Target, out var mark) && (mark & 1) == 0)
+        {
+            // Uma árvore frutífera a tirar vira lenha.
+            Remake(u.Target, NodeKind.Tree);
+            _changed[u.Target] = 0;
+            _amounts[u.Target] = (short)(Rules.FullAmount(NodeKind.Tree) / 2);
+            _treeMarks[u.Target] = mark;
+        }
         if (beside && Rules.Job(NodeAt(u.Target)) == u.Wants && u.Wants != NodeKind.None)
         {
             Collect(u, u.Wants == NodeKind.Ruin ? RuinYield(u.Target) : Items.From(NodeAt(u.Target)), DutyOf(u) ?? Duty.Mine, Rules.GatherTicks(u.Wants), u.Target);
@@ -188,7 +262,7 @@ public sealed partial class World
         }
         // Cada viagem traz uma coisa só, sorteada conforme o veio.
         var item = u.Amount > 0 && u.Carries is (Item.Stone or Item.Metal) ? u.Carries
-            : MapGenerator.Hash(Seed, u.Id, Time) % 100 < MetalAt(mine.X, mine.Y) ? Item.Metal : Item.Stone;
+            : IsFull(u.Owner, Resource.Metal) || !IsFull(u.Owner, Resource.Stone) && MapGenerator.Hash(Seed, u.Id, Time) % 100 >= MetalAt(mine.X, mine.Y) ? Item.Stone : Item.Metal;
         if (u.Amount == 0 && u.Work > 0 && u.Carries is Item.Stone or Item.Metal) item = u.Carries; // já começou a tirar
         Collect(u, item, Duty.Mine, Rules.MineTicks, -1);
     }
@@ -215,7 +289,9 @@ public sealed partial class World
     {
         _changed[tile] = 0;
         if (--_amounts[tile] > 0) return;
-        if (Rules.RegrowTicks(_kinds[tile]) is > 0 and var wait) _changed[tile] = Time + (_kinds[tile] == NodeKind.Fish ? wait * (4 + Math.Min(12, EmptyShoals(tile))) / 4 : wait);
+        if (_treeMarks.ContainsKey(tile)) { Remake(tile, NodeKind.None); return; }
+        if (_kinds[tile] == NodeKind.Tree && FindArea(_area[tile]) is { Kind: ZoneKind.Chop }) { Remake(tile, NodeKind.None); _stumps.Add(tile); return; }
+        if (RegrowTicks(_kinds[tile]) is > 0 and var wait) _changed[tile] = Time + (_kinds[tile] == NodeKind.Fish ? wait * (4 + Math.Min(12, EmptyShoals(tile))) / 4 : wait);
         MapVersion++;
     }
 
@@ -237,16 +313,20 @@ public sealed partial class World
         var goal = new NearAny(Players[u.Owner].DropOffs);
         if (goal.Reached(u.X, u.Y))
         {
-            Players[u.Owner].Stock.Add(u.Carries, u.Amount);
+            var p = Players[u.Owner];
+            var left = p.Space - p.Held((int)u.Carrying);
+            p.Stock.Add(u.Carries, Math.Clamp(left, 0, u.Amount));
+            if (left <= u.Amount && !u.Auto) u.Target = -1; // cheio: para de juntar
             u.Amount = 0;
             u.Returning = false;
             u.ClearPath();
+            if (u.Target < 0) u.Wants = NodeKind.None;
             if (u.Target < 0 || u.Auto) Rest(u);
             return;
         }
         if (_paths.Spent >= SearchBudget) return;
         if (u.Boat != 0 && !HasPort(u)) { var home = Players[u.Owner].DropOffs[0]; GoAshore(u, At(home.X, home.Y)); return; }
-        if (!u.Tried && Route(u, ref goal)) { u.PathAt = 0; u.Tried = true; }
+        if (!u.Tried && Route(u, ref goal, closed: u.Boat == 0 && Players[u.Owner].DropOffs.TrueForAll(b => IsClosed(b.X, b.Y, b.Spec.Size, u.Tile)))) { u.PathAt = 0; u.Tried = true; }
         else { Give(u, Order.Idle, -1); u.NextLook = Time + 10 * LookEvery; } // cercado, sem ter onde entregar
     }
 

@@ -129,7 +129,7 @@ public sealed partial class World
                 if (PathFinder.Distance(x - beside % Size, y - beside / Size) is var d && d < nearest && LakeOf(At(x, y)) == LakeOf(beside) && BoatAt(x, y) is null && Approachable(At(x, y))) (tile, nearest) = (At(x, y), d);
         if (tile < 0) return false;
         Boats.Add(new Boat { Id = _nextId++, Owner = dock.Owner, X = tile % Size, Y = tile / Size });
-        Notices.Add((dock.Owner, "Barco pronto. Com uma área de pesca no lago, alguém livre sai para pescar."));
+        Notices.Add((dock.Owner, "Barco pronto."));
         return true;
     }
 
@@ -150,8 +150,10 @@ public sealed partial class World
     private int ShoalFor(Unit u, int from)
     {
         int best = -1, nearest = int.MaxValue, lake = LakeOf(from);
+        var only = u.Job == Duty.Fish && AreaOf(u) is { Level: > AreaLevel.Preferred } own ? own.Id : 0;
         foreach (var tile in Players[u.Owner].Zones[(int)ZoneKind.Fish])
         {
+            if (only != 0 && _area[tile] != only) continue;
             // O barco fica com o fundo; o que se alcança a pé é o último a ser buscado.
             var d = PathFinder.Distance(tile % Size - from % Size, tile / Size - from / Size);
             if (d < nearest && NodeAt(tile) == NodeKind.Fish && Approachable(tile)) d += 4000;

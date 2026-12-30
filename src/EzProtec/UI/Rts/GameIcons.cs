@@ -1,7 +1,7 @@
 namespace EzProtec.UI.Rts;
 
 /// <summary>Os cinco primeiros na ordem de <see cref="Core.Rts.Resource"/>.</summary>
-internal enum GameIcon { Food, Wood, Stone, Metal, Hide, People, Idle, Everyone, Stop, Demolish, NewPerson, LessPerson, NextEra, Fish, Mine, Soil, Ore, Grow, Chop, Build, Erase, Areas, Priority, Study, Basket, Water, Cart, House, Cow, Rope, Bow, Fence, Pasture, Net, Shirt, Boat, Bridge, Travel, View }
+internal enum GameIcon { Food, Wood, Stone, Metal, Hide, People, Idle, Everyone, Stop, Demolish, NewPerson, LessPerson, NextEra, Fish, Mine, Soil, Ore, Grow, Chop, Build, Erase, Areas, Priority, Study, Basket, Water, Cart, House, Cow, Rope, Bow, Fence, Pasture, Net, Shirt, Boat, Bridge, Travel, View, Shield, Heart, Star, Bolt, Halo, Scroll, Moon, Sapling, Clear }
 
 /// <summary>Ícones das barras, desenhados por código como o resto.</summary>
 internal static class GameIcons
@@ -48,7 +48,7 @@ internal static class GameIcons
                 break;
             case GameIcon.NewPerson:
                 Person(c, 6, 5, Blue);
-                c.Box(12, 2, 2, 6, 0x8CE36B); c.Box(10, 4, 6, 2, 0x8CE36B);
+                c.Box(12, 2, 2, 6, 0x7CCB5E); c.Box(10, 4, 6, 2, 0x7CCB5E); c.Box(12, 2, 1, 5, 0xB6F09A); c.Box(10, 4, 5, 1, 0xB6F09A);
                 break;
             case GameIcon.LessPerson:
                 Person(c, 6, 5, Blue);
@@ -149,6 +149,35 @@ internal static class GameIcons
             case GameIcon.Bridge:
                 c.Box(1, 11, 14, 3, 0x4C98C4); c.Box(1, 6, 14, 3, 0xB98050); for (var i = 3; i < 15; i += 4) c.Box(i, 6, 1, 3, 0x8E5A36);
                 c.Box(1, 3, 14, 1, 0xE5C08E); c.Box(2, 3, 1, 9, 0x8E5A36); c.Box(13, 3, 1, 9, 0x8E5A36);
+                break;
+            case GameIcon.Shield:
+                c.Taper(8, 2, 12, 6, 0.6, (x, j) => j == 0 || x == 2 ? 0xD9DCE0u : x < 8 ? 0x3B7DE0u : 0x24509Eu); c.Box(7, 4, 2, 7, 0xF2B33D); c.Box(5, 6, 6, 2, 0xF2B33D);
+                break;
+            case GameIcon.Heart:
+                // Desenhado linha a linha: redondo em cima, ponta no meio e um brilho só.
+                string[] heart = ["..aaa..bbb..", ".awwaaabbbb.", "awwaaaabbbbc", "awaaaaabbbbc", "aaaaaabbbbbc", ".aaaaabbbbc.", "..aaabbbbc..", "...abbbbc...", "....bbbc....", ".....bc....."];
+                c.Text(2, 3, heart, letter => letter switch { 'w' => 0xFFE3DCu, 'a' => 0xF07A6Au, 'b' => 0xD9463Au, _ => 0x9C2B24u });
+                break;
+            case GameIcon.Star:
+                c.Taper(8, 1, 6, 0.6, 2, (_, _) => 0xFFE98A); c.Taper(8, 6, 4, 7, 3.4, (x, _) => x < 8 ? 0xFFE98Au : 0xF2B33Du); c.Box(4, 10, 3, 4, 0xF2B33D); c.Box(9, 10, 3, 4, 0xC08428);
+                break;
+            case GameIcon.Bolt:
+                c.Box(8, 1, 4, 3, 0xFFF0B0); c.Box(6, 4, 4, 3, 0xFFE98A); c.Box(4, 7, 8, 2, 0xF2B33D); c.Box(7, 9, 3, 3, 0xF2B33D); c.Box(6, 12, 2, 3, 0xC08428);
+                break;
+            case GameIcon.Halo:
+                Person(c, 8, 7, Blue); c.Box(4, 1, 8, 1, 0xFFE98A); c.Box(3, 2, 2, 1, 0xF2B33D); c.Box(11, 2, 2, 1, 0xF2B33D); c.Box(4, 3, 8, 1, 0xF2B33D);
+                break;
+            case GameIcon.Scroll:
+                c.Box(3, 2, 10, 12, 0xF4EAD2); c.Box(2, 1, 12, 2, 0xD6B983); c.Box(2, 13, 12, 2, 0xD6B983); for (var i = 5; i < 12; i += 2) c.Box(5, i, i == 11 ? 4 : 6, 1, 0x8E5A36);
+                break;
+            case GameIcon.Moon:
+                for (var y = 1; y < 15; y++) for (var x = 1; x < 15; x++) if ((x - 7.5) * (x - 7.5) + (y - 7.5) * (y - 7.5) < 42 && (x - 11) * (x - 11) + (y - 5.5) * (y - 5.5) > 30) c.Dot(x, y, x < 5 ? 0xFFF0B0u : 0xF2D27Au);
+                break;
+            case GameIcon.Sapling:
+                c.Box(3, 12, 10, 2, 0x7A4E33); c.Box(3, 12, 10, 1, 0x94633F); c.Box(7, 6, 1, 6, 0x8E5A36); c.Ball(5, 5.5, 2.6, 2, 0x9BD655, 0x63B03E); c.Ball(10, 4, 3, 2.4, 0x9BD655, 0x63B03E, 0x3C8A38);
+                break;
+            case GameIcon.Clear:
+                c.Box(5, 8, 6, 5, 0x8E5A36); c.Box(5, 8, 2, 5, 0xB98050); c.Ball(8, 8, 3.4, 1.8, 0xF0D2A4, 0xD9A94C); c.Box(3, 12, 3, 2, 0x8E5A36); c.Box(10, 12, 3, 2, 0x643C28);
                 break;
             case GameIcon.Priority:
                 for (var i = 0; i < 3; i++) c.Box(3 + i * 4, 10 - i * 4, 3, 4 + i * 4, i == 0 ? 0xD9463Au : i == 1 ? 0xF2B33Du : 0x8CE36Bu);

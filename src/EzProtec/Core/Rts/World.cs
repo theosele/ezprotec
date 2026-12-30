@@ -15,20 +15,41 @@ public sealed class Player(string key, string name, int spotX, int spotY)
     /// <summary>O que está sendo estudado.</summary>
     public Tech? Research { get; internal set; }
     public int[] Progress { get; } = new int[Techs.Count];
+    public Religion Faith { get; } = new();
+    /// <summary>O que estudar depois da pesquisa atual.</summary>
+    public List<Tech> Plan { get; } = [];
+    /// <summary>Quem pede para ficar na vila, e até quando espera.</summary>
+    public Traveler? Guest { get; internal set; }
+    public int GuestUntil { get; internal set; }
+    /// <summary>Qual dos <see cref="Goals"/> é o atual; o total deles quando acabaram ou foram dispensados.</summary>
+    public int Goal { get; internal set; }
+    public bool Travelled { get; internal set; }
 
     public int Capacity => Rules.BaseCapacity + (Knows(Tech.Baskets) ? 5 : 0) + (Knows(Tech.Carts) ? 10 : 0) + Math.Min(5, Goats);
     public int MineWorkers => Knows(Tech.DeepMines) ? 6 : 4;
-    public int MealTicks => Knows(Tech.Granary) ? Rules.MealTicks * 3 / 2 : Rules.MealTicks;
+    internal Difficulty Level = Difficulty.Normal;
+    public int MealTicks => (Knows(Tech.Granary) ? Rules.MealEvery(Level) * 3 / 2 : Rules.MealEvery(Level)) * (Faith.Follows(Doctrine.Offering) ? 2 : 3) / 3;
 
     // Contados a partir das unidades e construções; não vão para o save.
     public int Units { get; internal set; }
     public int Room { get; internal set; }
     public bool Workshop { get; internal set; }
+    /// <summary>Quanto cabe de cada recurso.</summary>
+    public int Space { get; internal set; }
     internal List<Building> DropOffs { get; } = [];
     /// <summary>Alguém da vila está com fome.</summary>
     public bool Starving { get; internal set; }
+
+    /// <summary>Quanto conta para o limite do estoque. A comida que a religião proíbe não tira o lugar da permitida.</summary>
+    public int Held(int resource)
+    {
+        if (resource != (int)Resource.Food || Faith.Doctrines == 0) return Stock[resource];
+        var sum = 0;
+        for (var i = Items.First(resource); i < Items.End(resource); i++) if (Faith.Allows((Item)i)) sum += Stock[(Item)i];
+        return sum;
+    }
     /// <summary>Casas marcadas, por <see cref="ZoneKind"/>.</summary>
-    public List<int>[] Zones { get; } = [[], [], [], [], [], []];
+    public List<int>[] Zones { get; } = [[], [], [], [], [], [], [], []];
     /// <summary>Casas com cerca, prontas ou não; <see cref="Planned"/> são as que faltam fazer.</summary>
     public List<int> Fences { get; } = [];
     public List<int> Planned { get; } = [];
@@ -60,7 +81,7 @@ public sealed class Building
     public int Work { get; internal set; }
     public int Queue { get; internal set; }
     public int Training { get; internal set; }
-    /// <summary>Para onde vão os aldeões novos, ou -1.</summary>
+    /// <summary>Para onde vão os colonos novos, ou -1.</summary>
     public int Rally { get; internal set; } = -1;
 
     public BuildingSpec Spec => Rules.Of(Kind);
@@ -112,6 +133,30 @@ public sealed class Unit
     public int Growth { get; internal set; }
     public bool Child => Growth > 0;
 
+    /// <summary>Profissão, ou null: aí escolhe o que fizer mais falta.</summary>
+    public Duty? Job { get; internal set; }
+    /// <summary>Id da área em que foi posto, ou 0.</summary>
+    public int Area { get; internal set; }
+    /// <summary>Casa que o guarda foi mandado vigiar, ou -1.</summary>
+    public int Post { get; internal set; } = -1;
+    public Gift Gift { get; internal set; }
+    /// <summary>Dom emprestado por um milagre, e os passos que ele ainda dura.</summary>
+    public Gift Blessing { get; internal set; }
+    public int BlessLeft { get; internal set; }
+    public bool Has(Gift gift) => Gift == gift || BlessLeft > 0 && Blessing == gift;
+    /// <summary>Um por vila.</summary>
+    public bool Prophet { get; internal set; }
+    /// <summary>Nome dado pelo jogador, ou null para o de nascença.</summary>
+    public string? Name { get; internal set; }
+    /// <summary>Os rostos dos pais, ou 0. Servem de identidade: não mudam nas viagens.</summary>
+    internal uint Mother, Father;
+    /// <summary>Com quem está indo para casa.</summary>
+    internal int Partner;
+    /// <summary>Dentro de casa: não aparece no mapa.</summary>
+    public bool Inside => Order is Order.Home or Order.Lounge && Work > 0;
+    /// <summary>Sem nada para fazer. Guarda parado está trabalhando.</summary>
+    public bool Loafing => Order is Order.Idle or Order.Stroll or Order.Lounge && Job != Duty.Guard && !Child && !Gushing;
+
     /// <summary>Id do barco em que está, ou 0.</summary>
     public int Boat { get; internal set; }
 
@@ -120,16 +165,25 @@ public sealed class Unit
 
     /// <summary>Passos desde a última refeição.</summary>
     public int Hunger { get; internal set; }
+    public const int MaxHealth = 10;
+    public int Health { get; internal set; } = MaxHealth;
+    /// <summary>Passos até o sangue parar sozinho, ou <see cref="Gush"/> se ele não para sem cuidado.</summary>
+    public int Bleed { get; internal set; }
+    internal const int Gush = 10_000;
+    public bool Gushing => Bleed == Gush;
     public bool Hungry => Hunger >= Rules.HungryTicks;
     /// <summary>O trabalho atual foi escolha dele, e não uma ordem.</summary>
     public bool Auto { get; internal set; }
     /// <summary>Mandado parar: fica ali até nova ordem.</summary>
     public bool Holding { get; internal set; }
 
-    /// <summary>Dois bits por <see cref="Duty"/>. De início, construir é alta e o resto, normal.</summary>
+    /// <summary>Dois bits por <see cref="Duty"/>. De início, construir é alta e o resto, normal; vigiar é só para guardas.</summary>
     internal int Priorities = 0x2AAAB;
     public int PriorityOf(Duty duty) => Priorities >> (int)duty * 2 & 3;
-    internal int NextLook;
+    internal int NextLook, NextWide, NextWatch;
+    /// <summary>Percebe o perigo até este passo; foi ferido há pouco, até este. Refeitos a cada instante; não vão para o save.</summary>
+    internal int Alarm, Struck;
+    internal int NextStroll;
 
     internal readonly List<int> Path = [];
     internal int PathAt;
@@ -182,6 +236,9 @@ public sealed partial class World
     public static uint SeedOf(uint realm, int x, int y) => (x | y) == 0 ? realm : MapGenerator.Hash(realm + 90, x, y);
 
     public uint Seed { get; }
+    public Difficulty Level { get; }
+    /// <summary>Espaço a mais no estoque, para os testes que não tratam dele.</summary>
+    internal int SpareSpace;
     /// <summary>Posição da casa 0, 0 no relevo do mundo.</summary>
     private readonly int _worldX, _worldY;
     public int Time { get; private set; }
@@ -189,13 +246,13 @@ public sealed partial class World
     public List<Unit> Units { get; } = [];
     public List<Building> Buildings { get; } = [];
     /// <summary>Avisos para mostrar; quem lê, esvazia.</summary>
-    public List<(int Player, string Text)> Notices { get; } = [];
+    public List<Notice> Notices { get; } = [];
     /// <summary>Muda quando o minimapa precisa ser refeito.</summary>
     public int MapVersion { get; private set; }
 
-    public World(uint realm, int regionX = 0, int regionY = 0, WorldKind kind = WorldKind.Normal)
+    public World(uint realm, int regionX = 0, int regionY = 0, WorldKind kind = WorldKind.Normal, Difficulty level = Difficulty.Normal)
     {
-        (Realm, RegionX, RegionY, Kind) = (realm, regionX, regionY, kind);
+        (Realm, RegionX, RegionY, Kind, Level) = (realm, regionX, regionY, kind, level);
         Info = InfoOf(realm, kind, regionX, regionY);
         var seed = Seed = SeedOf(realm, regionX, regionY);
         var land = Geography.Of(realm, kind);
@@ -230,7 +287,7 @@ public sealed partial class World
     {
         var tile = At(x, y);
         return _amounts[tile] == 0 && _kinds[tile] is (NodeKind.Tree or NodeKind.Berry) && CanRegrow(tile) && _changed.TryGetValue(tile, out var when)
-            && when > 0 && when - Time < Rules.RegrowTicks(_kinds[tile]) / 2 ? _kinds[tile] : NodeKind.None;
+            && when > 0 && when - Time <= RegrowTicks(_kinds[tile]) / 2 ? _kinds[tile] : NodeKind.None;
     }
 
     /// <summary>Nada brota em construção, plantação, pasto ou cerca.</summary>
@@ -252,31 +309,28 @@ public sealed partial class World
     {
         if (!Inside(x, y)) return false;
         var tile = At(x, y);
+        if (_prowling && (_ground[tile] >= Ground.Shallow || (_fence[tile] & 3) == 2)) return false;
         if (_afloat) return _ground[tile] >= Ground.Shallow; // passa por baixo das pontes
         if (_ground[tile] >= Ground.Shallow) return _ground[tile] == Ground.Shallow || (_fence[tile] & 3) == 2;
         if ((_amounts[tile] > 0 && !(_throughWoods && _kinds[tile] is (NodeKind.Tree or NodeKind.Berry))) || _kinds[tile] == NodeKind.Fruit) return false;
         var id = _occupied[tile];
-        return id == 0 || (leaving >= 0 && _occupied[leaving] == id);
+        return id == 0 || _throughWalls || (leaving >= 0 && _occupied[leaving] == id);
     }
 
-    /// <summary>
-    /// Exige uma casa livre em volta: sem corredores, a vila se fecharia e os aldeões ficariam presos,
-    /// varrendo o mapa inteiro atrás de um caminho que não existe.
-    /// </summary>
+    /// <summary>Construções podem ficar coladas; quem ficar preso entre elas consegue sair (<see cref="Route"/>).</summary>
     public bool CanPlace(int player, BuildingKind kind, int x, int y)
     {
         var spec = Rules.Of(kind);
         if (kind is BuildingKind.Center or BuildingKind.Camp || spec.Era > Players[player].Era) return false;
-        if (kind == BuildingKind.School && CenterOf(player) is null) return false;
+        if (kind is BuildingKind.School or BuildingKind.Shrine or BuildingKind.Temple && CenterOf(player) is null) return false;
         if (kind == BuildingKind.Dock && (!Players[player].Knows(Tech.Boats) || WaterBeside(x, y, spec.Size) < 0)) return false;
-        for (var ty = y - 1; ty <= y + spec.Size; ty++)
-            for (var tx = x - 1; tx <= x + spec.Size; tx++)
+        for (var ty = y; ty < y + spec.Size; ty++)
+            for (var tx = x; tx < x + spec.Size; tx++)
             {
-                if (!Inside(tx, ty) || _occupied[At(tx, ty)] != 0) return false;
+                if (!Inside(tx, ty)) return false;
                 var tile = At(tx, ty);
                 var ground = _ground[tile];
-                if ((_amounts[tile] > 0 || _fence[tile] != 0 || _kinds[tile] == NodeKind.Fruit || ground >= Ground.Ford
-                        || (kind == BuildingKind.Mine && ground != Ground.Rock)) && tx >= x && ty >= y && tx < x + spec.Size && ty < y + spec.Size) return false;
+                if (_occupied[tile] != 0 || _amounts[tile] > 0 || _fence[tile] != 0 || _kinds[tile] == NodeKind.Fruit || ground >= Ground.Ford || kind == BuildingKind.Mine && ground != Ground.Rock) return false;
             }
         return true;
     }
@@ -305,7 +359,7 @@ public sealed partial class World
         Buildings.Add(b);
         _byId[b.Id] = b;
         for (var y = b.Y; y < b.Y + b.Spec.Size; y++)
-            for (var x = b.X; x < b.X + b.Spec.Size; x++) { SetZone(At(x, y), 0, ZoneKind.None); _occupied[At(x, y)] = b.Id; }
+            for (var x = b.X; x < b.X + b.Spec.Size; x++) { SetZone(At(x, y), 0, ZoneKind.None); _occupied[At(x, y)] = b.Id; _treeMarks.Remove(At(x, y)); }
         MapVersion++;
         return b;
     }
@@ -322,17 +376,26 @@ public sealed partial class World
 
     private void Recount()
     {
-        foreach (var p in Players) { (p.Units, p.Room, p.Workshop) = (0, 0, false); p.DropOffs.Clear(); }
-        foreach (var u in Units) Players[u.Owner].Units++;
+        foreach (var p in Players) { (p.Units, p.Room, p.Workshop, p.Space, p.Level) = (0, 0, false, SpareSpace, Level); (p.Faith.Prophet, p.Faith.Reach, p.Faith.Room) = (false, 0, 0); p.DropOffs.Clear(); }
+        _relight = true;
+        foreach (var u in Units) { Players[u.Owner].Units++; Players[u.Owner].Faith.Prophet |= u.Prophet; }
         foreach (var b in Buildings)
         {
             if (!b.Done) continue;
             var p = Players[b.Owner];
             p.Room = Math.Min(Rules.MaxUnits, p.Room + b.Spec.Room + (b.Kind == BuildingKind.House && p.Knows(Tech.Masonry) ? 4 : 0));
+            p.Space += Rules.SpaceIn(b.Kind);
             if (b.Spec.DropOff) p.DropOffs.Add(b);
             p.Workshop |= b.Kind == BuildingKind.Workshop;
+            var (reach, room) = Beliefs.Of(b.Kind);
+            (p.Faith.Reach, p.Faith.Room) = (p.Faith.Reach + reach, Math.Min(Beliefs.MaxRoom, p.Faith.Room + room));
         }
     }
+
+    /// <summary>Onde se pode criar colonos: na fogueira e nas moradias.</summary>
+    public static bool Trains(Building b) => b.Kind == BuildingKind.Center || b.Spec.Group == BuildingGroup.Housing;
+    /// <summary>Quantos colonos estão para nascer na vila toda.</summary>
+    public int QueueOf(int player) => Buildings.Sum(b => b.Owner == player && Trains(b) ? b.Queue : 0);
 
     private bool Spawn(Building at)
     {
@@ -346,6 +409,8 @@ public sealed partial class World
         var unit = new Unit { Id = _nextId++, Owner = at.Owner, X = sx, Y = sy, FromX = sx, FromY = sy, Hunger = _nextId * 37 % Rules.MealTicks };
         unit.Face = MapGenerator.Hash(Seed + 40, unit.Id, 11);
         GiveInterests(unit);
+        KeepNameNew(unit);
+        if (MapGenerator.Hash(Seed + 42, unit.Id, 3) is var luck && luck % 5 == 0) unit.Gift = (Gift)(1 + luck / 5 % 4);
         Units.Add(unit);
         Players[at.Owner].Units++;
         if (at.Rally >= 0) OrderTo([unit], at.Rally % Size, at.Rally / Size);
@@ -375,23 +440,48 @@ public sealed partial class World
         {
         switch (c.Kind)
         {
-            case CommandKind.Zone when Inside(c.X, c.Y) && Inside(c.X2, c.Y2) && c.Arg is >= 0 and <= (int)ZoneKind.Bridge:
+            case CommandKind.Zone when Inside(c.X, c.Y) && Inside(c.X2, c.Y2) && c.Arg is >= 0 and <= (int)ZoneKind.Plant && c.Level <= AreaLevel.Exclusive:
                 switch ((ZoneKind)c.Arg)
                 {
                     case ZoneKind.Fence or ZoneKind.Pen: return DrawFence(player, c.Arg == (int)ZoneKind.Pen, c.X, c.Y, c.X2, c.Y2);
                     case ZoneKind.Bridge: return DrawBridge(player, c.X, c.Y, c.X2, c.Y2);
                     case ZoneKind.Capture or ZoneKind.Hunt: return MarkAnimals(player, c.Arg == (int)ZoneKind.Capture ? AnimalTask.Capture : AnimalTask.Hunt, c.X, c.Y, c.X2, c.Y2);
-                    case ZoneKind.None: MarkAnimals(player, AnimalTask.None, c.X, c.Y, c.X2, c.Y2); break;
+                    case ZoneKind.Clear or ZoneKind.Plant: return MarkTrees(player, c.Arg == (int)ZoneKind.Plant, c.X, c.Y, c.X2, c.Y2);
+                    case ZoneKind.None: EraseTreeMarks(player, c.X, c.Y, c.X2, c.Y2); MarkAnimals(player, AnimalTask.None, c.X, c.Y, c.X2, c.Y2); break;
                 }
-                return DrawZone(player, (ZoneKind)c.Arg, c.X, c.Y, c.X2, c.Y2);
+                return DrawZone(player, (ZoneKind)c.Arg, c.X, c.Y, c.X2, c.Y2, c.Level, c.Replant);
             case CommandKind.Animal when FindAnimal(c.Arg) is { } animal && c.X is >= 0 and <= (int)AnimalTask.Hunt:
                 return OrderAnimal(player, animal, (AnimalTask)c.X, units);
             case CommandKind.Priority when c.X is >= 0 and < Rules.DutyCount && c.Arg is >= 0 and <= 3:
                 foreach (var u in units) u.Priorities = u.Priorities & ~(3 << c.X * 2) | c.Arg << c.X * 2;
                 return null;
             case CommandKind.Release:
-                foreach (var u in units) { Give(u, Order.Idle, -1); u.Wants = NodeKind.None; u.NextLook = 0; }
+                foreach (var u in units) SetFree(u);
                 return null;
+            case CommandKind.Employ when c.Arg is >= -1 and < Rules.DutyCount: return Employ(player, units, c.Arg < 0 ? null : (Duty)c.Arg, c.X >= 0);
+            case CommandKind.Assign when FindArea(c.Arg) is { } area && area.Owner == player: return Assign(player, units, area, c.X >= 0);
+            case CommandKind.AreaLevel when FindArea(c.Arg) is { } area && area.Owner == player && c.X is >= 0 and <= (int)AreaLevel.Exclusive:
+                area.Level = (AreaLevel)c.X;
+                MapVersion++;
+                return null;
+            case CommandKind.Replant when FindArea(c.Arg) is { Kind: ZoneKind.Chop } area && area.Owner == player && c.X is >= 0 and <= (int)Replant.Never:
+                area.Replant = (Replant)c.X;
+                return null;
+            case CommandKind.Welcome: return Receive(player, c.X >= 0);
+            case CommandKind.SkipGoals:
+                p.Goal = Goals.Count;
+                return null;
+            case CommandKind.EraseArea when FindArea(c.Arg) is { } area && area.Owner == player:
+                EraseArea(area);
+                return null;
+            case CommandKind.Rename when units.Count == 1:
+                if (CleanName(c.Text) is not { } name) return $"Até {Rules.MaxName} letras.";
+                units[0].Name = name;
+                return null;
+            case CommandKind.Miracle when Inside(c.X, c.Y) && c.Arg >= 0 && c.Arg < Beliefs.MiracleCount: return Cast(player, (Miracle)c.Arg, units, c.X, c.Y, c.X2);
+            case CommandKind.Religion: return SetLook(player, c.Text, c.X, c.Y, c.X2);
+            case CommandKind.Doctrine when c.Arg >= 0 && c.Arg < Beliefs.DoctrineCount: return SetDoctrine(player, (Doctrine)c.Arg, c.X >= 0);
+            case CommandKind.Anoint: return Anoint(player, units, c.X >= 0);
             case CommandKind.Order when Inside(c.X, c.Y):
                 OrderTo(units, c.X, c.Y);
                 return null;
@@ -413,32 +503,34 @@ public sealed partial class World
                 return null;
             case CommandKind.Place when c.Arg > 0 && c.Arg < Rules.BuildingCount:
                 var kind = (BuildingKind)c.Arg;
-                if (!CanPlace(player, kind, c.X, c.Y)) return kind == BuildingKind.Mine ? "A mina precisa de solo rochoso, sem nada em cima." : kind == BuildingKind.Dock ? "O cais precisa ficar em terra, encostado em um rio ou lago." : kind == BuildingKind.School && CenterOf(player) is null ? "A pesquisa é feita só na sua vila." : "Não dá para construir aí. Deixe uma casa livre entre as construções.";
-                if (units.Count == 0) return "Escolha um aldeão para construir.";
+                if (!CanPlace(player, kind, c.X, c.Y)) return kind == BuildingKind.Mine ? "Só em solo rochoso, sem nada em cima." : kind == BuildingKind.Dock ? "Em terra, encostado na água." : kind is BuildingKind.School or BuildingKind.Shrine or BuildingKind.Temple && CenterOf(player) is null ? "Só na sua vila." : "Não cabe aí.";
+                if (units.Count == 0) return "Ninguém disponível.";
                 if (!p.CanPay(Rules.Of(kind).Cost)) return "Faltam recursos.";
                 p.Pay(Rules.Of(kind).Cost);
                 var site = AddBuilding(new Building { Id = _nextId++, Owner = player, Kind = kind, X = c.X, Y = c.Y });
                 foreach (var u in units) { Obey(u); Give(u, Order.Build, site.Id); }
                 foreach (var u in Units)
-                    if (u.Order == Order.Idle && site.Contains(u.X, u.Y)) Give(u, Order.Move, FreeNear(site.X, site.Y + site.Spec.Size, 0));
+                    if (u.Order is Order.Idle or Order.Stroll && site.Contains(u.X, u.Y)) Give(u, Order.Move, FreeNear(site.X, site.Y + site.Spec.Size, 0));
                 return null;
             case CommandKind.Train when building is { Kind: BuildingKind.Dock }: return OrderBoat(building);
-            case CommandKind.Train when building is { Kind: BuildingKind.Center }:
+            case CommandKind.Train when building is { Done: true } && Trains(building):
                 if (building.Queue >= Rules.MaxQueue) return "A fila está cheia.";
-                if (p.Units + building.Queue >= p.Room) return p.Room >= Rules.MaxUnits ? "A vila chegou ao limite de aldeões." : "Falta moradia. Construa uma cabana.";
-                if (!p.CanPay(Rules.VillagerCost)) return "Falta comida.";
-                p.Pay(Rules.VillagerCost);
+                if (p.Units + QueueOf(player) >= p.Room) return p.Room >= Rules.MaxUnits ? "Limite de colonos." : "Falta moradia.";
+                // Sem ninguém na vila não há quem busque comida: o primeiro vem de graça.
+                if (p.CanPay(Rules.VillagerCost)) p.Pay(Rules.VillagerCost);
+                else if (p.Units + QueueOf(player) > 0) return "Falta comida.";
                 building.Queue++;
                 return null;
             case CommandKind.CancelTrain when building is { Queue: > 0 }:
                 p.Pay(building.Kind == BuildingKind.Dock ? Rules.BoatCost : Rules.VillagerCost, -1);
                 if (--building.Queue == 0) building.Training = 0;
                 return null;
-            case CommandKind.Rally when building is { Kind: BuildingKind.Center } && Inside(c.X, c.Y):
+            case CommandKind.Rally when building is not null && Trains(building) && Inside(c.X, c.Y):
                 building.Rally = building.Contains(c.X, c.Y) ? -1 : At(c.X, c.Y);
                 return null;
             case CommandKind.Demolish when building is { Kind: not (BuildingKind.Center or BuildingKind.Camp) }:
                 if (!building.Done) p.Pay(building.Spec.Cost, -1); // cancelar a obra devolve tudo
+                if (building.Queue > 0) for (var i = 0; i < building.Queue; i++) p.Pay(building.Kind == BuildingKind.Dock ? Rules.BoatCost : Rules.VillagerCost, -1);
                 RemoveBuilding(building);
                 return null;
             case CommandKind.Research when c.Arg >= 0 && c.Arg < Techs.Count:
@@ -457,7 +549,13 @@ public sealed partial class World
         var index = 0;
         foreach (var u in units)
         {
-            if (_fence[At(x, y)] == (u.Owner << 2 | 1)) Give(u, Order.Fence, At(x, y));
+            u.Post = -1;
+            if (u.Job is { } job && u.Boat == 0 && (job == Duty.Guard ? WatchAt(x, y) : AreaAt(x, y)) is { } area && area.Owner == u.Owner && area.Kind == KindOf(job))
+            {
+                SetFree(u); // posto na área: daí em diante trabalha nela sozinho
+                u.Area = area.Id;
+            }
+            else if (_fence[At(x, y)] == (u.Owner << 2 | 1)) Give(u, Order.Fence, At(x, y));
             else if (u.Boat == 0 && BoatAt(x, y) is { Captain: 0 } boat && boat.Owner == u.Owner && index == 0)
             {
                 index++;
@@ -494,6 +592,7 @@ public sealed partial class World
             {
                 Give(u, Order.Move, u.Boat != 0 && _ground[At(x, y)] >= Ground.Shallow ? At(x, y) : FreeNear(x, y, index++));
                 u.Wants = NodeKind.None;
+                if (u.Job == Duty.Guard) u.Post = u.Target;
             }
         }
     }

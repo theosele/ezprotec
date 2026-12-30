@@ -8,8 +8,7 @@ using EzProtec.Security;
 namespace EzProtec.UI.Rts;
 
 /// <summary>
-/// Jogo de vila. No Modo Overlay, em tela cheia e sem borda, com o print alinhado ao monitor: a vila parece estar em cima das janelas.
-/// No Modo Janela, em uma janela comum, com o chão desenhado. Liga o mundo à tela: traduz cliques em <see cref="RtsCommand"/>, dá os passos da simulação
+/// Jogo de vila. Em janela ou tela cheia, com o chão desenhado; no Overlay, sem borda e com o print alinhado ao monitor, a vila parece estar em cima das janelas. Liga o mundo à tela: traduz cliques em <see cref="RtsCommand"/>, dá os passos da simulação
 /// e decide quando vale a pena desenhar.
 /// </summary>
 internal sealed class VillageForm : GuardedForm
@@ -23,6 +22,25 @@ internal sealed class VillageForm : GuardedForm
     private readonly Minimap _minimap = new();
     private readonly TechTree _tree = new() { Visible = false };
     private readonly RealmMap _realm = new() { Visible = false };
+    private readonly ColonistList _people = new() { Visible = false };
+    private readonly TripPanel _trip = new() { Visible = false };
+    private readonly AlertList _alerts = new() { Visible = false };
+    private readonly PanelArrow _arrow = new();
+    private readonly SkyPanel _sky = new();
+    private readonly GoalCard _goals = new() { Visible = false };
+    private readonly TipBalloon _tip = new() { Visible = false };
+    private double _tipUntil;
+    private int _tipsSeen;
+    private Replant _replant; // das próximas áreas de derrubada
+    private readonly ContextMenuStrip _menu = Theme.Menu();
+    private readonly List<(double Until, Warning What)> _news = [];
+    private AreaLevel _level; // das próximas áreas
+    private bool _folded;
+    private float _shown = 1; // quanto da barra de baixo está à mostra, de 0 a 1
+    /// <summary>Recolhida, a barra volta enquanto houver uma construção, um animal ou uma área escolhida.</summary>
+    private bool PanelOut => !_folded || _map.SelectedBuilding != 0 || _map.SelectedAnimal != 0 || _map.SelectedArea != 0;
+    private readonly LetterList _letters = new() { Visible = false };
+    private readonly List<Letter> _mail = [];
     private readonly SoilTip _soil = new() { Visible = false };
     private readonly ItemList _items = new() { Visible = false };
     private int _itemsOf = -1;
@@ -31,15 +49,14 @@ internal sealed class VillageForm : GuardedForm
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly HashSet<Keys> _held = [];
     private Rectangle _screen = Screen.FromPoint(Cursor.Position).Bounds;
-    private bool _following, _windowed;
+    private bool _following;
+    private GameView _view;
     private int _fade; // a do Modo Overlay
     public int Fade => _fade;
 
     private Planet _planet = null!;
     private World _world = null!; // a região na tela
     private (int X, int Y) _destination;
-    private readonly int[] _cargo = new int[5];
-    private int _herd;
     private bool _fresh;
     private int _me;
     private double _last, _owed, _lastSave, _noteUntil;
@@ -47,20 +64,24 @@ internal sealed class VillageForm : GuardedForm
     private bool _paused, _moved = true, _saveFailed;
     private int _quiet, _lastIdle;
 
-    private static readonly string[] Tabs = ["Construções", "Ações", "Áreas", "Aldeões", "Animais", "Pesquisa", "Visualizador", "Mundo"];
-    private const int AnimalTab = 4, ResearchTab = 5, LensTab = 6, WorldTab = 7;
+    private static readonly string[] Tabs = ["Construções", "Ações", "Áreas", "Colonos", "Pesquisa", "Fé", "Mundo"];
+    private const int ZoneTab = 2, PeopleTab = 3, ResearchTab = 4, FaithTab = 5, WorldTab = 6;
     private static readonly string[] LensNames = ["", "Solo", "Minérios", "Peixes", "Áreas"];
-    private static readonly string[] Levels = ["Nunca", "Baixa", "Normal", "Alta"];
-    private static readonly string[] Pages = ["", "Tarefas", "Prioridades"]; // da aba Aldeões
+    private static readonly string[] ReplantNames = ["Sempre", "Quando todas caírem", "Nunca"]; // na ordem de Replant
+    private static readonly string[] LevelNames = ["Preferida", "Importante", "Exclusiva"]; // na ordem de AreaLevel
+    private static readonly GameIcon[] TradeIcons = [GameIcon.Build, GameIcon.Grow, GameIcon.Food, GameIcon.Fish, GameIcon.Chop, GameIcon.Mine, GameIcon.Study, GameIcon.Cow, GameIcon.Bow, GameIcon.Shield];
     private static readonly string[] LensHelp =
     [
-        "", "Verde: fértil. Oliva: comum.\nAmarelo: areia. Roxo: rocha, bom para minas.",
-        "Rocha: quanto mais laranja, mais metal; quanto mais cinza, mais pedra.", "Amarelo: cardumes. Azul-escuro: água funda.\nPescar demais em um lugar faz os peixes demorarem mais a voltar.",
-        "Arraste para marcar. Quem está livre trabalha nelas sozinho.",
+        "", "Verde: fértil. Oliva: comum.\nAmarelo: areia. Roxo: rocha.",
+        "Laranja: metal. Cinza: pedra.", "Amarelo: cardumes. Azul-escuro: água funda.",
+        "",
     ];
-    private static readonly string[] Groups = ["", "Moradia", "Produção", "Armazenamento", "Conhecimento", "Água"]; // na ordem de BuildingGroup
-    private int _tab, _page;
+    private static readonly string[] Groups = ["", "Moradia", "Produção", "Armazenamento", "Conhecimento", "Água", "Fé", "Animais", "Luz"]; // na ordem de BuildingGroup
+    private int _tab;
     private BuildingGroup _group;
+    private string _page = ""; // da aba Fé: Doutrinas, Religião ou o milagre que pede uma escolha
+    private Miracle _giving;
+    private int _choice;
     private readonly Dictionary<BuildingKind, Bitmap> _pictures = [];
     private readonly Bitmap[] _icons = [.. Enum.GetValues<GameIcon>().Select(GameIcons.Draw)];
 
@@ -69,21 +90,23 @@ internal sealed class VillageForm : GuardedForm
         _store = store;
         Text = "EzProtec - Conquistadores";
         StartPosition = FormStartPosition.Manual;
-        _windowed = store.VillageWindowed;
+        _view = store.VillageView;
         _fade = Math.Clamp(store.VillageFade, 0, MapView.MaxFade);
         BackColor = Color.Black;
         KeyPreview = true;
-        Controls.AddRange([_soil, _items, _bar, _panel, _minimap, _tree, _realm, _map]); // o mapa por último, embaixo das barras
+        Controls.AddRange([_soil, _items, _trip, _alerts, _letters, _tip, _goals, _bar, _arrow, _panel, _sky, _minimap, _tree, _realm, _people, _map]); // o mapa por último, embaixo das barras
 
+        _tipsSeen = store.VillageTips;
         PlaceWindow();
-        _map.SelectionChanged += () => { _moved = true; ShowPanels(); };
+        _map.SelectionChanged += () => { if (_world.FindArea(_map.SelectedArea) is { } area) _level = area.Level; _moved = true; ShowPanels(); };
         _map.Commanded += OnCommand;
         _map.AnimalCommanded += OnAnimal;
         _map.Placed += OnPlaced;
         _map.DemolishChosen += b => { if (b.Owner == _me && b.Kind is not (BuildingKind.Center or BuildingKind.Camp)) Demolish(b); else Tell("Essa construção não pode ser demolida."); };
         _panel.TabChosen += OpenTab;
-        _map.ZoneDrawn += (kind, from, to) => Do(new RtsCommand(CommandKind.Zone, X: from.X, Y: from.Y, Arg: (int)kind, X2: to.X, Y2: to.Y));
-        _panel.BackChosen += () => { _group = BuildingGroup.None; _page = 0; ShowPanels(); };
+        _map.ZoneDrawn += (kind, from, to) => Do(new RtsCommand(CommandKind.Zone, X: from.X, Y: from.Y, Arg: (int)kind, X2: to.X, Y2: to.Y, Level: _level, Replant: _replant));
+        _panel.BackChosen += () => { _group = BuildingGroup.None; _page = ""; _map.DropTool(); ShowPanels(); };
+        _map.MiracleAimed += (miracle, x, y, who) => Cast(miracle, x, y, who?.Id ?? 0);
         _map.MouseMove += (_, _) => _moved |= _map.HasTool || MouseButtons != MouseButtons.None;
         _map.MouseMove += (_, _) => { _onMap = true; ShowSoil(); };
         _map.MouseLeave += (_, _) => { _onMap = false; ShowSoil(); };
@@ -92,13 +115,38 @@ internal sealed class VillageForm : GuardedForm
         _timer.Tick += (_, _) => Beat();
         _bar.CloseRequested += Close;
         _bar.FadeChosen += SetFade;
-        _bar.ModeRequested += () => SetWindowed(!_windowed);
+        _bar.ModeRequested += () => SetView(_view == GameView.Window ? GameView.Full : GameView.Window);
+        _sky.IdleRequested += NextIdle;
+        _goals.Dismissed += () => Do(new RtsCommand(CommandKind.SkipGoals));
+        _alerts.SizeChanged += (_, _) => PlaceSides();
+        _tip.SizeChanged += (_, _) => PlaceSides();
+        _tip.VisibleChanged += (_, _) => PlaceSides();
+        _goals.VisibleChanged += (_, _) => PlaceSides();
+        _letters.SizeChanged += (_, _) => PlaceSides();
+        _letters.Opened += Open;
+        _letters.Dismissed += letter => { _mail.Remove(letter); ShowPanels(); };
+        _letters.ResearchRequested += () => OpenTab(ResearchTab);
+        _arrow.Click += (_, _) => ToggleFold();
+        _alerts.Chosen += LookAt;
+        _sky.LensRequested += ChooseLens;
+        _trip.Closed += () => { _trip.Visible = false; ShowPanels(); };
+        _trip.Viewed += () => { var (x, y) = _destination; OpenTab(0); View(x, y); };
+        _trip.Started += Travel;
         _tree.Chosen += Study;
-        _bar.Under = _panel.Under = _minimap.Under = _tree.Under = _realm.Under = _soil.Under = _items.Under = _map;
-        _realm.Chosen += (x, y) => { _destination = (x, y); ShowPanels(); };
-        _realm.Opened += (x, y) => { if (WhyNotView(x, y) is { } problem) Tell(problem); else View(x, y); };
+        _panel.TitleChosen += Rename;
+        _people.Chosen += GoTo;
+        _people.FilterChanged += ShowPanels;
+        _bar.Under = _sky.Under = _goals.Under = _tip.Under = _trip.Under = _letters.Under = _alerts.Under = _arrow.Under = _panel.Under = _minimap.Under = _tree.Under = _realm.Under = _people.Under = _soil.Under = _items.Under = _map;
+        _realm.Chosen += (x, y) =>
+        {
+            _destination = (x, y);
+            _trip.Visible = false;
+            if ((x, y) != (_world.RegionX, _world.RegionY)) _trip.Open(_world, _me, _destination, _map.Selected);
+            ShowPanels();
+        };
         _map.BackgroundChanged += RepaintPanels;
-        Tell("F1 mostra os controles. Esc fecha e salva.");
+        _menu.Closing += (_, e) => { if (e.CloseReason == ToolStripDropDownCloseReason.ItemClicked && ModifierKeys.HasFlag(Keys.Shift)) e.Cancel = true; };
+        Tell("F1: ajuda");
         Open(LoadPlanet());
     }
 
@@ -122,6 +170,7 @@ internal sealed class VillageForm : GuardedForm
 
     private void Open(Planet planet)
     {
+        _news.Clear();
         _planet = planet;
         planet.Join(_store.Identity.Id, _store.MyName);
         var (x, y) = planet.HomeOf(_store.Identity.Id)!.Value;
@@ -142,7 +191,7 @@ internal sealed class VillageForm : GuardedForm
         _world = _planet.Region(x, y);
         _me = IndexIn(_world);
         (_map.World, _map.Me) = (_world, _me);
-        _map.SelectedAnimal = 0;
+        _map.SelectedAnimal = _map.SelectedArea = 0;
         _map.Selected.Clear();
         _map.SelectedBuilding = 0;
         _map.StartPlacing(null);
@@ -163,7 +212,7 @@ internal sealed class VillageForm : GuardedForm
     private void NewWorld()
     {
         if (Dialogs.NewVillage(this, _fresh ? "" : "Começar um mundo novo apaga a vila atual e tudo o que há nas outras regiões. Não é possível desfazer.\n\n") is not { } chosen) return;
-        Open(new Planet(chosen.Seed, chosen.Kind));
+        Open(new Planet(chosen.Seed, chosen.Kind, chosen.Level));
         Save();
         _moved = true;
     }
@@ -171,8 +220,42 @@ internal sealed class VillageForm : GuardedForm
     private void Do(RtsCommand command)
     {
         if (_world.Apply(_me, command) is { } problem) Tell(problem);
+        else if (LessonOf(command) is { } lesson) Teach(lesson);
         _moved = true;
         ShowPanels();
+    }
+
+    private static Lesson? LessonOf(RtsCommand c) => c.Kind switch
+    {
+        CommandKind.Employ when c.X > 0 && c.Arg >= 0 => Lesson.Job,
+        CommandKind.Zone when c.Arg == (int)ZoneKind.Chop => Lesson.Chop,
+        CommandKind.Zone when c.Arg is (int)ZoneKind.Grow or (int)ZoneKind.Fruit or (int)ZoneKind.Fish or (int)ZoneKind.Mine or (int)ZoneKind.Guard => Lesson.Area,
+        CommandKind.Place => (BuildingKind)c.Arg switch { BuildingKind.Hut or BuildingKind.House => Lesson.House, BuildingKind.Shrine => Lesson.Faith, _ => Lesson.Build },
+        CommandKind.Research => Lesson.Research,
+        _ => null,
+    };
+
+    /// <summary>Explica uma coisa só na primeira vez, e uma por vez.</summary>
+    private void Teach(Lesson lesson)
+    {
+        if ((_tipsSeen >> (int)lesson & 1) != 0 || _tip.Visible) return;
+        _tipsSeen |= 1 << (int)lesson;
+        _tipUntil = _clock.Elapsed.TotalSeconds + 10;
+        _tip.Show(lesson);
+        try { _store.VillageTips = _tipsSeen; }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException) { /* só uma preferência */ }
+    }
+
+    /// <summary>O que acabou de acontecer e merece uma explicação.</summary>
+    private void NoticeEvents(Player me)
+    {
+        if (_tip.Visible) { if (_clock.Elapsed.TotalSeconds > _tipUntil) _tip.Visible = false; return; }
+        if (me.Guest is not null) Teach(Lesson.Guest);
+        else if (_world.Animals.Exists(a => a is { Human: true, Dead: false })) Teach(Lesson.Raid);
+        else if (_world.Units.Exists(u => u.Owner == _me && u.Gushing)) Teach(Lesson.Blood);
+        else if (_world.Animals.Exists(a => a is { Kind: AnimalKind.Jaguar, Dead: false, Warned: true, Prey: not 0 })) Teach(Lesson.Jaguar);
+        else if (_world.IsNight) Teach(Lesson.Night);
+        else if (Enumerable.Range(0, Rules.ResourceNames.Length).Any(i => _world.IsFull(_me, (Resource)i))) Teach(Lesson.Full);
     }
 
     private void Tell(string text) { _note = text; _noteUntil = _clock.Elapsed.TotalSeconds + NoteSeconds; }
@@ -192,17 +275,19 @@ internal sealed class VillageForm : GuardedForm
         catch (Win32Exception) { picture.Dispose(); return null; } // tela bloqueada
     }
 
-    public void SetWindowed(bool on)
+    private void ToggleFull() => SetView(_view == GameView.Full ? GameView.Window : GameView.Full);
+
+    public void SetView(GameView view)
     {
-        if (on == _windowed) return;
-        if (!on) _screen = Screen.FromControl(this).Bounds;
-        _windowed = on;
+        if (view == _view) return;
+        _screen = Screen.FromControl(this).Bounds;
+        _view = view;
         _following = true; // a troca mexe na janela várias vezes; não é o Windows mudando de tela
         PlaceWindow();
         _following = false;
-        try { _store.VillageWindowed = on; }
+        try { _store.VillageView = view; }
         catch (Exception x) when (x is IOException or UnauthorizedAccessException) { /* só uma preferência */ }
-        Tell(on ? "Modo Janela. F11 volta para o Overlay." : "Modo Overlay. F11 abre em uma janela.");
+        Tell(view switch { GameView.Window => "Janela", GameView.Full => "Tela cheia", _ => "Overlay" });
         _moved = true;
         ShowPanels();
         RepaintPanels();
@@ -211,8 +296,9 @@ internal sealed class VillageForm : GuardedForm
     /// <summary>Borda, lugar e fundo do modo escolhido.</summary>
     private void PlaceWindow()
     {
-        if (_windowed)
+        if (_view == GameView.Window)
         {
+            WindowState = FormWindowState.Normal;
             FormBorderStyle = FormBorderStyle.Sizable;
             var area = Screen.FromRectangle(_screen).WorkingArea;
             MinimumSize = new Size(Math.Min(area.Width, LogicalToDeviceUnits(1180)), Math.Min(area.Height, LogicalToDeviceUnits(620)));
@@ -226,45 +312,46 @@ internal sealed class VillageForm : GuardedForm
             FormBorderStyle = FormBorderStyle.None;
             Bounds = _screen;
         }
-        _map.Solid = _windowed;
-        _map.Fade = _windowed ? 0 : _fade;
-        _map.SetBackground(_windowed ? null : TakePicture());
+        _bar.View = _view;
+        _map.Solid = _view != GameView.Overlay;
+        _map.Fade = _map.Solid ? 0 : _fade;
+        _map.SetBackground(_map.Solid ? null : TakePicture());
     }
 
     public void SetFade(int percent)
     {
         percent = Math.Clamp(percent, 0, MapView.MaxFade);
-        if (_windowed) { Tell("A transparência é do Modo Overlay (F11)."); return; }
+        if (_view != GameView.Overlay) { Tell("Só no Overlay (F9)."); return; }
         if (percent == _fade) return;
         _fade = _map.Fade = percent;
         _moved = true;
         RepaintPanels();
     }
 
-    private void RepaintPanels() { _bar.Invalidate(); _panel.Invalidate(); _minimap.Invalidate(); _tree.Invalidate(); _soil.Invalidate(); _items.Invalidate(); }
+    private void RepaintPanels() { _bar.Invalidate(); _panel.Invalidate(); _minimap.Invalidate(); _tree.Invalidate(); _people.Invalidate(); _soil.Invalidate(); _items.Invalidate(); _trip.Invalidate(); _alerts.Invalidate(); _letters.Invalidate(); _arrow.Invalidate(); _sky.Invalidate(); _goals.Invalidate(); _tip.Invalidate(); }
 
     /// <summary>O Windows (Win+Shift+seta, escala, resolução) ou o F6 mudou a janela: ocupa a tela nova e usa o print dela.</summary>
     private void FollowScreen()
     {
-        if (_windowed || _following || !_timer.Enabled || IsDisposed) return;
+        if (_view == GameView.Window || _following || !_timer.Enabled || IsDisposed) return;
         _following = true;
         // Depois da mudança terminar; no meio dela o tamanho ainda é o antigo.
         BeginInvoke(() =>
         {
             _following = false;
-            if (IsDisposed || _windowed) return;
+            if (IsDisposed || _view == GameView.Window) return;
             var screen = Screen.FromControl(this).Bounds;
             var changed = screen != _screen;
             _screen = screen;
             if (Bounds != screen) Bounds = screen;
-            if (changed) _map.SetBackground(TakePicture());
+            if (changed && _view == GameView.Overlay) _map.SetBackground(TakePicture());
             _moved = true;
         });
     }
 
     private void NextScreen()
     {
-        if (_windowed) { Tell("No Modo Janela, arraste a janela para a outra tela."); return; }
+        if (_view == GameView.Window) { Tell("Arraste a janela para a outra tela."); return; }
         var all = Screen.AllScreens;
         if (all.Length < 2) { Tell("Só há uma tela."); return; }
         Bounds = all[(Array.FindIndex(all, s => s.Bounds == _screen) + 1) % all.Length].Bounds;
@@ -313,6 +400,11 @@ internal sealed class VillageForm : GuardedForm
         _last = now;
         var active = ActiveForm == this;
         if (active) MoveCamera((float)passed);
+        if (_shown != (PanelOut ? 1 : 0))
+        {
+            _shown = Math.Clamp(_shown + (PanelOut ? 1 : -1) * (float)passed / 0.18f, 0, 1);
+            PlacePanels();
+        }
 
         var ticked = false;
         if (!_paused)
@@ -324,10 +416,16 @@ internal sealed class VillageForm : GuardedForm
         {
             foreach (var world in _planet.Live)
             {
-                foreach (var (player, text) in world.Notices) if (player == IndexIn(world)) Tell(world == _world ? text : $"{world.Info.Name}: {text}");
+                foreach (var n in world.Notices)
+                {
+                    if (n.Player != IndexIn(world)) continue;
+                    var text = world == _world ? n.Text : $"{world.Info.Name}: {n.Text}";
+                    if (n.Kind == NewsKind.Passing) News(text); else Keep(n.Kind, text, n.Tile < 0 ? null : (world.RegionX, world.RegionY), n.Tile);
+                }
                 world.Notices.Clear();
             }
-            foreach (var (key, text) in _planet.Notices) if (key == _store.Identity.Id) Tell(text);
+            foreach (var (key, text, region) in _planet.Notices)
+                if (key != _store.Identity.Id) continue; else if (region is null) News(text); else Keep(NewsKind.Good, text, region, -1);
             _planet.Notices.Clear();
         }
         if (ticked && _planet.Time % 3 == 0) ShowPanels(); // cliques e teclas já atualizam na hora
@@ -342,6 +440,9 @@ internal sealed class VillageForm : GuardedForm
         _moved = false;
         _quiet = 0;
         _map.Render(_paused ? 0 : (float)_owed);
+        // O mapa aparece atrás destes.
+        if (_alerts.Visible) _alerts.Invalidate();
+        if (_letters.Visible) _letters.Invalidate();
     }
 
     private void MoveCamera(float seconds)
@@ -372,16 +473,52 @@ internal sealed class VillageForm : GuardedForm
     {
         base.OnLayout(e);
         if (_map is null) return;
-        int side = LogicalToDeviceUnits(164), gap = LogicalToDeviceUnits(10), width = ClientSize.Width, height = ClientSize.Height;
-        int bar = Math.Min(width, LogicalToDeviceUnits(1360)), panel = Math.Min(width - side - 3 * gap, LogicalToDeviceUnits(1120));
+        int gap = LogicalToDeviceUnits(10), width = ClientSize.Width, height = ClientSize.Height, bar = Math.Min(width, LogicalToDeviceUnits(1360));
         _map.SetBounds(0, 0, width, height);
         _bar.SetBounds((width - bar) / 2, 0, bar, LogicalToDeviceUnits(36));
-        _minimap.SetBounds(gap, height - side - gap, side, side);
-        _panel.SetBounds(Math.Max(side + 2 * gap, (width - panel) / 2), height - side - gap, Math.Max(1, panel), side);
-        var tree = Math.Min(height - side - 3 * gap - LogicalToDeviceUnits(36), LogicalToDeviceUnits(360));
-        _tree.SetBounds(_panel.Left, _panel.Top - gap - tree, _panel.Width, Math.Max(1, tree));
-        _realm.Bounds = _tree.Bounds;
+        _bar.Crowded = _sky.Compact = width < LogicalToDeviceUnits(1280);
+        _minimap.SetBounds(gap, height - Side - gap, Side, Side);
+        _sky.SetBounds(_minimap.Right + LogicalToDeviceUnits(4), _minimap.Top + (Side - _sky.Tall) / 2, LogicalToDeviceUnits(_sky.Compact ? 76 : 84), _sky.Tall);
+        PlacePanels();
+        _goals.Size = new Size(LogicalToDeviceUnits(270), LogicalToDeviceUnits(66));
+        _tip.Width = _goals.Width;
+        _alerts.Width = _letters.Width = Math.Min(LogicalToDeviceUnits(400), width * 2 / 5);
+        PlaceSides();
         _moved = true;
+    }
+
+    private int Side => LogicalToDeviceUnits(164);
+
+    /// <summary>A barra de baixo e o que abre em cima dela. É o que se move quando ela desliza.</summary>
+    private void PlacePanels()
+    {
+        int gap = LogicalToDeviceUnits(10), width = ClientSize.Width, height = ClientSize.Height, left = _sky.Right + gap;
+        int panel = Math.Min(width - left - gap, LogicalToDeviceUnits(1120)), arrow = LogicalToDeviceUnits(18), above = arrow + LogicalToDeviceUnits(4);
+        // Começa rápido e termina devagar.
+        var hidden = (1 - _shown) * (1 - _shown);
+        _panel.SetBounds(Math.Max(left, (width - panel) / 2), height - Side - gap + (int)((Side + gap) * hidden), Math.Max(1, panel), Side);
+        if (_panel.Visible != _shown > 0) _panel.Visible = _shown > 0;
+        _arrow.SetBounds(_panel.Right - LogicalToDeviceUnits(48), Math.Min(_panel.Top, height) - arrow, LogicalToDeviceUnits(48), arrow);
+        if (_arrow.Folded == PanelOut) { _arrow.Folded = !PanelOut; _arrow.Invalidate(); }
+        int rest = height - Side - gap, tree = Math.Min(rest - gap - above - LogicalToDeviceUnits(36), LogicalToDeviceUnits(360));
+        _tree.SetBounds(_panel.Left, rest - above - tree, _panel.Width, Math.Max(1, tree));
+        _realm.Bounds = _people.Bounds = _tree.Bounds;
+        var trip = new Size(Math.Min(_tree.Width, LogicalToDeviceUnits(680)), Math.Min(_tree.Height, LogicalToDeviceUnits(320)));
+        _trip.SetBounds(_tree.Left + (_tree.Width - trip.Width) / 2, _tree.Top + (_tree.Height - trip.Height) / 2, trip.Width, trip.Height);
+        _moved = true;
+    }
+
+    /// <summary>À esquerda, o tutorial e, abaixo dele, os avisos. À direita, as notícias, subindo a partir da barra de baixo.</summary>
+    private void PlaceSides()
+    {
+        int gap = LogicalToDeviceUnits(10), top = _bar.Bottom + gap, bottom = ClientSize.Height - Side - gap - LogicalToDeviceUnits(28);
+        int lesson = (_goals.Visible ? _goals.Height + gap : 0) + (_tip.Visible ? _tip.Height + gap : 0);
+        // Com pouca altura, tudo sobe para caber.
+        var first = Math.Max(top, Math.Min(ClientSize.Height / 4, bottom - _alerts.Height - lesson));
+        _goals.Location = new Point(gap, first);
+        _tip.Location = new Point(gap, _goals.Visible ? _goals.Bottom + gap : first);
+        _alerts.Location = new Point(0, Math.Max(first + lesson, Math.Min(ClientSize.Height * 44 / 100, bottom - _alerts.Height)));
+        _letters.Location = new Point(ClientSize.Width - _letters.Width, bottom - _letters.Height);
     }
 
     // ---------- Ordens ----------
@@ -391,8 +528,8 @@ internal sealed class VillageForm : GuardedForm
     private void OnCommand(int x, int y)
     {
         if (_map.Selected.Count > 0) Do(new RtsCommand(CommandKind.Order, SelectedIds, x, y));
-        else if (_world.FindBuilding(_map.SelectedBuilding) is { Kind: BuildingKind.Center } center && center.Owner == _me)
-            Do(new RtsCommand(CommandKind.Rally, X: x, Y: y, Arg: center.Id));
+        else if (_world.FindBuilding(_map.SelectedBuilding) is { Done: true } home && home.Owner == _me && World.Trains(home))
+            Do(new RtsCommand(CommandKind.Rally, X: x, Y: y, Arg: home.Id));
     }
 
     /// <summary>Selvagem: captura, ou caça se foi marcado para isso. Da vila: colhe o que ele dá ou o traz de volta.</summary>
@@ -400,16 +537,16 @@ internal sealed class VillageForm : GuardedForm
     {
         if (a is { Kind: AnimalKind.Horse, Dead: false, Adult: true, Task: not AnimalTask.Hunt } && a.Owner == _me) { Do(new RtsCommand(CommandKind.Mount, SelectedIds, Arg: a.Id)); return; }
         Do(new RtsCommand(CommandKind.Animal, SelectedIds, Arg: a.Id,
-        X: (int)(a.Task == AnimalTask.Hunt || a.Dead ? AnimalTask.Hunt : a.Owner == _me && (a.Ready || _world.IsKept(a)) ? AnimalTask.None : AnimalTask.Capture)));
+        X: (int)(a.Task == AnimalTask.Hunt || a.Dead || a.Fierce ? AnimalTask.Hunt : a.Owner == _me && (a.Ready || _world.IsKept(a)) ? AnimalTask.None : AnimalTask.Capture)));
     }
 
     private void OnPlaced(BuildingKind kind, int x, int y, bool more)
     {
         var builders = SelectedIds;
-        // Sem ninguém selecionado, vai o mais próximo, de preferência um que esteja à toa.
+        // Sem ninguém selecionado, vai o mais próximo, de preferência um construtor ou alguém à toa.
         if (builders.Length == 0)
             builders = [.. _world.Units.Where(u => u.Owner == _me && u.Order != Order.Build)
-                .OrderBy(u => (u.Order == Order.Idle ? 0 : 200) + PathFinder.Distance(u.X - x, u.Y - y)).Take(1).Select(u => u.Id)];
+                .OrderBy(u => (u.Job == Duty.Build ? 0 : u.Loafing ? 100 : u.Job == Duty.Guard ? 900 : 300) + PathFinder.Distance(u.X - x, u.Y - y)).Take(1).Select(u => u.Id)];
         Do(new RtsCommand(CommandKind.Place, builders, x, y, (int)kind));
         if (more && !_world.Players[_me].CanPay(Rules.Of(kind).Cost)) _map.StartPlacing(null);
     }
@@ -423,7 +560,7 @@ internal sealed class VillageForm : GuardedForm
 
     private void NextIdle()
     {
-        var idle = _world.Units.FindAll(u => u.Owner == _me && u.Order == Order.Idle);
+        var idle = _world.Units.FindAll(u => u.Owner == _me && u.Loafing);
         if (idle.Count == 0) { Tell("Ninguém está à toa."); return; }
         var unit = idle[_lastIdle++ % idle.Count];
         _map.Selected.Clear();
@@ -434,6 +571,38 @@ internal sealed class VillageForm : GuardedForm
         ShowPanels();
     }
 
+    /// <summary>Escolhe a pessoa e a mostra acima da lista.</summary>
+    private void GoTo(int id)
+    {
+        if (_world.Units.Find(u => u.Id == id) is not { } unit) return;
+        if (ModifierKeys.HasFlag(Keys.Shift))
+        {
+            _map.SelectedBuilding = _map.SelectedAnimal = _map.SelectedArea = 0;
+            if (!_map.Selected.Add(id)) _map.Selected.Remove(id);
+            _moved = true;
+            ShowPanels();
+            return;
+        }
+        _map.Selected.Clear();
+        _map.SelectedBuilding = _map.SelectedAnimal = _map.SelectedArea = 0;
+        _map.Selected.Add(id);
+        _map.LookAt(unit.X, unit.Y);
+        _map.Pan(0, (_people.Height + _panel.Height) / 2);
+        _moved = true;
+        ShowPanels();
+    }
+
+    private void Rename()
+    {
+        if (_map.Selected.Count != 1 || _world.Units.Find(u => _map.Selected.Contains(u.Id)) is not { } unit) return;
+        var before = _paused;
+        _paused = true;
+        if (Dialogs.Prompt(this, "Renomear", "Nome", _world.PersonOf(unit).Name) is { } name) Do(new RtsCommand(CommandKind.Rename, [unit.Id], Text: name));
+        _paused = before;
+        _held.Clear();
+        _last = _clock.Elapsed.TotalSeconds;
+    }
+
     // ---------- Painéis ----------
 
     private void ShowItems()
@@ -442,22 +611,184 @@ internal sealed class VillageForm : GuardedForm
         if (_items.Visible != _itemsOf >= 0) _items.Visible = _itemsOf >= 0;
     }
 
-    /// <summary>Só com o solo à mostra; perto das bordas o quadro passa para o outro lado do ponteiro.</summary>
+    /// <summary>Com o solo à mostra ou segurando Alt; perto das bordas o quadro passa para o outro lado do ponteiro.</summary>
     private void ShowSoil()
     {
         var (mouse, x, y) = _map.Pointed;
-        var show = _onMap && _map.ShownLens == Lens.Soil && World.Inside(x, y) && MouseButtons == MouseButtons.None;
+        var show = _onMap && (_map.ShownLens == Lens.Soil || ModifierKeys == Keys.Alt && ActiveForm == this) && World.Inside(x, y) && MouseButtons == MouseButtons.None;
         if (show)
         {
-            _soil.Show(_world, x, y);
+            _soil.Show(_world, x, y, Beings(), _map.BuildingUnderMouse);
             int gap = LogicalToDeviceUnits(18), left = mouse.X + gap, top = mouse.Y + gap;
-            _soil.Location = new Point(left + _soil.Width > ClientSize.Width ? mouse.X - gap - _soil.Width : left, top + _soil.Height > ClientSize.Height ? mouse.Y - gap - _soil.Height : top);
+            _soil.Location = new Point(left + _soil.Width > ClientSize.Width ? mouse.X - gap - _soil.Width : left, top + _soil.Height > ClientSize.Height ? Math.Max(0, mouse.Y - gap - _soil.Height) : top);
         }
         if (_soil.Visible != show) _soil.Visible = show;
     }
 
+    /// <summary>Quem está sob o ponteiro, uma parte por ser.</summary>
+    private List<HoverPanel.Row> Beings()
+    {
+        const int most = 3; // mais do que isso não cabe ao lado do ponteiro
+        List<HoverPanel.Row> rows = [];
+        var (people, animals) = _map.BeingsUnderMouse();
+        foreach (var u in people.Take(most))
+        {
+            var person = _world.PersonOf(u);
+            if (u.Owner != _me) { rows.Add(new(person.Name, "De " + _world.Players[u.Owner].Name, Title: true)); continue; }
+            rows.Add(new(person.Name, u.Child ? "Criança" : u.Job is null ? "Sem profissão" : ColonistList.JobOf(u, person.Woman), Title: true));
+            foreach (var line in Describe(u).Split('\n')) rows.Add(new(line, ""));
+        }
+        foreach (var a in animals.Take(most - Math.Min(most, people.Count)))
+        {
+            rows.Add(new(a.Adult ? a.Spec.Name : a.Spec.Name + " (filhote)", a.Dead ? a.Human ? "Caído" : "Abatido" : a.Fierce ? "" : a.Owner < 0 ? "Selvagem" : a.Owner == _me ? "Da vila" : "De " + _world.Players[a.Owner].Name, Title: true));
+            if (a.Dead)
+            {
+                if (a.Meat > 0) rows.Add(new("Carne", a.Meat.ToString()));
+                if (a.Hide > 0) rows.Add(new("Couro", a.Hide.ToString()));
+                continue;
+            }
+            rows.Add(new("Vida", $"{a.Health}/{a.Spec.Health}"));
+            if (a.Fierce) rows.Add(new(a.Human ? _world.IsAngry(a) ? "Atacando!" : "Indo embora" : _world.IsAngry(a) ? "Furiosa!" : a.Prey != 0 ? "Caçando!" : "Rondando", ""));
+            else if (a.Owner == _me && !_world.IsKept(a)) rows.Add(new("Solto! Pode fugir", ""));
+            else if (!a.Adult) rows.Add(new("Crescido", $"{a.Age * 100 / a.Spec.Grow}%"));
+            else if (a.Owner == _me && a.Spec.Amount > 0) rows.Add(new("Colheita", a.Ready ? "pronta" : $"{a.Product * 100 / a.Spec.Every}%"));
+            if (a.Task != AnimalTask.None) rows.Add(new(a.Task == AnimalTask.Hunt ? "Marcado para caça" : "Marcado para captura", ""));
+        }
+        return rows;
+    }
+
+    /// <summary>Guarda a notícia na lateral por alguns minutos, ou até ser vista.</summary>
+    private void Keep(NewsKind kind, string text, (int X, int Y)? region, int tile)
+    {
+        _mail.Add(new Letter(kind, text, region, tile, _clock.Elapsed.TotalSeconds + LetterSeconds));
+        if (_mail.Count > LetterList.Most) _mail.RemoveAt(0);
+    }
+
+    private const double LetterSeconds = 300;
+
+    private void Open(Letter letter)
+    {
+        _mail.Remove(letter);
+        if (letter.Kind == NewsKind.Research) OpenTab(ResearchTab);
+        else if (letter.Kind == NewsKind.Faith) OpenTab(FaithTab);
+        else if (letter.Region is { } at)
+        {
+            if (at != (_world.RegionX, _world.RegionY) && WhyNotView(at.X, at.Y) is null) View(at.X, at.Y);
+            if (at == (_world.RegionX, _world.RegionY) && letter.Tile >= 0) _map.LookAt(letter.Tile % World.Size, letter.Tile / World.Size);
+        }
+        _moved = true;
+        ShowPanels();
+    }
+
+    private void ShowLetters(Player me)
+    {
+        _mail.RemoveAll(m => m.Until < _clock.Elapsed.TotalSeconds);
+        var tech = me.Research;
+        _letters.Show(_mail, tech is { } t ? $"{Techs.Of(t).Name}  {ShareOf(me, t)}%" : "", tech is { } n ? ShareOf(me, n) : 0);
+    }
+
+    private static int ShareOf(Player me, Tech tech) => me.Progress[(int)tech] * 100 / Techs.Of(tech).Work;
+
+    /// <summary>O que acabou de acontecer fica um tempo no canto, abaixo do que ainda pede atenção.</summary>
+    private void News(string text)
+    {
+        _news.RemoveAll(n => n.What.Text == text);
+        _news.Insert(0, (_clock.Elapsed.TotalSeconds + 2 * NoteSeconds, new Warning(AlertLevel.Notice, text, null, -1)));
+        if (_news.Count > 3) _news.RemoveRange(3, _news.Count - 3);
+    }
+
+    private void ShowAlerts()
+    {
+        _news.RemoveAll(n => n.Until < _clock.Elapsed.TotalSeconds);
+        List<Warning> all = [];
+        foreach (var world in _planet.Live)
+            if (IndexIn(world) is >= 0 and var me && world.Units.Exists(u => u.Owner == me))
+                foreach (var a in world.Alerts(me)) all.Add(new(a.Level, world == _world ? a.Text : $"{world.Info.Name}: {a.Text}", world != _world || a.Tile >= 0 || a.Tile == Alert.Guest ? world : null, a.Tile));
+        _alerts.Show([.. all.OrderByDescending(a => a.Level).Take(AlertList.Most - _news.Count), .. _news.Select(n => n.What)]);
+    }
+
+    private void LookAt(Warning what)
+    {
+        if (what.Where is not { } world) return;
+        if (world != _world) View(world.RegionX, world.RegionY);
+        if (what.Tile == Alert.Guest)
+        {
+            var full = _world.Players[_me].Units + _world.QueueOf(_me) >= _world.Players[_me].Room;
+            Pick(_alerts, _alerts.RowOf(what), (full ? "Receber (falta moradia)" : "Receber", false, () => Do(new RtsCommand(CommandKind.Welcome, X: 1))), ("Recusar", false, () => Do(new RtsCommand(CommandKind.Welcome, X: -1))));
+            return;
+        }
+        if (what.Tile >= 0) _map.LookAt(what.Tile % World.Size, what.Tile / World.Size);
+        _moved = true;
+        ShowPanels();
+    }
+
+    private void Fold(bool folded)
+    {
+        if (folded == _folded) return;
+        _folded = folded;
+        if (folded) _map.DropTool();
+        ShowPanels();
+    }
+
+    /// <summary>A seta e o F8. Com a barra de volta só por causa de uma construção, fechar também a solta.</summary>
+    private void ToggleFold()
+    {
+        if (!PanelOut) { Fold(false); return; }
+        _map.SelectedBuilding = _map.SelectedAnimal = _map.SelectedArea = 0;
+        Fold(true);
+        ShowPanels();
+    }
+
+    /// <summary>Menu ao lado do botão apertado. Com Shift, continua aberto para escolher mais.</summary>
+    private void Pick(Control where, Rectangle button, params (string Name, bool On, Action Run)[] options)
+    {
+        while (_menu.Items.Count > 0) _menu.Items[0].Dispose();
+        foreach (var (name, on, run) in options) _menu.Items.Add(new ToolStripMenuItem(name, null, (_, _) => { run(); _moved = true; ShowPanels(); }) { Checked = on });
+        _held.Clear();
+        _menu.Show(where, button.Location, ToolStripDropDownDirection.AboveRight);
+    }
+
+    /// <summary>Quem está dentro da casa. Com Shift, junta à seleção e o menu continua aberto.</summary>
+    private void PickInside(Building home)
+    {
+        var inside = _world.InsideOf(home);
+        void Choose(IEnumerable<int> ids)
+        {
+            var more = ModifierKeys.HasFlag(Keys.Shift);
+            if (!more) _map.Selected.Clear();
+            var all = ids.ToArray();
+            if (more && all.All(_map.Selected.Contains)) _map.Selected.ExceptWith(all); else _map.Selected.UnionWith(all);
+            _map.SelectedBuilding = 0;
+            for (var i = 0; more && i < inside.Count; i++) ((ToolStripMenuItem)_menu.Items[i + 1]).Checked = _map.Selected.Contains(inside[i].Id);
+        }
+        Pick(_panel, _panel.Pressed, [("Todos", false, () => Choose(inside.Select(u => u.Id))), .. inside.Select(u => (_world.PersonOf(u).Name, false, (Action)(() => Choose([u.Id]))))]);
+    }
+
+    private void ChooseLens() => Pick(_sky, _sky.LensArea,
+    [
+        .. ((Lens[])[Lens.None, Lens.Soil, Lens.Ore, Lens.Fish]).Select(l => (l == Lens.None ? "Nada" : LensNames[(int)l], _map.Lens == l, (Action)(() => _map.Lens = l))),
+        ("Áreas", _map.Outlines, () => _map.Outlines = !_map.Outlines),
+    ]);
+
+    private PanelAction ReplantAction(Replant now, Action<Replant> choose) => new("Replantar", ReplantNames[(int)now] + " ▾", "", null,
+        () => Pick(_panel, _panel.Pressed, [.. ReplantNames.Select((name, i) => (name, i == (int)now, (Action)(() => choose((Replant)i))))]), Icon: IconOf(GameIcon.Sapling));
+
+    private PanelAction LevelAction(AreaLevel now, Action<AreaLevel> choose) => new("Prioridade", LevelNames[(int)now] + " ▾", "Preferida: vem primeiro.\nImportante: saem só para obras ou ataques.\nExclusiva: nunca saem.", null,
+        () => Pick(_panel, _panel.Pressed, [.. LevelNames.Select((name, i) => (name, i == (int)now, (Action)(() => choose((AreaLevel)i))))]), Icon: IconOf(GameIcon.Priority));
+
+    private string? WhyNotTrain(Player me) => me.Units + _world.QueueOf(_me) >= me.Room ? "Falta moradia." : me.CanPay(Rules.VillagerCost) || me.Units + _world.QueueOf(_me) == 0 ? null : "Falta comida.";
+
+    private void Travel(int[] people, int[] cargo, int herd)
+    {
+        if (_world.Apply(_me, new RtsCommand(CommandKind.Travel, people, _destination.X, _destination.Y, herd, Cargo: cargo)) is { } refused) { Tell(refused); return; }
+        Tell("Caravana saindo.");
+        OpenTab(0);
+    }
+
     private void ShowPanels()
     {
+        ShowAlerts();
+        _map.ShowZones = !_folded && _map.SelectedBuilding == 0 && (_tab == ZoneTab || _tab == 0 && _group == BuildingGroup.Animals);
         ShowItems();
         ShowSoil();
         _map.Selected.RemoveWhere(id => !_world.Units.Exists(u => u.Id == id));
@@ -466,35 +797,50 @@ internal sealed class VillageForm : GuardedForm
         if (_clock.Elapsed.TotalSeconds > _noteUntil) _note = "";
         var animal = _world.FindAnimal(_map.SelectedAnimal);
         if (animal is null) _map.SelectedAnimal = 0;
+        var area = _world.FindArea(_map.SelectedArea);
+        if (area is null) _map.SelectedArea = 0;
         var me = _world.Players[_me];
-        _bar.Show(me, _world.Units.Count(u => u.Owner == _me && u.Order == Order.Idle), _note, _paused);
+        var idle = _world.Resting(_me) ? 0 : _world.Units.Count(u => u.Owner == _me && u.Loafing);
+        _bar.Show(me, idle, _note, _paused, _world);
+        _sky.Show(_world, idle, _map.ShownLens, _map.Outlines);
+        _goals.Show(_world.CenterOf(_me) is null ? Goals.Count : me.Goal);
+        ShowLetters(me);
+        NoticeEvents(me);
         _minimap.Show(_world, _map.Visible01, _map.ShownLens);
 
-        var tree = _tab == ResearchTab && building is null && animal is null;
+        var tree = !_folded && _tab == ResearchTab && building is null && animal is null;
         if (tree) _tree.Show(_world, _me, _icons);
         if (_tree.Visible != tree) _tree.Visible = tree;
-        var realm = _tab == WorldTab && building is null && animal is null;
+        var realm = !_folded && _tab == WorldTab && building is null && animal is null;
         if (realm) _realm.Show(_planet, _store.Identity.Id, (_world.RegionX, _world.RegionY), _destination);
         if (_realm.Visible != realm) _realm.Visible = realm;
+        if (!realm) { if (_trip.Visible) _trip.Visible = false; }
+        else if (_trip.Visible) _trip.Show(_planet, WhyNotView(_destination.X, _destination.Y) is null);
+        var people = !_folded && _tab == PeopleTab && building is null && animal is null;
+        if (people) _people.Show(_world, _me, _map.Selected);
+        if (_people.Visible != people) _people.Visible = people;
+        _panel.Renames = _map.Selected.Count == 1 && building is null && animal is null && area is null && _tab is not (ResearchTab or WorldTab);
 
         if (building is not null) ShowBuilding(me, building);
         else if (animal is not null) ShowAnimal(animal);
+        else if (area is not null) ShowArea(area);
         else
         {
             var units = _world.Units.FindAll(u => _map.Selected.Contains(u.Id));
             var (title, text) = units.Count switch
             {
-                0 => (_world.CenterOf(_me) is null ? _world.Info.Name : me.Name, "Arraste para escolher aldeões e clique com o botão direito em árvores, frutas ou pedras.\nF1 mostra todos os controles."),
-                1 => (_world.PersonOf(units[0]).Name, Describe(units[0]) + "\n" + Talents(units[0])),
-                _ => ($"{units.Count} aldeões", string.Join("\n", units.GroupBy(u => Describe(u).Split('\n')[0]).OrderByDescending(g => g.Count()).Take(4).Select(g => $"{g.Count()}  {g.Key}"))),
+                0 => (_world.CenterOf(_me) is null ? _world.Info.Name : me.Name, $"{me.Units} colonos\nF1: ajuda"),
+                1 => (_world.PersonOf(units[0]).Name, Card(units[0])),
+                _ => ($"{units.Count} colonos", string.Join("\n", units.GroupBy(u => Describe(u).Split('\n')[0]).OrderByDescending(g => g.Count()).Take(4).Select(g => $"{g.Count()}  {g.Key}"))),
             };
-            var actions = _tab switch { 0 => BuildActions(me), 1 => GeneralActions(), 2 => ZoneActions(me), 3 => PeopleActions(), AnimalTab => AnimalActions(), ResearchTab => TechActions(me), WorldTab => TravelActions(me), _ => LensActions() };
-            if (_map.ShownLens is not Lens.None and var lens && (_tab is 2 or LensTab || _map.HasTool))
+            var actions = _tab switch { 0 => BuildActions(me), 1 => GeneralActions(me), ZoneTab => ZoneActions(me), PeopleTab => PeopleActions(), ResearchTab => TechActions(me), FaithTab => FaithActions(me), _ => TravelActions() };
+            if (_map.ShownLens is not Lens.None and var lens && (_tab == ZoneTab || _map.Lens != Lens.None && units.Count == 0 || _map.HasTool))
                 (title, text) = (LensNames[(int)lens], (_map.LensInfo() + "\n" + LensHelp[(int)lens]).Trim());
-            if (_tab == AnimalTab && _map.Selected.Count == 0) (title, text) = Herds(me);
+            if (_tab == 0 && _group == BuildingGroup.Animals && _map.Selected.Count == 0) (title, text) = Herds(me);
             if (_tab == ResearchTab) (title, text) = Studying(me);
             if (_tab == WorldTab) (title, text) = Trip();
-            _panel.Show(title, text, Tabs, _tab, _tab == 0 ? Groups[(int)_group] : Pages[_page], actions);
+            if (_tab == FaithTab && (units.Count == 0 || _page == "")) (title, text) = Faith(me);
+            _panel.Show(title, text, Tabs, _tab, _tab == 0 ? Groups[(int)_group] : _tab == FaithTab ? _page : "", actions);
         }
     }
 
@@ -503,66 +849,30 @@ internal sealed class VillageForm : GuardedForm
         // Clicar de novo na aba aberta volta ao começo dela.
         _tab = (tab + Tabs.Length) % Tabs.Length;
         _group = BuildingGroup.None;
-        _page = 0;
-        _map.ShowZones = _tab is 2 or AnimalTab;
-        _map.SelectedBuilding = _map.SelectedAnimal = 0;
+        _page = "";
+        Fold(false);
+        _map.SelectedBuilding = _map.SelectedAnimal = _map.SelectedArea = 0;
         _map.DropTool();
-        if (_tab == WorldTab)
-        {
-            // Sugere comida para o caminho.
-            Array.Clear(_cargo);
-            _herd = 0;
-            _cargo[0] = Math.Min(_world.Players[_me].Stock[0], 10 * _map.Selected.Count);
-        }
         _moved = true;
         ShowPanels();
     }
 
     // ---------- Viagens ----------
 
-    private List<Unit> Travelers => _world.Units.FindAll(u => _map.Selected.Contains(u.Id));
+    internal static string Lasting(int ticks) => ticks < 600 ? $"{ticks / 10} s" : ticks % 600 < 60 ? $"{ticks / 600} min" : $"{ticks / 600} min {ticks % 600 / 10} s";
 
-    private static string Lasting(int ticks) => ticks < 600 ? $"{ticks / 10} s" : ticks % 600 < 60 ? $"{ticks / 600} min" : $"{ticks / 600} min {ticks % 600 / 10} s";
+    private (string Title, string Text) Trip() => (_planet.InfoOf(_destination.X, _destination.Y).Name,
+        string.Join("\n", _planet.Caravans.Where(c => c.Key == _store.Identity.Id).Take(5).Select(c => $"Caravana para {_planet.InfoOf(c.Group.ToX, c.Group.ToY).Name}: {Lasting(c.Left)}")));
 
-    private (string Title, string Text) Trip()
+    private PanelAction[] TravelActions()
     {
-        var going = Travelers;
-        var cells = Planet.Distance(_world.RegionX, _world.RegionY, _destination.X, _destination.Y);
-        var text = going.Count == 0 ? "Escolha no mapa quem vai viajar e, aqui, o destino e a carga."
-            : cells == 0 ? $"{(going.Count == 1 ? "1 pessoa" : $"{going.Count} pessoas")}. Escolha o destino no mapa-múndi."
-            : $"{(going.Count == 1 ? "1 pessoa" : $"{going.Count} pessoas")}, {Lasting(Planet.TravelTicks(cells, going.TrueForAll(u => u.Mounted), false))} de viagem depois da borda.\nCarga: {_cargo.Sum()} de {World.CargoRoom(going)}.";
-        foreach (var c in _planet.Caravans.Where(c => c.Key == _store.Identity.Id).Take(2)) text += $"\nCaravana chega a {_planet.InfoOf(c.Group.ToX, c.Group.ToY).Name} em {Lasting(c.Left)}.";
-        return (_planet.InfoOf(_destination.X, _destination.Y).Name, text);
-    }
-
-    private PanelAction[] TravelActions(Player me)
-    {
-        var going = Travelers;
         var (x, y) = _destination;
-        var problem = going.Count == 0 ? "Escolha quem vai: feche esta aba, selecione no mapa e volte." : (x, y) == (_world.RegionX, _world.RegionY) ? "Escolha outra região como destino."
-            : _cargo.Sum() > World.CargoRoom(going) ? $"É carga demais: esse grupo leva até {World.CargoRoom(going)}." : null;
-        var view = (x, y) == (_world.RegionX, _world.RegionY) ? "Já está na tela." : WhyNotView(x, y);
-        PanelAction Load(int i)
-        {
-            _cargo[i] = Math.Min(_cargo[i], me.Stock[i]);
-            void Change(int by) { _cargo[i] = Math.Clamp(_cargo[i] + by, 0, me.Stock[i]); ShowPanels(); }
-            return new PanelAction(Rules.ResourceNames[i], $"{_cargo[i]} de {me.Stock[i]}", "Quanto levar. Clique põe 10 e botão direito tira 10.", me.Stock[i] > 0 ? null : "Não há disso aqui.", () => Change(10), () => Change(-10), _icons[i]);
-        }
-        var most = Math.Min(_world.HerdToTake(_me), going.Count * Rules.HerdPerTraveler);
-        _herd = Math.Min(_herd, most);
+        var here = (x, y) == (_world.RegionX, _world.RegionY);
+        var view = here ? "Já está na tela." : WhyNotView(x, y);
         return
         [
-            new("Viajar", going.Count == 0 ? "Ninguém escolhido" : going.Count == 1 ? "1 pessoa" : $"{going.Count} pessoas", "Os escolhidos vão até a borda do mapa e partem juntos.", problem, () =>
-            {
-                if (problem is not null) { Tell(problem); return; }
-                if (_world.Apply(_me, new RtsCommand(CommandKind.Travel, SelectedIds, x, y, _herd, Cargo: [.. _cargo])) is { } refused) { Tell(refused); return; }
-                Tell("A caravana está saindo. Outra ordem a quem ainda não partiu o faz ficar.");
-                OpenTab(0);
-            }, Icon: IconOf(GameIcon.Travel)),
-            new("Ver região", view is null ? "Abre na tela" : "Sem ninguém lá", "Leva a tela para essa região. A atual continua andando.", view, () => { if (view is not null) Tell(view); else { View(x, y); OpenTab(0); } }, Icon: IconOf(GameIcon.View)),
-            Load(0), Load(1), Load(2), Load(3), Load(4),
-            new("Animais", $"{_herd} de {most}", $"Quantos da vila vão junto, cavalos primeiro. Cada pessoa guia até {Rules.HerdPerTraveler}. Botão direito tira.", most > 0 ? null : "Nenhum animal para levar.",
-                () => { _herd = Math.Min(most, _herd + 1); ShowPanels(); }, () => { _herd = Math.Max(0, _herd - 1); ShowPanels(); }, HorsePicture()),
+            new("Expedição", "Quem vai e o que leva", "", here ? "Clique em outra região." : null, () => { if (!here) { _trip.Open(_world, _me, _destination, _map.Selected); ShowPanels(); } }, Icon: IconOf(GameIcon.Travel)),
+            new("Ver região", view is null ? "Abre na tela" : here ? "Na tela" : "Sem ninguém lá", "", view, () => { if (view is not null) Tell(view); else { OpenTab(0); View(x, y); } }, Icon: IconOf(GameIcon.View)),
         ];
     }
 
@@ -576,27 +886,29 @@ internal sealed class VillageForm : GuardedForm
             return
             [
                 BuildAction(me, BuildingKind.Dock),
-                AreaTool("Ponte", ZoneKind.Bridge, $"{Rules.BridgeWood} madeira por casa", "Arraste sobre a água, de margem a margem. As pessoas atravessam; os animais, só pela corda.", GameIcon.Bridge, me.Knows(Tech.Bridges) ? null : "Precisa da pesquisa Pontes."),
-                AreaTool("Apagar", ZoneKind.None, "Tira pontes e cercas", "O que ainda não foi feito devolve a madeira.", GameIcon.Erase),
+                AreaTool("Ponte", ZoneKind.Bridge, $"{Rules.BridgeWood} madeira por casa", "", GameIcon.Bridge, me.Knows(Tech.Bridges) ? null : "Precisa da pesquisa Pontes."),
+                AreaTool("Apagar", ZoneKind.None, "Tira pontes e cercas", "", GameIcon.Erase),
             ];
+        if (_group == BuildingGroup.Animals) return AnimalActions();
         if (_group != BuildingGroup.None) return [.. kinds.Where(k => Rules.Of(k).Group == _group).Select(k => BuildAction(me, k))];
         return [.. kinds.Where(k => Rules.Of(k).Group != BuildingGroup.None).GroupBy(k => Rules.Of(k).Group).OrderBy(g => g.Key).Select(g =>
             new PanelAction(Groups[(int)g.Key], g.Key == BuildingGroup.Water ? "Cais e pontes" : g.Count() == 1 ? "1 construção" : $"{g.Count()} construções", string.Join(", ", g.Select(k => Rules.Of(k).Name)) + (g.Key == BuildingGroup.Water ? " e pontes." : "."), null,
-                () => { _group = g.Key; ShowPanels(); }, Icon: PictureOf(g.First())))];
+                () => { _group = g.Key; ShowPanels(); }, Icon: PictureOf(g.First()))),
+            new("Animais", "Cercas e pasto", "", null, () => { _group = BuildingGroup.Animals; ShowPanels(); }, Icon: IconOf(GameIcon.Fence))];
     }
 
     private Bitmap PictureOf(BuildingKind kind)
     {
         if (_pictures.TryGetValue(kind, out var picture)) return picture;
         var sprites = new SpriteSet(1);
-        return _pictures[kind] = sprites.Building(_me, kind, 0).ToBitmap();
+        return _pictures[kind] = sprites.Building(Rules.Of(kind).Group == BuildingGroup.Faith ? 0 : _me, kind, 0).ToBitmap();
     }
 
     private Bitmap IconOf(GameIcon icon) => _icons[(int)icon];
 
-    private PanelAction[] GeneralActions()
+    private PanelAction[] GeneralActions(Player me)
     {
-        var idle = _world.Units.Count(u => u.Owner == _me && u.Order == Order.Idle);
+        var idle = _world.Units.Count(u => u.Owner == _me && u.Loafing);
         void Choose(Func<Unit, bool> wanted)
         {
             _map.Selected.Clear();
@@ -606,47 +918,33 @@ internal sealed class VillageForm : GuardedForm
         }
         return
         [
-            new("Escolher à toa", idle == 1 ? "1 aldeão" : $"{idle} aldeões", "Seleciona todos os que estão sem fazer nada. Tab vai de um em um.", idle > 0 ? null : "Ninguém está à toa.", () => Choose(u => u.Order == Order.Idle), Icon: IconOf(GameIcon.Idle)),
-            new("Escolher todos", "A vila inteira", "Seleciona todos os aldeões.", null, () => Choose(_ => true), Icon: IconOf(GameIcon.Everyone)),
-            new("Parar", "Tecla X", "Os selecionados largam o que estão fazendo e esperam ordens ali.", _map.Selected.Count > 0 ? null : "Selecione aldeões primeiro.",
+            new("Escolher à toa", idle.ToString(), "Tab: um de cada vez", idle > 0 ? null : "Ninguém está à toa.", () => Choose(u => u.Loafing), Icon: IconOf(GameIcon.Idle)),
+            new("Escolher todos", me.Units.ToString(), "", null, () => Choose(_ => true), Icon: IconOf(GameIcon.Everyone)),
+            new("Parar", "Tecla Z", "Esperam ordens ali.", _map.Selected.Count > 0 ? null : "Ninguém escolhido.",
                 () => { if (_map.Selected.Count > 0) Do(new RtsCommand(CommandKind.Stop, SelectedIds)); }, Icon: IconOf(GameIcon.Stop)),
-            new("Liberar", "Escolhem o trabalho", "Os selecionados largam o que estão fazendo e voltam a trabalhar nas áreas, conforme as prioridades.", _map.Selected.Count > 0 ? null : "Selecione aldeões primeiro.",
+            new("Liberar", "Tecla L", "Voltam a trabalhar sozinhos.", _map.Selected.Count > 0 ? null : "Ninguém escolhido.",
                 () => { if (_map.Selected.Count > 0) Do(new RtsCommand(CommandKind.Release, SelectedIds)); }, Icon: IconOf(GameIcon.Areas)),
-            new("Desmontar", "Deixa o cavalo ali", "Quem está a cavalo desce. Faça isso dentro do cercado, para ele não fugir. Botão direito em um cavalo da vila monta.", _world.Units.Exists(u => u.Mounted && _map.Selected.Contains(u.Id)) ? null : "Ninguém escolhido está a cavalo.",
-                () => Do(new RtsCommand(CommandKind.Dismount, SelectedIds)), Icon: HorsePicture()),
-            new("Demolir", "Clique na construção", "Remove construções. Botão direito ou Esc termina.", null, () => { _map.StartDemolishing(); _moved = true; }, Icon: IconOf(GameIcon.Demolish)),
-        ];
-    }
-
-    /// <summary>Um de cada vez; clicar de novo desliga. Continua ligado ao trocar de aba.</summary>
-    private PanelAction[] LensActions()
-    {
-        PanelAction Of(Lens lens, string help, GameIcon icon) => new(LensNames[(int)lens], _map.Lens == lens ? "Ligado" : "Desligado", help, null, () =>
-        {
-            _map.Lens = _map.Lens == lens ? Lens.None : lens;
-            _moved = true;
-            ShowPanels();
-        }, Icon: IconOf(icon));
-        return
-        [
-            Of(Lens.Soil, "Onde plantar rende mais.", GameIcon.Soil), Of(Lens.Ore, "Onde pôr uma mina e o que ela dá.", GameIcon.Ore),
-            Of(Lens.Fish, "Onde há cardumes.", GameIcon.Fish), Of(Lens.Zones, "Áreas marcadas.", GameIcon.Areas),
+            AreaTool("Caçar", ZoneKind.Hunt, "Marca selvagens", "Carne e couro.", GameIcon.Bow), AreaTool("Capturar", ZoneKind.Capture, "Marca selvagens", "Gasta comida.", GameIcon.Rope),
+            AreaTool("Limpar", ZoneKind.Clear, "Corta de vez", "As árvores não voltam a crescer.", GameIcon.Clear), AreaTool("Plantar árvores", ZoneKind.Plant, "Onde marcar", "Solo comum ou fértil.", GameIcon.Sapling),
+            new("Demolir", "Clique na construção", "", null, () => { _map.StartDemolishing(); _moved = true; }, Icon: IconOf(GameIcon.Demolish)),
+            AreaTool("Apagar", ZoneKind.None, "Tira as marcas", "Também tira áreas e cercas.", GameIcon.Erase),
+            .. _world.Units.Exists(u => u.Mounted && _map.Selected.Contains(u.Id)) ? (PanelAction[])[new("Desmontar", "Deixa o cavalo ali", "", null, () => Do(new RtsCommand(CommandKind.Dismount, SelectedIds)), Icon: HorsePicture())] : [],
         ];
     }
 
     /// <summary>Quantos há na vila e quais bandos andam pelo mapa.</summary>
     private (string Title, string Text) Herds(Player me)
     {
-        string Count(Func<Animal, bool> wanted) => string.Join(", ", _world.Animals.Where(a => !a.Dead && wanted(a)).GroupBy(a => a.Kind).OrderBy(g => g.Key)
+        string Count(Func<Animal, bool> wanted) => string.Join(", ", _world.Animals.Where(a => !a.Dead && !a.Fierce && wanted(a)).GroupBy(a => a.Kind).OrderBy(g => g.Key)
             .Select(g => $"{g.Count()} {(g.Count() == 1 ? AnimalSpec.Of(g.Key).Name.ToLowerInvariant() : AnimalSpec.Of(g.Key).Plural)}")) is { Length: > 0 } found ? found : "nenhum";
-        return ("Animais", $"Na vila: {Count(a => a.Owner == _me)}.\nSoltos pelo mapa: {Count(a => a.Owner < 0)}.\n"
-            + (me.Herd == 0 ? _world.WhyNoPen(_me) ?? "Cercado pronto. Marque quem capturar." : me.Fed < 100 ? $"O pasto só dá para {me.Fed}%: rendem menos e não têm crias." : _world.WhyNoPen(_me) ?? "Há pasto para todos."));
+        return ("Animais", $"Na vila: {Count(a => a.Owner == _me)}\nSelvagens: {Count(a => a.Owner < 0)}\n"
+            + (me.Herd == 0 ? _world.WhyNoPen(_me) ?? "Cercado pronto." : me.Fed < 100 ? $"Pasto: {me.Fed}%" : _world.WhyNoPen(_me) ?? "Pasto: 100%"));
     }
 
     private int _lastWild;
 
     /// <summary>Botão que liga uma ferramenta de arrastar no mapa.</summary>
-    private PanelAction AreaTool(string name, ZoneKind kind, string detail, string help, GameIcon icon, string? problem = null) => new(name, _map.Zoning == kind ? "Arraste no mapa" : detail, help + " Botão direito ou Esc termina.", problem, () =>
+    private PanelAction AreaTool(string name, ZoneKind kind, string detail, string help, GameIcon icon, string? problem = null) => new(name, _map.Zoning == kind ? "Arraste" : detail, help, problem, () =>
     {
         if (problem is not null) { Tell(problem); return; }
         if (_map.Zoning == kind) _map.DropTool(); else _map.StartZoning(kind);
@@ -659,13 +957,12 @@ internal sealed class VillageForm : GuardedForm
         PanelAction Of(string name, ZoneKind kind, string detail, string help, GameIcon icon) => AreaTool(name, kind, detail, help, icon);
         return
         [
-            Of("Capturar", ZoneKind.Capture, "Marca selvagens", "Alguém vai até eles, atrai com comida e traz pela corda.", GameIcon.Rope), Of("Caçar", ZoneKind.Hunt, "Marca selvagens", "Dá carne e couro na hora.", GameIcon.Bow),
-            Of("Cercado", ZoneKind.Pen, "1 madeira por casa", "Cerca em volta e pasto dentro.", GameIcon.Fence), Of("Cerca", ZoneKind.Fence, "1 madeira por casa", "Uma linha ou um retângulo só de cerca, para emendar ou dividir.", GameIcon.Fence),
-            Of("Pasto", ZoneKind.Pasture, "Onde os animais comem", "Precisa estar todo cercado. Solo fértil alimenta mais.", GameIcon.Pasture), Of("Apagar", ZoneKind.None, "Tira cercas e marcas", "Desfaz cercas, pasto e marcas dos animais.", GameIcon.Erase),
-            new("Procurar", "Vai de um em um", "Leva a câmera até um animal solto pelo mapa.", null, () =>
+            Of("Cercado", ZoneKind.Pen, "1 madeira por casa", "Cerca em volta e pasto dentro.", GameIcon.Fence), Of("Cerca", ZoneKind.Fence, "1 madeira por casa", "", GameIcon.Fence),
+            Of("Pasto", ZoneKind.Pasture, "Onde os animais comem", "", GameIcon.Pasture), Of("Apagar", ZoneKind.None, "Tira cercas e marcas", "", GameIcon.Erase),
+            new("Procurar", "Vai de um em um", "", null, () =>
             {
-                var herds = _world.Animals.Where(a => a.Owner < 0 && !a.Dead).GroupBy(a => a.Herd).Select(g => g.First()).ToArray();
-                if (herds.Length == 0) { Tell("Nenhum animal por aí agora."); return; }
+                var herds = _world.Animals.Where(a => a.Owner < 0 && !a.Dead && !a.Fierce).GroupBy(a => a.Herd).Select(g => g.First()).ToArray();
+                if (herds.Length == 0) { Tell("Nenhum por aí."); return; }
                 var a = herds[_lastWild++ % herds.Length];
                 _map.LookAt(a.X, a.Y);
                 _moved = true;
@@ -682,129 +979,189 @@ internal sealed class VillageForm : GuardedForm
             : !_world.IsKept(a) ? "Solto! Pode fugir." : !a.Adult ? $"Filhote: {a.Age * 100 / spec.Grow}% crescido." : a.Spec.Amount == 0 ? "Manso: pode ser montado." : a.Ready ? "Pronto para colher." : $"Próxima colheita: {a.Product * 100 / spec.Every}%";
         PanelAction Of(string name, string detail, string help, AnimalTask task, GameIcon icon, string? problem = null) => new(name, a.Task == task && task != AnimalTask.None ? "Marcado" : detail, help, problem,
             () => { if (problem is null) Do(new RtsCommand(CommandKind.Animal, Arg: a.Id, X: (int)task)); else Tell(problem); }, Icon: IconOf(icon));
+        if (a.Fierce)
+        {
+            _panel.Show(spec.Name, (a.Human ? a.Dead ? "Caído." : _world.IsAngry(a) ? "Atacando!" : "Indo embora." : a.Dead ? "Abatida." : a.Prey != 0 ? "Caçando!" : "Rondando, longe da vila.") + (a.Dead ? "" : $" Vida {a.Health}/{spec.Health}") + "\n" + spec.Help, Tabs, -1, "", a.Dead ? [] :
+            [
+                new PanelAction(a.Human ? "Atacar" : "Caçar", a.Task == AnimalTask.Hunt ? "Marcado" : "Os 3 mais próximos", "", null, () =>
+                {
+                    var hunters = _world.Units.Where(u => u.Owner == _me && u is { Child: false, Boat: 0 }).OrderBy(u => PathFinder.Distance(u.X - a.X, u.Y - a.Y)).Take(3).Select(u => u.Id).ToArray();
+                    Do(new RtsCommand(CommandKind.Animal, hunters, Arg: a.Id, X: (int)AnimalTask.Hunt));
+                }, Icon: IconOf(GameIcon.Bow)),
+                Of("Deixar em paz", "Tira a marca", "", AnimalTask.None, GameIcon.Erase),
+            ]);
+            return;
+        }
         PanelAction[] actions = a.Dead || a.Owner >= 0 && a.Owner != _me ? [] :
         [
-            Of("Capturar", a.Owner < 0 ? "Leva ao cercado" : "Traz de volta", "Um aldeão livre vai buscar.", AnimalTask.Capture, GameIcon.Rope, a.Owner == _me && _world.IsKept(a) ? "Já está no cercado." : null),
-            Of(a.Owner < 0 ? "Caçar" : "Abater", $"{spec.Meat} comida{(spec.Hide > 0 ? $"  {spec.Hide} couro" : "")}", "Um adulto livre cuida disso. Filhote dá um terço.", AnimalTask.Hunt, GameIcon.Bow),
-            .. a is { Kind: AnimalKind.Horse, Adult: true } && a.Owner == _me ? (PanelAction[])[new PanelAction("Montar", "O adulto mais perto", "Alguém vai até ele e monta. A cavalo se anda o dobro e se laça muito melhor.", null, () =>
+            Of("Capturar", a.Owner < 0 ? "Leva ao cercado" : "Traz de volta", "", AnimalTask.Capture, GameIcon.Rope, a.Owner == _me && _world.IsKept(a) ? "Já está no cercado." : null),
+            Of(a.Owner < 0 ? "Caçar" : "Abater", $"{spec.Meat} comida{(spec.Hide > 0 ? $"  {spec.Hide} couro" : "")}", "", AnimalTask.Hunt, GameIcon.Bow),
+            .. a is { Kind: AnimalKind.Horse, Adult: true } && a.Owner == _me ? (PanelAction[])[new PanelAction("Montar", "O adulto mais perto", "Dobro da velocidade.", null, () =>
             {
                 var rider = _world.Units.Where(u => u.Owner == _me && u is { Child: false, Mounted: false, Boat: 0 }).OrderBy(u => (u.Order == Order.Idle ? 0 : 200) + PathFinder.Distance(u.X - a.X, u.Y - a.Y)).FirstOrDefault();
                 if (rider is null) Tell("Nenhum adulto a pé."); else Do(new RtsCommand(CommandKind.Mount, [rider.Id], Arg: a.Id));
             }, Icon: HorsePicture())] : [],
-            Of("Deixar em paz", "Tira a marca", "Desfaz a ordem dada para este animal.", AnimalTask.None, GameIcon.Erase),
+            Of("Deixar em paz", "Tira a marca", "", AnimalTask.None, GameIcon.Erase),
         ];
         _panel.Show(a.Adult ? spec.Name : spec.Name + " (filhote)", state + "\n" + spec.Help, Tabs, -1, "", actions);
     }
 
+    private static string AreaName(ZoneKind kind) => kind switch { ZoneKind.Grow => "Cultivo", ZoneKind.Fruit => "Frutas", ZoneKind.Chop => "Derrubada", ZoneKind.Fish => "Pesca", ZoneKind.Mine => "Mineração", _ => "Guarda" };
+
     private PanelAction[] ZoneActions(Player me)
     {
-        PanelAction Of(string name, ZoneKind kind, string help, GameIcon icon)
-        {
-            var problem = kind == ZoneKind.Grow && !me.Knows(Tech.Sowing) ? "Precisa da pesquisa Semeadura." : null;
-            var count = me.Zones[(int)kind].Count;
-            return new PanelAction(name, _map.Zoning == kind ? "Arraste no mapa" : kind == ZoneKind.None ? "Desmarca casas" : count == 1 ? "1 casa" : $"{count} casas", help + " Botão direito ou Esc termina.", problem, () =>
-            {
-                if (problem is not null) { Tell(problem); return; }
-                if (_map.Zoning == kind) _map.DropTool(); else _map.StartZoning(kind);
-                _moved = true;
-                ShowPanels();
-            }, Icon: IconOf(icon));
-        }
+        PanelAction Of(ZoneKind kind, GameIcon icon) => AreaTool(AreaName(kind), kind, me.Zones[(int)kind].Count is 1 ? "1 casa" : $"{me.Zones[(int)kind].Count} casas", "", icon,
+            kind == ZoneKind.Grow && !me.Knows(Tech.Sowing) ? "Precisa da pesquisa Semeadura." : null);
         return
         [
-            Of("Cultivo", ZoneKind.Grow, "Semeiam e colhem. Cresce mais rápido em solo fértil.", GameIcon.Grow), Of("Frutas", ZoneKind.Fruit, "Colhem arbustos e pomares.", GameIcon.Food),
-            Of("Derrubada", ZoneKind.Chop, "Cortam as árvores, e as que renascerem.", GameIcon.Chop), Of("Pesca", ZoneKind.Fish, "Pescam os cardumes ao alcance da margem.", GameIcon.Fish),
-            Of("Apagar", ZoneKind.None, "Tira a marcação. A plantação se perde.", GameIcon.Erase),
+            Of(ZoneKind.Grow, GameIcon.Grow), Of(ZoneKind.Fruit, GameIcon.Food), Of(ZoneKind.Chop, GameIcon.Chop), Of(ZoneKind.Fish, GameIcon.Fish), Of(ZoneKind.Mine, GameIcon.Mine), Of(ZoneKind.Guard, GameIcon.Shield),
+            LevelAction(_level, level => _level = level),
+            .. _map.Zoning == ZoneKind.Chop ? (PanelAction[])[ReplantAction(_replant, how => _replant = how)] : [],
+            AreaTool("Apagar", ZoneKind.None, "Desmarca", "", GameIcon.Erase),
         ];
     }
 
-    private PanelAction[] PeopleActions() => _page switch
+    /// <summary>A área clicada: quanto ela prende e quantos trabalham nela.</summary>
+    private void ShowArea(Area area)
     {
-        1 => WorkActions(),
-        2 => PriorityActions(),
-        _ =>
+        var duty = (int)World.TradeOf(area.Kind)!.Value;
+        var workers = _world.Units.Count(u => u.Area == area.Id);
+        void Assign(int by) => Do(new RtsCommand(CommandKind.Assign, X: by, Arg: area.Id));
+        _panel.Show(AreaName(area.Kind), $"{LevelNames[(int)area.Level]}\n{area.Count} casas", Tabs, ZoneTab, "",
         [
-            new("Tarefas", "Ordens diretas", "Quantos cuidam de cada recurso, e mandar gente para um deles.", null, () => { _page = 1; ShowPanels(); }, Icon: IconOf(GameIcon.Everyone)),
-            new("Prioridades", "Quem está livre", "O que os aldeões livres preferem fazer.", null, () => { _page = 2; ShowPanels(); }, Icon: IconOf(GameIcon.Priority)),
-        ],
-    };
-
-    /// <summary>Dos selecionados ou, sem seleção, da vila inteira.</summary>
-    private PanelAction[] PriorityActions()
-    {
-        var units = _world.Units.FindAll(u => u.Owner == _me && (_map.Selected.Count == 0 || _map.Selected.Contains(u.Id)));
-        PanelAction Of(string name, Duty duty, GameIcon icon)
-        {
-            var levels = units.Select(u => u.PriorityOf(duty)).Distinct().ToArray();
-            void Set(int change)
-            {
-                // Níveis misturados primeiro se igualam no normal.
-                var level = levels.Length == 1 ? Math.Clamp(levels[0] + change, 0, 3) : 2;
-                Do(new RtsCommand(CommandKind.Priority, [.. units.Select(u => u.Id)], X: (int)duty, Arg: level));
-            }
-            return new PanelAction(name, (levels.Length == 1 ? Levels[levels[0]] : "Variada") + (units.Count == 1 ? $"  ·  nível {units[0].SkillIn(duty)}{Hearts(units[0].InterestIn(duty))}" : ""),
-                (_map.Selected.Count == 0 ? "Vale para a vila inteira." : "Vale para os selecionados.") + " Clique aumenta e botão direito diminui.", null, () => Set(1), () => Set(-1), IconOf(icon));
-        }
-        return
-        [
-            Of("Construir", Duty.Build, GameIcon.Build), Of("Cultivar", Duty.Grow, GameIcon.Grow), Of("Frutas", Duty.Fruit, GameIcon.Food),
-            Of("Pescar", Duty.Fish, GameIcon.Fish), Of("Cortar", Duty.Chop, GameIcon.Chop), Of("Minerar", Duty.Mine, GameIcon.Mine), Of("Estudar", Duty.Study, GameIcon.Study),
-            Of("Animais", Duty.Animals, GameIcon.Cow), Of("Caçar", Duty.Hunt, GameIcon.Bow),
-        ];
+            LevelAction(area.Level, level => { _level = level; Do(new RtsCommand(CommandKind.AreaLevel, Arg: area.Id, X: (int)level)); }),
+            .. area.Kind == ZoneKind.Chop ? (PanelAction[])[ReplantAction(area.Replant, how => { _replant = how; Do(new RtsCommand(CommandKind.Replant, X: (int)how, Arg: area.Id)); })] : [],
+            new(Rules.Trades[duty].Plural, workers.ToString(), "Clique: +1\nBotão direito: -1", null, () => Assign(1), () => Assign(-1), IconOf(TradeIcons[duty])),
+            new("Apagar", "", "", null, () => Do(new RtsCommand(CommandKind.EraseArea, Arg: area.Id)), Icon: IconOf(GameIcon.Erase)),
+        ]);
     }
 
-    /// <summary>Quantos cuidam de cada recurso, com um clique para pôr e outro para tirar.</summary>
-    private PanelAction[] WorkActions()
+    /// <summary>Quantos há em cada profissão. Com gente escolhida, vale para ela; sem, a vila escolhe quem é melhor.</summary>
+    private PanelAction[] PeopleActions()
     {
-        var idle = _world.Units.FindAll(u => u.Owner == _me && u.Order == Order.Idle);
-        PanelAction Job(string name, NodeKind kind)
+        var chosen = _world.Units.FindAll(u => _map.Selected.Contains(u.Id));
+        return [.. Enumerable.Range(0, Rules.DutyCount).Select(d =>
         {
-            var resource = (int)Rules.Yields(kind);
-            var busy = _world.Units.FindAll(u => u.Owner == _me && (u.Wants == kind && u.Order == Order.Gather || kind == NodeKind.Berry && u.Order == Order.Tend));
-            return new PanelAction(name, busy.Count == 1 ? "1 trabalhando" : $"{busy.Count} trabalhando",
-                "Clique envia os selecionados ou, sem seleção, um que esteja à toa. Botão direito tira um.",
-                _map.Selected.Count > 0 || idle.Count > 0 ? null : "Ninguém está à toa.",
-                () =>
-                {
-                    int[] who = _map.Selected.Count > 0 ? SelectedIds : [.. idle.Take(1).Select(u => u.Id)];
-                    if (who.Length == 0) { Tell("Ninguém está à toa."); return; }
-                    Do(new RtsCommand(CommandKind.Work, who, Arg: (int)kind));
-                },
-                () =>
-                {
-                    // De preferência quem está de mãos vazias.
-                    if (busy.MinBy(u => u.Amount) is { } one) Do(new RtsCommand(CommandKind.Stop, [one.Id]));
-                }, kind == NodeKind.Fish ? IconOf(GameIcon.Fish) : _icons[resource]);
-        }
-        PanelAction Mines()
-        {
-            var mines = _world.Buildings.FindAll(b => b.Owner == _me && b.Done && b.Kind == BuildingKind.Mine);
-            var busy = _world.Units.FindAll(u => u.Owner == _me && u.Order == Order.Mine);
-            var limit = _world.Players[_me].MineWorkers;
-            var free = mines.Find(b => _world.WorkersOf(b) < limit);
-            var problem = mines.Count == 0 ? "Construa uma mina primeiro." : free is null ? "As minas estão cheias." : _map.Selected.Count > 0 || idle.Count > 0 ? null : "Ninguém está à toa.";
-            return new PanelAction("Minas", $"{busy.Count} de {mines.Count * limit}", "Clique envia os selecionados ou, sem seleção, um que esteja à toa. Botão direito tira um.", problem,
-                () =>
+            var duty = (Duty)d;
+            var there = _world.Units.Count(u => u.Owner == _me && u.Job == duty);
+            void Employ(int by) => Do(new RtsCommand(CommandKind.Employ, SelectedIds, X: by, Arg: chosen.Count > 0 && (by < 0 || chosen.TrueForAll(u => u.Job == duty)) ? -1 : d));
+            return new PanelAction(Rules.Trades[d].Plural, there + (chosen.Count == 1 ? "  " + (chosen[0].Job == duty ? "✓ " : "") + ColonistList.Stars(chosen[0].SkillIn(duty)) : ""), "Clique: +1\nBotão direito: -1",
+                chosen.Count > 0 && chosen.TrueForAll(u => u.Child) ? "Crianças não têm profissão." : null, () => Employ(1), () => Employ(-1), IconOf(TradeIcons[d]));
+        })];
+    }
+
+    /// <summary>Profissão, dom, o que faz agora e no que é bom.</summary>
+    private string Card(Unit u)
+    {
+        var woman = _world.PersonOf(u).Woman;
+        var gift = ColonistList.GiftOf(u.Gift, woman);
+        var duties = Enumerable.Range(0, Rules.DutyCount).Select(d => (Duty)d).ToArray();
+        var good = duties.Where(d => d != u.Job && u.SkillIn(d) > 0).OrderByDescending(u.SkillIn).Take(2).Select(d => $"{Rules.DutyNames[(int)d]} {ColonistList.Stars(u.SkillIn(d))}").ToArray();
+        var likes = duties.Where(d => u.InterestIn(d) > 0).OrderByDescending(u.InterestIn).Take(2).Select(d => Rules.DutyNames[(int)d]).ToArray();
+        return (u.Child ? "Criança" : u.Job is null ? "Sem profissão" : ColonistList.JobOf(u, woman)) + (gift == "" ? "" : "  ·  " + gift) + (u.Prophet ? woman ? "  ·  Profetisa" : "  ·  Profeta" : "") + (u.BlessLeft > 0 ? $"\nBênção: {ColonistList.GiftOf(u.Blessing, woman)}, {Lasting(u.BlessLeft)}" : "") + "\n" + Describe(u)
+            + (likes.Length > 0 ? "\nGosta de " + string.Join(" e ", likes) : "") + (good.Length > 0 ? "\nTambém: " + string.Join(", ", good) : "");
+    }
+
+    // ---------- Fé ----------
+
+    private (string Title, string Text) Faith(Player me)
+    {
+        var faith = me.Faith;
+        var name = faith.Name ?? "Fé";
+        if (faith.Level == 0) return (name, _world.CenterOf(_me) is null ? "Só na sua vila." : "Sem santuário");
+        var prophet = _world.Units.Find(u => u.Owner == _me && u.Prophet);
+        return (name, $"{faith.Points}/{faith.Room} de fé, +{_world.FaithPerMinute(_me)}/min\nNível {faith.Level}{(faith.Level < Beliefs.Levels.Length ? $", {faith.Progress}% do próximo" : "")}"
+            + (prophet is null ? "" : $"\nProfeta: {_world.PersonOf(prophet).Name}") + (faith.ChaseLeft > 0 ? $"\nBoa caçada: {Lasting(faith.ChaseLeft)}" : "") + (_world.Resting(_me) ? "\nDia de descanso" : ""));
+    }
+
+    private static readonly GameIcon[] MiracleIcons = [GameIcon.Grow, GameIcon.Heart, GameIcon.Moon, GameIcon.Star, GameIcon.Bow, GameIcon.Bolt, GameIcon.NewPerson, GameIcon.Halo];
+    private static readonly GameIcon[] DoctrineIcons = [GameIcon.Food, GameIcon.Fish, GameIcon.Cow, GameIcon.Idle, GameIcon.Basket, GameIcon.Study];
+    private static readonly GameIcon[] GiftIcons = [GameIcon.Star, GameIcon.Cart, GameIcon.Travel, GameIcon.Shield, GameIcon.Study];
+    private readonly Dictionary<int, Bitmap> _emblems = [];
+
+    private Bitmap Emblem(Religion faith) => _emblems.TryGetValue(faith.Symbol * 8 + faith.Color, out var made) ? made : _emblems[faith.Symbol * 8 + faith.Color] = new SpriteSet(1).EmblemOf(faith.Symbol, faith.Color).ToBitmap();
+
+    private void Cast(Miracle miracle, int x, int y, int person)
+    {
+        if (_world.Apply(_me, new RtsCommand(CommandKind.Miracle, person == 0 ? null : [person], x, y, (int)miracle, X2: _choice)) is { } problem) Tell(problem);
+        else { _map.DropTool(); _page = ""; }
+        _moved = true;
+        ShowPanels();
+    }
+
+    private PanelAction[] FaithActions(Player me)
+    {
+        var faith = me.Faith;
+        void Open(string page) { _page = page; _map.DropTool(); ShowPanels(); }
+        if (_page == "Doutrinas")
+            return [.. Enumerable.Range(0, Beliefs.DoctrineCount).Select(i => (Doctrine)i).Select(d =>
+            {
+                var (spec, on, problem) = (Beliefs.Of(d), faith.Follows(d), _world.WhyNotDoctrine(_me, d));
+                return new PanelAction(spec.Name, on ? $"Seguindo  ·  largar: {Beliefs.DropCost} fé" : $"+{spec.Bonus}% de fé", $"{spec.Help}\n+{spec.Bonus}% de fé\n{Beliefs.Of(spec.Helps).Name}: -{Beliefs.DoctrineSaving}%", problem, () =>
                 {
                     if (problem is not null) { Tell(problem); return; }
-                    int[] who = _map.Selected.Count > 0 ? SelectedIds : [.. idle.Take(1).Select(u => u.Id)];
-                    who = [.. who.Except(busy.Select(u => u.Id)).Take(limit - _world.WorkersOf(free!))];
-                    if (who.Length > 0) Do(new RtsCommand(CommandKind.Order, who, free!.X, free.Y));
-                },
-                () => { if (busy.MinBy(u => u.Amount) is { } one) Do(new RtsCommand(CommandKind.Stop, [one.Id])); }, IconOf(GameIcon.Mine));
+                    if (on && !Dialogs.Confirm(this, $"Largar: {spec.Name}? Custa {Beliefs.DropCost} de fé.", "Largar")) return;
+                    Do(new RtsCommand(CommandKind.Doctrine, X: on ? -1 : 1, Arg: (int)d));
+                }, Icon: IconOf(DoctrineIcons[(int)d]));
+            })];
+        if (_page == "Religião")
+        {
+            var locked = faith.Level < Beliefs.LookLevel ? $"Religião nível {Beliefs.LookLevel}." : null;
+            void Look(int symbol, int color, string? text = null, int? omen = null) => Do(new RtsCommand(CommandKind.Religion, X: (symbol + Beliefs.Symbols) % Beliefs.Symbols, Y: (color + Beliefs.Colors) % Beliefs.Colors, X2: omen ?? faith.Omen, Text: text));
+            var chosen = _map.Selected.Count == 1 ? _world.Units.Find(u => _map.Selected.Contains(u.Id)) : null;
+            var prophet = _world.Units.Find(u => u.Owner == _me && u.Prophet);
+            return
+            [
+                new("Nome", faith.Name ?? "Sem nome", "", locked, () =>
+                {
+                    if (locked is not null) { Tell(locked); return; }
+                    var before = _paused;
+                    _paused = true;
+                    if (Dialogs.Prompt(this, "Religião", "Nome", faith.Name ?? "") is { } text) Look(faith.Symbol, faith.Color, text);
+                    _paused = before;
+                    _held.Clear();
+                    _last = _clock.Elapsed.TotalSeconds;
+                }, Icon: IconOf(GameIcon.Scroll)),
+                new("Símbolo", $"{faith.Symbol + 1}/{Beliefs.Symbols}", "", locked, () => Look(faith.Symbol + 1, faith.Color), () => Look(faith.Symbol - 1, faith.Color), Emblem(faith)),
+                new("Cor", $"{faith.Color + 1}/{Beliefs.Colors}", "", locked, () => Look(faith.Symbol, faith.Color + 1), () => Look(faith.Symbol, faith.Color - 1), Emblem(faith)),
+                new("Presságio", Beliefs.Omens[faith.Omen] + " ▾", "Avisa quando uma onça ronda alguém.", locked, () =>
+                {
+                    if (locked is not null) { Tell(locked); return; }
+                    Pick(_panel, _panel.Pressed, [.. Beliefs.Omens.Select((name, i) => (name, i == faith.Omen, (Action)(() => Look(faith.Symbol, faith.Color, omen: i))))]);
+                }, Icon: IconOf(GameIcon.View)),
+                new("Profeta", prophet is null ? "Ninguém" : _world.PersonOf(prophet).Name, $"+{Beliefs.ProphetBonus}% de fé, milagres -{Beliefs.ProphetSaving}%", locked ?? (chosen is null ? "Escolha uma pessoa." : chosen.Child ? "Precisa ser um adulto." : null),
+                    () => { if (chosen is null) Tell("Escolha uma pessoa."); else Do(new RtsCommand(CommandKind.Anoint, [chosen.Id], X: chosen.Prophet ? -1 : 1)); }, Icon: IconOf(GameIcon.Halo)),
+            ];
         }
-        return [Job("Comida", NodeKind.Berry), Job("Madeira", NodeKind.Tree), Job("Pedra", NodeKind.Stone), Job("Metal", NodeKind.Metal), Job("Pesca", NodeKind.Fish), Mines()];
+        if (_page == Beliefs.Of(Miracle.Revive).Name)
+            return [.. _world.Graves.Where(g => g.Owner == _me).OrderByDescending(g => g.Left).Take(10).Select(g => new PanelAction(g.Name, Lasting(g.Left), "", _world.WhyNotCast(_me, Miracle.Revive), () => { _choice = g.Id; Cast(Miracle.Revive, 0, 0, 0); }, Icon: IconOf(GameIcon.NewPerson)))];
+        if (_page != "")
+            return [.. Enumerable.Range(1, (int)Gift.Genius).Select(i => new PanelAction(ColonistList.GiftOf((Gift)i, false), _map.Casting == _giving && _choice == i ? "Clique em alguém" : "", GiftHelp[i], _world.WhyNotCast(_me, _giving), () =>
+            {
+                if (_world.WhyNotCast(_me, _giving) is { } problem) { Tell(problem); return; }
+                _choice = i;
+                if (_map.Selected.Count == 1) Cast(_giving, 0, 0, _map.Selected.First()); else { _map.StartCasting(_giving); _moved = true; ShowPanels(); }
+            }, Icon: IconOf(GiftIcons[i])))];
+        return
+        [
+            .. Enumerable.Range(0, Beliefs.MiracleCount).Select(i => (Miracle)i).Select(m =>
+            {
+                var (spec, problem) = (Beliefs.Of(m), _world.WhyNotCast(_me, m));
+                return new PanelAction(spec.Name, _map.Casting == m ? "Clique no mapa" : $"{faith.CostOf(m)} fé", spec.Help, problem, () =>
+                {
+                    if (problem is not null) { Tell(problem); return; }
+                    (_giving, _choice) = (m, 0);
+                    if (m == Miracle.Chase) Cast(m, 0, 0, 0);
+                    else if (spec.Reach < 0) Open(spec.Name);
+                    else { if (_map.Casting == m) _map.DropTool(); else _map.StartCasting(m); _moved = true; ShowPanels(); }
+                }, Icon: IconOf(MiracleIcons[(int)m]));
+            }),
+            new("Doutrinas", $"{faith.Count}/{faith.Slots}", "", faith.Slots == 0 ? $"Religião nível {Beliefs.LookLevel}." : null, () => Open("Doutrinas"), Icon: IconOf(GameIcon.Scroll)),
+            new("Religião", faith.Name ?? "", "", null, () => Open("Religião"), Icon: Emblem(faith)),
+        ];
     }
 
-    private static string Hearts(int interest) => interest == 0 ? "" : " " + new string('♥', interest);
-
-    private static string Talents(Unit u)
-    {
-        var duties = Enumerable.Range(0, Rules.DutyCount).ToArray();
-        var likes = string.Join(" e ", duties.Where(d => u.InterestIn((Duty)d) > 0).OrderByDescending(d => u.InterestIn((Duty)d)).Select(d => Rules.DutyNames[d] + Hearts(u.InterestIn((Duty)d))));
-        var best = duties.MaxBy(d => u.Experience[d]);
-        return (likes == "" ? u.Child ? "Ainda descobrindo do que gosta" : "" : "Gosta de " + likes) + (u.SkillIn((Duty)best) > 0 ? $"\nMelhor em {Rules.DutyNames[best]}: nível {u.SkillIn((Duty)best)}" : "");
-    }
+    private static readonly string[] GiftHelp = ["", "Carrega 50% mais.", "Anda mais rápido.", "Luta melhor.", "Aprende no dobro da velocidade."];
 
     private void Study(Tech tech)
     {
@@ -813,10 +1170,11 @@ internal sealed class VillageForm : GuardedForm
 
     private (string Title, string Text) Studying(Player me)
     {
-        if (me.Research is not { } tech) return ("Pesquisa", "Nada sendo estudado. Escolha na árvore.");
+        var queue = me.Plan.Count > 0 ? "\nDepois: " + string.Join(", ", me.Plan.Select(t => Techs.Of(t).Name)) : "";
+        if (me.Research is not { } tech) return ("Pesquisa", me.Plan.Count > 0 ? $"{Techs.Of(me.Plan[0]).Name}: {_world.WhyNotResearch(_me, me.Plan[0])}" : "Nada sendo estudado.");
         var school = _world.Buildings.Exists(b => b.Owner == _me && b.Done && b.Kind == BuildingKind.School);
         var people = _world.Units.Count(u => u.Owner == _me && u.Order == Order.Study);
-        return (Techs.Of(tech).Name, $"{me.Progress[(int)tech] * 100 / Techs.Of(tech).Work}% pronta\n" + (!school ? "Falta construir a Casa do saber." : people == 0 ? "Ninguém está estudando." : people == 1 ? "1 estudando" : $"{people} estudando"));
+        return (Techs.Of(tech).Name, $"{me.Progress[(int)tech] * 100 / Techs.Of(tech).Work}%\n" + (!school ? "Falta a Casa do saber." : people == 0 ? "Ninguém está estudando." : people == 1 ? "1 estudando" : $"{people} estudando") + queue);
     }
 
     /// <summary>As que já dá para estudar, também pelas teclas numéricas.</summary>
@@ -828,18 +1186,22 @@ internal sealed class VillageForm : GuardedForm
     {
         var doing = u.Returning ? "Levando para a vila" : u.Order switch
         {
-            Order.Move => "Andando", Order.Build => "Construindo", Order.Tend => "Cuidando da plantação", Order.Mine => "Trabalhando na mina", Order.Study => "Estudando",
+            Order.Move => u.Auto && u.Job == Duty.Guard ? "Rondando" : "Andando", Order.Build => "Construindo", Order.Tend => "Cuidando da plantação", Order.Mine => "Trabalhando na mina", Order.Study => "Estudando",
             Order.Leave => "Partindo em viagem", Order.Mount => "Indo montar", Order.Gather when u.Wants == NodeKind.Ruin => "Revirando as ruínas",
             Order.Board => "Indo para o barco", Order.Fence => _world.BridgeAt(u.Target % World.Size, u.Target / World.Size) > 0 ? "Fazendo a ponte" : "Fazendo a cerca", Order.Capture => "Buscando um animal", Order.Hunt => "Caçando", Order.Care => "Cuidando dos animais",
             Order.Gather when u.Wants == NodeKind.Fish => "Pescando", Order.Gather => "Coletando " + Rules.ResourceNames[(int)Rules.Yields(u.Wants)].ToLowerInvariant(),
-            _ => u.Holding ? "Esperando ordens" : "À toa",
+            Order.Fight => "Lutando", Order.Home => "Em casa", Order.Flee => "Fugindo!", Order.Clean => "Limpando sangue",
+            Order.Treat => u.Target == u.Id ? "Cuidando da própria ferida" : _world.Units.Find(o => o.Id == u.Target) is { } hurt ? $"Cuidando de {_world.PersonOf(hurt).Name}" : "Cuidando de uma ferida",
+            Order.Stroll or Order.Lounge when u.Loafing => u.Inside ? "À toa, em casa" : "À toa, passeando", Order.Stroll => "Passeando", Order.Lounge => "Em casa",
+            _ => u.Holding ? "Esperando ordens" : _world.Resting(_me) && u.Job != Duty.Guard ? "Descansando" : u.Loafing ? "À toa" : u.Child ? "Brincando" : "De guarda",
         };
-        if (u.Auto) doing += " por conta própria";
         if (u.Boat != 0) doing += ", de barco";
         if (u.Mounted) doing += ", a cavalo";
-        if (u.Child) doing = $"Criança, cresce em {(u.Growth + 599) / 600} min\n" + doing;
+        if (u.Child) doing = $"{doing}\nCresce em {(u.Growth + 599) / 600} min";
         if (u.Amount > 0) doing += $"\nCarrega {u.Amount} de {Items.Names[(int)u.Carries].ToLowerInvariant()}";
-        return u.Hungry ? doing + "\nCom fome: trabalha na metade da velocidade" : doing;
+        if (u.Bleed > 0) doing += u.Gushing ? "\nSangrando muito!" : "\nSangrando pouco";
+        if (u.Health < Unit.MaxHealth) doing += $"\nVida {u.Health}/{Unit.MaxHealth}";
+        return u.Hungry ? doing + "\nCom fome" : doing;
     }
 
     private static string Price(int[] cost) => cost.Sum() == 0 ? "Grátis"
@@ -848,7 +1210,7 @@ internal sealed class VillageForm : GuardedForm
     private PanelAction BuildAction(Player me, BuildingKind kind)
     {
         var spec = Rules.Of(kind);
-        var problem = spec.Era > me.Era ? $"Precisa da era {Rules.Eras[spec.Era]}." : kind == BuildingKind.Dock && !me.Knows(Tech.Boats) ? "Precisa da pesquisa Barcos." : kind == BuildingKind.School && _world.CenterOf(_me) is null ? "A pesquisa é feita só na sua vila." : me.CanPay(spec.Cost) ? null : "Faltam recursos.";
+        var problem = spec.Era > me.Era ? $"Precisa da era {Rules.Eras[spec.Era]}." : kind == BuildingKind.Dock && !me.Knows(Tech.Boats) ? "Precisa da pesquisa Barcos." : kind is BuildingKind.School or BuildingKind.Shrine or BuildingKind.Temple && _world.CenterOf(_me) is null ? "Só na sua vila." : me.CanPay(spec.Cost) ? null : "Faltam recursos.";
         return new PanelAction(spec.Name, spec.Era > me.Era ? $"Era {Rules.Eras[spec.Era]}" : Price(spec.Cost), spec.Help, problem, () =>
         {
             if (problem is not null) Tell(problem);
@@ -863,36 +1225,51 @@ internal sealed class VillageForm : GuardedForm
         if (b.Owner != _me) { _panel.Show(name, "De " + _world.Players[b.Owner].Name, Tabs, -1, "", []); return; }
         if (b.Kind == BuildingKind.Center)
         {
-            _panel.Show(name, (b.Queue > 0 ? $"Aldeões na fila: {b.Queue}\n" : "")
-                + "Botão direito no mapa define para onde vão os novos aldeões.", Tabs, -1, "",
+            _panel.Show(name, $"{me.Units}/{me.Room} colonos" + (b.Queue > 0 ? $"\nNa fila: {b.Queue}" : ""), Tabs, -1, "",
             [
-                new PanelAction("Criar aldeão", Price(Rules.VillagerCost), "Coleta e constrói.",
-                    me.Units + b.Queue >= me.Room ? "Falta moradia." : me.CanPay(Rules.VillagerCost) ? null : "Falta comida.", () => Do(new RtsCommand(CommandKind.Train, Arg: b.Id)), Icon: IconOf(GameIcon.NewPerson)),
-                new PanelAction("Tirar da fila", "Devolve a comida", "Cancela o último aldeão da fila.",
-                    b.Queue > 0 ? null : "A fila está vazia.", () => { if (b.Queue > 0) Do(new RtsCommand(CommandKind.CancelTrain, Arg: b.Id)); }, Icon: IconOf(GameIcon.LessPerson)),
-                new PanelAction("Pesquisa", $"Era {Rules.Eras[me.Era]}", "Abre a árvore de tecnologias. A próxima era também sai dela.", null, () => OpenTab(ResearchTab), Icon: IconOf(GameIcon.Study)),
+                TrainAction(me, b),
+                new PanelAction("Pesquisa", $"Era {Rules.Eras[me.Era]}", "", null, () => OpenTab(ResearchTab), Icon: IconOf(GameIcon.Study)),
             ]);
             return;
         }
         if (b.Kind == BuildingKind.Camp)
         {
-            _panel.Show(name, b.Spec.Help, Tabs, -1, "", [new PanelAction("Viajar", "Abre o mapa-múndi", "Para voltar para casa ou seguir adiante, escolha quem vai antes.", null, () => OpenTab(WorldTab), Icon: IconOf(GameIcon.Travel))]);
+            _panel.Show(name, b.Spec.Help, Tabs, -1, "", [new PanelAction("Viajar", "Abre o mapa-múndi", "", null, () => OpenTab(WorldTab), Icon: IconOf(GameIcon.Travel))]);
             return;
         }
         var about = b.Kind switch
         {
-            BuildingKind.Mine => $"Trabalhando: {_world.WorkersOf(b)} de {_world.RoomFor(b)}\nDá {_world.MetalAt(b.X, b.Y)}% metal e {100 - _world.MetalAt(b.X, b.Y)}% pedra.",
-            BuildingKind.School => $"Estudando: {_world.WorkersOf(b)} de {_world.RoomFor(b)}\n{Studying(me).Text}",
-            BuildingKind.Dock => $"Barcos da vila: {_world.BoatsOf(_me)} de {_world.DocksOf(_me) * Rules.BoatsPerDock}\n" + (b.Queue > 0 ? $"Fazendo barcos: {b.Queue}" : "Marque uma área de pesca no lago, ou mande alguém clicar no barco."),
+            BuildingKind.Mine => $"{_world.WorkersOf(b)}/{_world.RoomFor(b)} trabalhando\n{_world.MetalAt(b.X, b.Y)}% metal, {100 - _world.MetalAt(b.X, b.Y)}% pedra",
+            BuildingKind.School => $"{_world.WorkersOf(b)}/{_world.RoomFor(b)} estudando\n{Studying(me).Text}",
+            BuildingKind.Dock => $"Barcos: {_world.BoatsOf(_me)}/{_world.DocksOf(_me) * Rules.BoatsPerDock}\n" + (b.Queue > 0 ? $"Na fila: {b.Queue}" : ""),
+            BuildingKind.Storage => $"Cabem {me.Space} de cada",
+            BuildingKind.Hut or BuildingKind.House => $"{_world.InsideOf(b).Count} em casa" + (b.Queue > 0 ? $"\nNa fila: {b.Queue}" : ""),
             _ => b.Spec.Help,
         };
+        var within = _world.InsideOf(b).Count;
+        PanelAction[] own = !b.Done ? [] : b.Spec.Group == BuildingGroup.Housing ?
+        [
+            new("Colonos", within == 0 ? "Ninguém dentro" : $"{within} dentro ▾", "Shift: escolher vários", within == 0 ? "Ninguém dentro." : null, () => { if (_world.InsideOf(b).Count > 0) PickInside(b); }, Icon: IconOf(GameIcon.Everyone)),
+            TrainAction(me, b),
+        ] : b.Kind == BuildingKind.Storage ? [.. Enumerable.Range(0, Rules.ResourceNames.Length).Select(i => StockAction(me, i))] : [];
         PanelAction[] boats = b is not { Done: true, Kind: BuildingKind.Dock } ? [] :
         [
-            new("Fazer barco", Price(Rules.BoatCost), "Leva uma pessoa e mais carga.", _world.BoatsOf(_me) + b.Queue >= _world.DocksOf(_me) * Rules.BoatsPerDock ? $"Cada cais comporta {Rules.BoatsPerDock} barcos." : me.CanPay(Rules.BoatCost) ? null : "Faltam recursos.",
+            new("Fazer barco", Price(Rules.BoatCost), "", _world.BoatsOf(_me) + b.Queue >= _world.DocksOf(_me) * Rules.BoatsPerDock ? "Cais cheio." : me.CanPay(Rules.BoatCost) ? null : "Faltam recursos.",
                 () => Do(new RtsCommand(CommandKind.Train, Arg: b.Id)), Icon: IconOf(GameIcon.Boat)),
         ];
-        _panel.Show(name, b.Done ? about : $"Em obras: {b.Work * 100 / b.Spec.Work}%\nMais aldeões terminam mais rápido.", Tabs, -1, "",
-            [.. boats, new PanelAction(b.Done ? "Demolir" : "Cancelar obra", b.Done ? "Não devolve nada" : "Devolve tudo", b.Done ? "Remove a construção." : "Desiste da construção.", null, () => Demolish(b), Icon: IconOf(GameIcon.Demolish))]);
+        _panel.Show(name, b.Done ? about : $"Em obras: {b.Work * 100 / b.Spec.Work}%", Tabs, -1, "",
+            [.. own, .. boats, new PanelAction(b.Done ? "Demolir" : "Cancelar obra", b.Done ? "Não devolve nada" : "Devolve tudo", "", null, () => Demolish(b), Icon: IconOf(GameIcon.Demolish))]);
+    }
+
+    private PanelAction TrainAction(Player me, Building b) => new("Criar colono", b.Queue > 0 ? $"Na fila: {b.Queue}" : Price(Rules.VillagerCost), "Botão direito: tirar da fila\nNo mapa, botão direito: ponto de encontro",
+        WhyNotTrain(me), () => Do(new RtsCommand(CommandKind.Train, Arg: b.Id)), () => { if (b.Queue > 0) Do(new RtsCommand(CommandKind.CancelTrain, Arg: b.Id)); }, IconOf(GameIcon.NewPerson));
+
+    /// <summary>Só para ver: quanto há do recurso e, no menu, de cada item dele.</summary>
+    private PanelAction StockAction(Player me, int resource)
+    {
+        var items = Enumerable.Range(Items.First(resource), Items.End(resource) - Items.First(resource)).Where(i => me.Stock[(Item)i] > 0).ToArray();
+        return new(Rules.ResourceNames[resource], $"{me.Stock[resource]}/{me.Space}", string.Join("\n", items.Select(i => $"{Items.Names[i]}: {me.Stock[(Item)i]}")), null,
+            () => { if (items.Length > 0) Pick(_panel, _panel.Pressed, [.. items.Select(i => ($"{Items.Names[i]}  {me.Stock[(Item)i]}", false, (Action)(() => { })))]); }, Icon: IconOf((GameIcon)resource));
     }
 
     private void Demolish(Building b)
@@ -909,34 +1286,46 @@ internal sealed class VillageForm : GuardedForm
         base.OnPreviewKeyDown(e);
     }
 
+    /// <summary>Antes de Tab e das setas mudarem o foco: a caixa de quantidade da expedição.</summary>
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData) => _trip.Visible && _trip.Type(keyData) || base.ProcessCmdKey(ref msg, keyData);
+
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
+        if (e.KeyCode == Keys.Menu) { e.Handled = true; ShowSoil(); return; } // Alt mostra o solo, em vez de abrir o menu da janela
         var first = _held.Add(e.KeyCode);
         if (!first || e.Alt) return;
         switch (e.KeyCode)
         {
-            case >= Keys.D1 and <= Keys.D9: _panel.Press(e.KeyCode - Keys.D1, e.Shift); break;
-            case >= Keys.NumPad1 and <= Keys.NumPad9: _panel.Press(e.KeyCode - Keys.NumPad1, e.Shift); break;
+            case >= Keys.D1 and <= Keys.D9: if (PanelOut) _panel.Press(e.KeyCode - Keys.D1, e.Shift); break;
+            case >= Keys.NumPad1 and <= Keys.NumPad9: if (PanelOut) _panel.Press(e.KeyCode - Keys.NumPad1, e.Shift); break;
             case Keys.Q or Keys.E: OpenTab(_tab + (e.KeyCode == Keys.E ? 1 : -1)); break;
             case Keys.Escape:
                 if (_map.HasTool) _map.DropTool();
-                else if (_tab is ResearchTab or WorldTab && _map.SelectedBuilding == 0) { OpenTab(0); break; }
+                else if (_trip.Visible) _trip.Visible = false;
+                else if ((_tab is ResearchTab or WorldTab || _tab == PeopleTab && _map.Selected.Count == 0) && _map.SelectedBuilding == 0) { OpenTab(0); break; }
                 else if (_group != BuildingGroup.None && _map.SelectedBuilding == 0) _group = BuildingGroup.None;
-                else if (_page != 0 && _map.SelectedBuilding == 0) _page = 0;
+                else if (_page != "" && _map.SelectedBuilding == 0) _page = "";
                 else if (_map.Lens != Lens.None) _map.Lens = Lens.None;
-                else if (_map.Selected.Count == 0 && _map.SelectedBuilding == 0 && _map.SelectedAnimal == 0) { Close(); return; }
-                else { _map.Selected.Clear(); _map.SelectedBuilding = _map.SelectedAnimal = 0; }
+                else if (_map.Selected.Count == 0 && _map.SelectedBuilding == 0 && _map.SelectedAnimal == 0 && _map.SelectedArea == 0) { Close(); return; }
+                else { _map.Selected.Clear(); _map.SelectedBuilding = _map.SelectedAnimal = _map.SelectedArea = 0; }
                 break;
             case Keys.Tab: NextIdle(); break;
             case Keys.H: GoHome(); _map.Selected.Clear(); _map.SelectedBuilding = _world.HomeOf(_me)!.Id; break;
-            case Keys.X when _map.Selected.Count > 0: Do(new RtsCommand(CommandKind.Stop, SelectedIds)); break;
+            case Keys.X: Unselect(); break;
+            case Keys.Z when _map.Selected.Count > 0: Do(new RtsCommand(CommandKind.Stop, SelectedIds)); break;
+            case Keys.L when _map.Selected.Count > 0: Do(new RtsCommand(CommandKind.Release, SelectedIds)); break;
+            case Keys.F2: Rename(); break;
+            case Keys.C: OpenTab(_tab == PeopleTab ? 0 : PeopleTab); break;
+            case Keys.Delete when _map.SelectedArea != 0: Do(new RtsCommand(CommandKind.EraseArea, Arg: _map.SelectedArea)); break;
             case Keys.Delete when _world.FindBuilding(_map.SelectedBuilding) is { } b && b.Owner == _me && b.Kind is not (BuildingKind.Center or BuildingKind.Camp): Demolish(b); break;
             case Keys.M: OpenTab(_tab == WorldTab ? 0 : WorldTab); break;
+            case Keys.F8: ToggleFold(); break;
             case Keys.P: _paused = !_paused; break;
             case Keys.F1: ShowHelp(); break;
-            case Keys.F11: SetWindowed(!_windowed); return;
-            case Keys.F5 when _windowed: Tell("O fundo é do Modo Overlay (F11)."); break;
+            case Keys.F11: ToggleFull(); return;
+            case Keys.F9: SetView(_view == GameView.Overlay ? GameView.Window : GameView.Overlay); return;
+            case Keys.F5 when _view != GameView.Overlay: Tell("Só no Overlay (F9)."); break;
             case Keys.F5: _map.SetBackground(TakePicture()); Tell("Fundo trocado pela tela de agora."); break;
             case Keys.F6: NextScreen(); break;
             case Keys.N when e.Control: NewWorld(); break;
@@ -948,25 +1337,41 @@ internal sealed class VillageForm : GuardedForm
         ShowPanels();
     }
 
+    /// <summary>Solta tudo o que está escolhido. Quem esperava ali ou ia aonde foi mandado volta ao seu trabalho.</summary>
+    private void Unselect()
+    {
+        var waiting = _world.Units.Where(u => _map.Selected.Contains(u.Id) && (u.Holding || u is { Order: Order.Move, Auto: false, Post: < 0 })).Select(u => u.Id).ToArray();
+        if (waiting.Length > 0) _world.Apply(_me, new RtsCommand(CommandKind.Release, waiting));
+        _map.DropTool();
+        _map.Selected.Clear();
+        _map.SelectedBuilding = _map.SelectedAnimal = _map.SelectedArea = 0;
+    }
+
     private void ShowHelp()
     {
         var before = _paused;
         _paused = true;
-        Dialogs.Notice(this, "Botão esquerdo: escolher, ou arrastar para escolher vários\nBotão direito: mandar coletar, construir ou andar\n" +
-            "Dois cliques em um aldeão: escolher todos na tela\nQuem está escolhido mostra o trajeto, o destino e o que vai coletar\nSetas, WASD, borda da tela ou botão do meio: mover a câmera\nRoda do mouse: aproximar\nAba Áreas: arraste para marcar; quem está livre trabalha nelas sozinho\nAba Animais: faça um cercado e marque quem capturar; as pessoas pulam a cerca, os animais não\nBotão direito em um barco: embarcar; em terra, desembarcar\nBotão direito em um cavalo da vila: montar\nAba Mundo: mandar os escolhidos para outra região\n\n" +
-            "1 a 9: botões do painel\nQ e E: trocar de aba\nShift ao construir: colocar várias\nTab: próximo aldeão à toa\nH: voltar para o centro da vila\nM: mapa-múndi\nX: parar e esperar ordens\nDelete: demolir\nP: pausar\n" +
-            "F5: trocar o fundo pela tela de agora\nF6: passar para a outra tela\nF11: trocar entre Overlay e Janela\nCtrl+roda do mouse: transparência\nCtrl+N: mundo novo, com escolha de seed\nEsc: cancelar ou voltar; sem nada escolhido, fechar\n\nA vila é salva sozinha a cada minuto e ao fechar.");
+        Dialogs.Notice(this, "MAPA\nBotão esquerdo: escolher (arraste para vários, dois cliques para todos na tela)\nBotão direito: coletar, construir, andar, embarcar, montar ou atacar\nArrastar com o botão direito ou do meio, WASD, setas ou borda da tela: mover a câmera\nRoda: aproximar   ·   Alt: ver o que há ali e o solo\n\n" +
+            "COLONOS\nCom profissão, cada um trabalha sozinho no que estiver mais perto. ★ a ★★★: prática\nBotão direito em uma área: trabalhar nela. Com guardas: vigiar aquele ponto\nNovos colonos: clique no centro da vila ou em uma cabana\nAmpulheta: à toa. Clique na casa para ver quem está dentro\n\n" +
+            "ÁREAS (clique em uma para mudar)\nPreferida: vem primeiro\nImportante: saem só para obras ou, os guardas, em um ataque\nExclusiva: nunca saem, nem para fugir\n\n" +
+            "PERIGO\n!: fugindo ou lutando. Gota: sangrando muito, precisa de cuidado\nOnças caçam animais e, famintas, gente. À noite, longe da luz, ousam mais\nAdultos juntos revidam juntos. Guardas espantam onças, mas às vezes elas se irritam\nAtaques são avisados antes e crescem com a vila\n\n" +
+            "NOTÍCIAS (borda direita)\nClique para ver, botão direito para dispensar\n\n" +
+            "FÉ\nSantuários e templos juntam fé, que paga os milagres. À noite ela cresce mais rápido\nO nível conta a fé já ganha: gastar não o diminui\nDoutrinas dificultam a vida, mas dão mais fé e barateiam um milagre\n\n" +
+            "TECLAS\n1 a 9: botões do painel   ·   Q e E: trocar de aba\nC: colonos   ·   M: mapa-múndi   ·   H: centro da vila\nTab: próximo à toa   ·   X: soltar tudo   ·   Z: parar   ·   L: liberar   ·   F2: renomear\nShift: escolher ou construir vários   ·   Delete: demolir ou apagar a área\nP: pausar   ·   F8: esconder o painel   ·   Ctrl+N: mundo novo   ·   Esc: voltar ou fechar\n" +
+            "F5: trocar o fundo   ·   F6: outra tela   ·   F9: Overlay   ·   F11: tela cheia   ·   Ctrl+roda: transparência\n\nA vila é salva a cada minuto e ao fechar.");
         _paused = before;
         _last = _clock.Elapsed.TotalSeconds;
     }
 
-    protected override void OnKeyUp(KeyEventArgs e) { base.OnKeyUp(e); _held.Remove(e.KeyCode); }
-    protected override void OnDeactivate(EventArgs e) { base.OnDeactivate(e); _held.Clear(); }
+    protected override void OnKeyUp(KeyEventArgs e) { base.OnKeyUp(e); _held.Remove(e.KeyCode); if (e.KeyCode == Keys.Menu) { e.Handled = true; ShowSoil(); } }
+    protected override void OnDeactivate(EventArgs e) { base.OnDeactivate(e); _held.Clear(); _soil.Visible = false; }
 
     protected override void OnMouseWheel(MouseEventArgs e)
     {
         base.OnMouseWheel(e);
         if (ModifierKeys.HasFlag(Keys.Control)) { SetFade(_fade - Math.Sign(e.Delta) * 5); return; }
+        if (_trip.Visible && _trip.Bounds.Contains(PointToClient(Cursor.Position))) { _trip.Scroll(-Math.Sign(e.Delta)); return; }
+        if (_people.Visible && _people.Bounds.Contains(PointToClient(Cursor.Position))) { _people.Scroll(-Math.Sign(e.Delta)); return; }
         _map.ZoomAt(_map.Zoom + Math.Sign(e.Delta), _map.PointToClient(PointToScreen(e.Location)));
         _moved = true;
     }
@@ -985,7 +1390,8 @@ internal sealed class VillageForm : GuardedForm
         if (disposing)
         {
             _timer.Dispose();
-            foreach (var picture in _pictures.Values.Concat(_icons)) picture.Dispose();
+            _menu.Dispose();
+            foreach (var picture in _pictures.Values.Concat(_icons).Concat(_emblems.Values)) picture.Dispose();
             _horse?.Dispose();
         }
         base.Dispose(disposing);

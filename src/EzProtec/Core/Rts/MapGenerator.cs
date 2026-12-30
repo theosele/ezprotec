@@ -77,10 +77,10 @@ internal sealed class MapGenerator
             }
     }
 
-    /// <summary>O lugar com mais terra seca em volta, longe das bordas.</summary>
+    /// <summary>O mais perto possível do centro, desde que haja bastante terra seca em volta.</summary>
     private (int X, int Y) BestSpot()
     {
-        var (best, spot) = (-1, (Size / 2, Size / 2));
+        var (best, spot) = (int.MinValue, (Size / 2, Size / 2));
         for (var y = 42; y <= Size - 42; y += 9)
             for (var x = 42; x <= Size - 42; x += 9)
             {
@@ -88,7 +88,7 @@ internal sealed class MapGenerator
                 for (var j = -32; j <= 32; j += 4)
                     for (var i = -32; i <= 32; i += 4)
                         if (At(x + i, y + j) < Rts.Ground.Ford) dry += Math.Abs(i) <= 16 && Math.Abs(j) <= 12 ? 5 : 1;
-                dry = dry * 8 + (int)(Hash(_seed + 27, x, y) % 24);
+                dry = dry * 8 + (int)(Hash(_seed + 27, x, y) % 24) - 4 * PathFinder.Distance(x - Size / 2, y - Size / 2);
                 if (dry > best) (best, spot) = (dry, (x, y));
             }
         return spot;

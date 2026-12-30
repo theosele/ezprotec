@@ -1,4 +1,5 @@
 using System.Drawing.Drawing2D;
+using EzProtec.Core;
 using EzProtec.Core.Rts;
 using EzProtec.UI.Rts;
 
@@ -18,11 +19,12 @@ internal sealed class GamesPanel : ScrollView
     private readonly List<Spot> _spots = []; // em coordenadas do conteúdo, sem a rolagem
     private Bitmap? _village;
     private List<Rival> _rivals = [];
-    private bool _windowed, _villageOpen, _sliding;
+    private GameView _view;
+    private bool _villageOpen, _sliding;
     private int _fade, _over = -1, _cursor = -1;
 
     public event Action? BackRequested, VillageRequested;
-    public event Action<bool>? WindowedChosen;
+    public event Action<GameView>? ViewChosen;
     public event Action<int>? FadeChosen;
     public event Action<string>? PongRequested;
     public event Action<string, bool>? InviteAnswered;
@@ -36,9 +38,9 @@ internal sealed class GamesPanel : ScrollView
         Controls.Add(_back);
     }
 
-    public void Show(bool windowed, int fade, bool villageOpen, List<Rival> rivals)
+    public void Show(GameView view, int fade, bool villageOpen, List<Rival> rivals)
     {
-        (_windowed, _villageOpen, _rivals) = (windowed, villageOpen, rivals);
+        (_view, _villageOpen, _rivals) = (view, villageOpen, rivals);
         if (!_sliding) _fade = fade;
         SetContentHeight(Compose(null));
     }
@@ -59,12 +61,11 @@ internal sealed class GamesPanel : ScrollView
 
         Header("Conquistadores", "1 jogador · estratégia");
         Button(new Rectangle(left + width - S(96), y - S(58), S(96), S(36)), _villageOpen ? "Voltar" : "Jogar", true, () => VillageRequested?.Invoke());
-        var half = (width - S(8)) / 2;
-        Choice(new Rectangle(left, y, half, S(36)), "Modo Overlay", !_windowed, () => WindowedChosen?.Invoke(false));
-        Choice(new Rectangle(left + half + S(8), y, half, S(36)), "Modo Janela", _windowed, () => WindowedChosen?.Invoke(true));
+        var third = (width - S(16)) / 3;
+        foreach (var (at, name, view) in ((int, string, GameView)[])[(0, "Overlay", GameView.Overlay), (1, "Janela", GameView.Window), (2, "Tela cheia", GameView.Full)])
+            Choice(new Rectangle(left + at * (third + S(8)), y, third, S(36)), name, _view == view, () => ViewChosen?.Invoke(view));
         y += S(44);
-        Line(_windowed ? "Em uma janela comum, com chão de grama, areia e rocha." : "Tela cheia, por cima da sua tela, com o solo quase invisível.");
-        if (!_windowed)
+        if (_view == GameView.Overlay)
         {
             var label = S(130);
             var track = new Rectangle(left + label, y, width - label - S(50), S(32));

@@ -8,7 +8,7 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
 {
     private static World Start(uint seed = 7, int players = 1)
     {
-        var world = new World(seed);
+        var world = new World(seed, level: Difficulty.Easy) { SpareSpace = 1_000_000 };
         Assert.Equal(0, world.Join("p0", "Jogador 0"));
         // Cada região tem uma vila só; os outros chegam de viagem.
         for (var i = 1; i < players; i++)
@@ -126,7 +126,7 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
     public void Da_para_chegar_a_aldeia_e_construir_tudo()
     {
         var world = Start();
-        Play(world, 0, 60 * Rules.TicksPerSecond * 15);
+        Play(world, 0, 60 * Rules.TicksPerSecond * 25);
         var p = world.Players[0];
         Assert.Equal(1, p.Era);
         foreach (var kind in (BuildingKind[])[BuildingKind.Hut, BuildingKind.House, BuildingKind.Workshop])
@@ -142,6 +142,25 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
         Assert.Empty(stuck);
     }
 
+    [Theory, InlineData(Difficulty.Easy), InlineData(Difficulty.Normal), InlineData(Difficulty.Hard)]
+    public void Ritmo_de_cada_nivel(Difficulty level)
+    {
+        var world = new World(7, level: level);
+        world.Join("p0", "Jogador 0");
+        var village = -1;
+        for (var minute = 1; minute <= 40; minute++)
+        {
+            Play(world, 0, 60 * Rules.TicksPerSecond);
+            var p = world.Players[0];
+            if (village < 0 && p.Era == 1) village = minute;
+            if (minute % 5 == 0) output.WriteLine($"{Rules.Levels[(int)level]} {minute} min: {p.Units}/{p.Room} colonos, {string.Join(",", p.Stock)} de {p.Space}, era {p.Era}, técnicas {Enumerable.Range(0, Techs.Count).Count(t => p.Knows((Tech)t))}, à toa {world.Units.Count(u => u.Order == Order.Idle)}, estudando {p.Research}");
+        }
+        output.WriteLine($"{level}: aldeia em {village} min");
+        // Um jogador simulado e simples: nem de graça, nem impossível.
+        if (level == Difficulty.Hard) Assert.True(village is < 0 or >= 25 && world.Units.Count > 10, $"{village} min, {world.Units.Count} colonos");
+        else Assert.InRange(village, 9, 30);
+    }
+
     [Fact]
     public void Mundo_cheio_simula_com_folga()
     {
@@ -150,7 +169,7 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
         foreach (var world in worlds)
         {
             for (var i = 0; i < 14; i++) { world.Players[0].Stock[1] = 1000; Place(world, BuildingKind.Hut, Ids(world)); Run(world, 60); }
-            for (var i = 0; i < 6000; i++)
+            for (var i = 0; i < 60 * Rules.TrainTicks; i++)
             {
                 if (i % 100 == 0)
                 {
@@ -389,7 +408,7 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
         Assert.Null(Place(world, BuildingKind.Mine, [world.Units[0].Id]));
         Run(world, 60);
         var mine = world.Buildings.Single(b => b.Kind == BuildingKind.Mine);
-        Assert.InRange(world.Units.Count(u => u.Order == Order.Build), 2, Rules.Builders);
+        Assert.InRange(world.Units.Count(u => u.Order == Order.Build && u.Target == mine.Id), 2, Rules.Builders);
         Run(world, 1000);
         Assert.Equal(world.RoomFor(mine), world.WorkersOf(mine));
     }
@@ -502,7 +521,7 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
     {
         var world = Start();
         var p = world.Players[0];
-        Assert.Contains("Machados", world.Apply(0, new RtsCommand(CommandKind.Research, Arg: (int)Tech.Village)));
+        Assert.False(p.Knows(Tech.Village));
         Assert.Null(world.Apply(0, new RtsCommand(CommandKind.Research, Arg: (int)Tech.Axes)));
         Run(world, 200);
         Assert.Equal(Tech.Axes, p.Research);
@@ -514,7 +533,7 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
         Assert.True(p.Knows(Tech.Axes));
         Assert.Null(p.Research);
         Assert.DoesNotContain(world.Units, u => u.Order == Order.Study);
-        Assert.Contains(world.Units, u => u.SkillIn(Duty.Study) > 0);
+        Assert.Contains(world.Units, u => u.Experience[(int)Duty.Study] > 500);
 
         // Trocar no meio guarda o que foi feito, e o save também.
         world.Apply(0, new RtsCommand(CommandKind.Research, Arg: (int)Tech.Baskets));
@@ -611,7 +630,6 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
         Assert.NotNull(world.Apply(0, new RtsCommand(CommandKind.Place, mine, -5, 9999, (int)BuildingKind.Hut)));
         Assert.NotNull(world.Apply(0, new RtsCommand(CommandKind.Place, mine, 5, 5, 99)));
         Assert.NotNull(world.Apply(0, new RtsCommand(CommandKind.Order, mine, -1, 0)));
-        Assert.NotNull(world.Apply(0, new RtsCommand(CommandKind.Research, Arg: (int)Tech.Village)));
         Assert.NotNull(world.Apply(0, new RtsCommand(CommandKind.Research, Arg: Techs.Count)));
         Assert.NotNull(world.Apply(0, new RtsCommand((CommandKind)77)));
         Assert.NotNull(world.Apply(9, new RtsCommand(CommandKind.Stop)));
@@ -636,7 +654,7 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
         Assert.Null(world.Apply(0, train));
         Assert.Null(world.Apply(0, train));
         Assert.Contains("moradia", world.Apply(0, train));
-        Run(world, 250);
+        Run(world, 2 * Rules.TrainTicks + 50);
         Assert.Equal((5, 5), (p.Units, world.Units.Count));
     }
 
@@ -877,7 +895,7 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
         {
             var world = Start(seed);
             world.Tick();
-            Assert.InRange(world.Animals.Count, 8, 40);
+            Assert.InRange(world.Animals.Count, 8, 42);
             mixes.Add(string.Join(",", world.Animals.GroupBy(a => a.Kind).OrderBy(g => g.Key).Select(g => g.Key + "" + g.Count())));
             var before = world.Animals.Select(a => (a.X, a.Y)).ToArray();
             var most = 0;
@@ -885,7 +903,7 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
             {
                 world.Tick();
                 most = Math.Max(most, world.Animals.Count);
-                if (i % 50 == 0) Assert.All(world.Animals, a => Assert.True(world.CanGraze(a.X, a.Y)));
+                if (i % 50 == 0) Assert.All(world.Animals.Where(a => a.Kind != AnimalKind.Jaguar), a => Assert.True(world.CanGraze(a.X, a.Y)));
             }
             Assert.InRange(most, 8, 45);
             Assert.NotEqual(before, world.Animals.Select(a => (a.X, a.Y)).Take(before.Length));
@@ -903,7 +921,7 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
         for (var i = 0; i < 4; i++) { p.Stock[0] = 500; world.Apply(0, new RtsCommand(CommandKind.Train, Arg: world.CenterOf(0)!.Id)); Run(world, 130); }
         for (var i = 0; i < 4000 && !world.Units.Exists(u => u.Child); i++) { p.Stock[0] = 500; world.Tick(); }
         var child = world.Units.Single(u => u.Child);
-        Assert.Equal(0, child.Interests);
+        child.Interests = 0; // o que herdou dos pais atrapalharia a conta
         Assert.Null(world.Apply(0, new RtsCommand(CommandKind.Work, [child.Id], Arg: (int)NodeKind.Tree)));
         for (var i = 0; i < Rules.ChildTicks; i++) { p.Stock[0] = 500; world.Tick(); }
         Assert.False(child.Child);

@@ -74,7 +74,7 @@ internal sealed partial class MainForm : GuardedForm, IThemed
         _games = new GamesPanel(_avatars) { Visible = false };
         _games.BackRequested += () => ShowGames(false);
         _games.VillageRequested += OpenVillage;
-        _games.WindowedChosen += on => { if (Village is { } open) open.SetWindowed(on); else _store.VillageWindowed = on; FillGames(); };
+        _games.ViewChosen += view => { if (Village is { } open) open.SetView(view); else _store.VillageView = view; FillGames(); };
         _games.FadeChosen += percent => { if (Village is { } open) open.SetFade(percent); else _store.VillageFade = percent; };
         _games.PongRequested += id => { _pong.Request(id); FillGames(); };
         _games.InviteAnswered += (id, accept) => { _pong.Answer(id, accept); FillGames(); };
@@ -387,7 +387,7 @@ internal sealed partial class MainForm : GuardedForm, IThemed
         _railGames.Invalidate();
     }
 
-    private void FillGames() => _games.Show(_store.VillageWindowed, Village?.Fade ?? _store.VillageFade, Village is not null,
+    private void FillGames() => _games.Show(_store.VillageView, Village?.Fade ?? _store.VillageFade, Village is not null,
         [.. _store.Contacts.Where(c => _node.IsOnline(c.Id)).OrderByDescending(c => _pong.HasInvite(c.Id)).ThenByDescending(c => c.Added).ThenBy(c => c.Name, StringComparer.CurrentCultureIgnoreCase)
             .Select(c => new Rival(c.Id, c.Name, c.PongBest == 0 ? "on-line" : $"{PongForm.Hits(c.PongBest)}, {c.PongWins} x {c.PongLosses}", _pong.HasInvite(c.Id), _pong.IsPlaying(c.Id)))]);
 
