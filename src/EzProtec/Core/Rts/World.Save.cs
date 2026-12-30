@@ -5,7 +5,7 @@ namespace EzProtec.Core.Rts;
 
 public sealed partial class World
 {
-    public const byte FormatVersion = 14;
+    public const byte FormatVersion = 15;
 
     /// <summary>
     /// O estado completo, pequeno: o mapa sai da seed e aqui vai só o que mudou.
@@ -27,6 +27,7 @@ public sealed partial class World
             w.Write((byte)p.SpotX); w.Write((byte)p.SpotY);
             w.Write((byte)p.Era);
             p.Stock.Write(w);
+            foreach (var kept in p.Arms) w.Write((short)kept);
             w.Write(p.Known);
             w.Write((sbyte)(p.Research is { } tech ? (int)tech : -1));
             foreach (var done in p.Progress) w.Write(done);
@@ -57,6 +58,7 @@ public sealed partial class World
         {
             w.Write(b.Id); w.Write((byte)b.Owner); w.Write((byte)b.Kind); w.Write((byte)b.X); w.Write((byte)b.Y);
             w.Write((short)b.Work); w.Write((byte)b.Queue); w.Write((short)b.Training); w.Write(b.Rally);
+            foreach (var ordered in b.Orders) w.Write((byte)ordered);
         }
         w.Write(Units.Count);
         foreach (var u in Units)
@@ -66,7 +68,7 @@ public sealed partial class World
             w.Write((byte)u.Carries); w.Write((byte)u.Amount); w.Write(u.Returning); w.Write((byte)u.Work);
             w.Write((short)u.Hunger); w.Write(u.Priorities); w.Write(u.Auto); w.Write(u.Holding);
             w.Write((byte)u.Spare); w.Write(u.Interests); w.Write((short)u.Growth); w.Write(u.Face); w.Write(u.Boat); w.Write(u.Mounted); w.Write((byte)u.Health);
-            w.Write((sbyte)(u.Job is { } job ? (int)job : -1)); w.Write((byte)u.Gift); w.Write(u.Name ?? ""); w.Write(u.Area); w.Write(u.Post); w.Write(u.Mother); w.Write(u.Father); w.Write(u.Partner); w.Write(u.Prophet); w.Write((byte)u.Blessing); w.Write((short)u.BlessLeft); w.Write((short)u.Bleed);
+            w.Write((sbyte)(u.Job is { } job ? (int)job : -1)); w.Write((byte)u.Gift); w.Write((byte)u.Weapon); w.Write(u.Name ?? ""); w.Write(u.Area); w.Write(u.Post); w.Write(u.Mother); w.Write(u.Father); w.Write(u.Partner); w.Write(u.Prophet); w.Write((byte)u.Blessing); w.Write((short)u.BlessLeft); w.Write((short)u.Bleed);
             foreach (var done in u.Experience) w.Write(done);
         }
         w.Write(_stocked);
@@ -117,6 +119,7 @@ public sealed partial class World
                 var (x, y) = (Range(r.ReadByte(), 0, Size - 1), Range(r.ReadByte(), 0, Size - 1));
                 var p = new Player(key, name, x, y) { Era = Range(r.ReadByte(), 0, Rules.Eras.Length - 1) };
                 p.Stock.Read(r);
+                for (var i = 0; i < Weapons.Count; i++) p.Arms[i] = Range(r.ReadInt16(), 0, i == 0 ? 0 : short.MaxValue);
                 Check(p.Key.Length <= 64 && p.Name.Length <= 64);
                 p.Known = Range(r.ReadInt32(), 0, (1 << Techs.Count) - 1);
                 p.Research = Range(r.ReadSByte(), -1, Techs.Count - 1) is >= 0 and var tech ? (Tech)tech : null;
@@ -175,6 +178,7 @@ public sealed partial class World
                     Work = r.ReadInt16(), Queue = Range(r.ReadByte(), 0, Rules.MaxQueue), Training = Range(r.ReadInt16(), 0, Rules.TrainTicks),
                     Rally = Range(r.ReadInt32(), -1, Size * Size - 1),
                 };
+                for (var i = 0; i < Weapons.Count; i++) b.Orders[i] = Range(r.ReadByte(), 0, i > 0 && b.Kind == BuildingKind.Bench ? Weapons.MaxOrders : 0);
                 Range(b.Work, 0, b.Spec.Work);
                 Check(!world._byId.ContainsKey(b.Id) && Inside(b.X + b.Spec.Size - 1, b.Y + b.Spec.Size - 1));
                 for (var y = b.Y; y < b.Y + b.Spec.Size; y++)
@@ -191,7 +195,7 @@ public sealed partial class World
                     X = Range(r.ReadByte(), 0, Size - 1), Y = Range(r.ReadByte(), 0, Size - 1),
                     FromX = Range(r.ReadByte(), 0, Size - 1), FromY = Range(r.ReadByte(), 0, Size - 1),
                     Step = r.ReadByte(), StepLength = Range(r.ReadByte(), 0, Rules.DiagonalStep * Rules.WadeSlowdown),
-                    Order = (Order)Range(r.ReadByte(), 0, (int)Order.Clean), Target = r.ReadInt32(),
+                    Order = (Order)Range(r.ReadByte(), 0, (int)Order.Craft), Target = r.ReadInt32(),
                     Wants = (NodeKind)Range(r.ReadByte(), 0, (int)NodeKind.Ruin),
                     Carries = (Item)Range(r.ReadByte(), 0, Items.Count - 1), Amount = Range(r.ReadByte(), 0, Rules.MaxCapacity),
                     Returning = r.ReadBoolean(), Work = r.ReadByte(),
@@ -201,7 +205,7 @@ public sealed partial class World
                 (u.Spare, u.Interests) = (Range(r.ReadByte(), 0, 99), ReadLevels());
                 (u.Growth, u.Face) = (Range(r.ReadInt16(), 0, Rules.ChildTicks), r.ReadUInt32());
                 (u.Boat, u.Mounted, u.Health) = (r.ReadInt32(), r.ReadBoolean(), Range(r.ReadByte(), 1, Unit.MaxHealth));
-                (u.Job, u.Gift, u.Name) = (ReadJob(r), (Gift)Range(r.ReadByte(), 0, (int)Gift.Genius), ReadName(r));
+                (u.Job, u.Gift, u.Weapon, u.Name) = (ReadJob(r), (Gift)Range(r.ReadByte(), 0, (int)Gift.Genius), (Weapon)Range(r.ReadByte(), 0, Weapons.Count - 1), ReadName(r));
                 (u.Area, u.Post, u.Mother, u.Father, u.Partner) = (r.ReadInt32(), Range(r.ReadInt32(), -1, Size * Size - 1), r.ReadUInt32(), r.ReadUInt32(), r.ReadInt32());
                 (u.Prophet, u.Blessing, u.BlessLeft) = (r.ReadBoolean(), (Gift)Range(r.ReadByte(), 0, (int)Gift.Genius), Range(r.ReadInt16(), 0, Beliefs.BlessTicks));
                 u.Bleed = Range(r.ReadInt16(), 0, Unit.Gush);

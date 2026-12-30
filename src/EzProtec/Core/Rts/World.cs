@@ -8,6 +8,8 @@ public sealed class Player(string key, string name, int spotX, int spotY)
     public int SpotX => spotX;
     public int SpotY => spotY;
     public Stock Stock { get; } = new();
+    /// <summary>Guardadas na vila, por <see cref="Weapon"/>.</summary>
+    public int[] Arms { get; } = new int[Weapons.Count];
     public int Era { get; internal set; }
     /// <summary>Um bit por <see cref="Tech"/>.</summary>
     public int Known { get; internal set; }
@@ -83,6 +85,8 @@ public sealed class Building
     public int Training { get; internal set; }
     /// <summary>Para onde vão os colonos novos, ou -1.</summary>
     public int Rally { get; internal set; } = -1;
+    /// <summary>Encomendas da bancada, por <see cref="Weapon"/>. O andamento da atual é <see cref="Training"/>.</summary>
+    public int[] Orders { get; } = new int[Weapons.Count];
 
     public BuildingSpec Spec => Rules.Of(Kind);
     public bool Done => Work >= Spec.Work;
@@ -140,6 +144,7 @@ public sealed class Unit
     /// <summary>Casa que o guarda foi mandado vigiar, ou -1.</summary>
     public int Post { get; internal set; } = -1;
     public Gift Gift { get; internal set; }
+    public Weapon Weapon { get; internal set; }
     /// <summary>Dom emprestado por um milagre, e os passos que ele ainda dura.</summary>
     public Gift Blessing { get; internal set; }
     public int BlessLeft { get; internal set; }
@@ -468,6 +473,7 @@ public sealed partial class World
                 area.Replant = (Replant)c.X;
                 return null;
             case CommandKind.Welcome: return Receive(player, c.X >= 0);
+            case CommandKind.Forge when c.X > 0 && c.X < Weapons.Count: return Forge(player, building, (Weapon)c.X, c.Y >= 0);
             case CommandKind.SkipGoals:
                 p.Goal = Goals.Count;
                 return null;
@@ -531,6 +537,7 @@ public sealed partial class World
             case CommandKind.Demolish when building is { Kind: not (BuildingKind.Center or BuildingKind.Camp) }:
                 if (!building.Done) p.Pay(building.Spec.Cost, -1); // cancelar a obra devolve tudo
                 if (building.Queue > 0) for (var i = 0; i < building.Queue; i++) p.Pay(building.Kind == BuildingKind.Dock ? Rules.BoatCost : Rules.VillagerCost, -1);
+                for (var w = 0; w < Weapons.Count; w++) for (var i = 0; i < building.Orders[w]; i++) p.Pay(Weapons.Of((Weapon)w).Cost, -1);
                 RemoveBuilding(building);
                 return null;
             case CommandKind.Research when c.Arg >= 0 && c.Arg < Techs.Count:
@@ -581,6 +588,11 @@ public sealed partial class World
             else if (building is { Kind: BuildingKind.School } && building.Owner == u.Owner && Players[u.Owner].Research is not null && HasRoom(building, u))
             {
                 Give(u, Order.Study, building.Id);
+                u.Wants = NodeKind.None;
+            }
+            else if (building is { Kind: BuildingKind.Bench } && building.Owner == u.Owner && NextOf(building) != Weapon.None)
+            {
+                Give(u, Order.Craft, building.Id);
                 u.Wants = NodeKind.None;
             }
             else if (building is { Spec.DropOff: true } && building.Owner == u.Owner && u.Amount > 0)

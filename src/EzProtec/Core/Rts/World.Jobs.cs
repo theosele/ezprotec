@@ -48,7 +48,7 @@ public sealed partial class World
 
     public static Duty? DutyOf(Unit u) => u.Order switch
     {
-        Order.Build or Order.Fence => Duty.Build, Order.Plant => Duty.Chop, Order.Capture or Order.Care => Duty.Animals, Order.Hunt => Duty.Hunt, Order.Fight => Duty.Guard, Order.Tend => Duty.Grow, Order.Mine => Duty.Mine, Order.Study => Duty.Study,
+        Order.Build or Order.Fence or Order.Craft => Duty.Build, Order.Plant => Duty.Chop, Order.Capture or Order.Care => Duty.Animals, Order.Hunt => Duty.Hunt, Order.Fight => Duty.Guard, Order.Tend => Duty.Grow, Order.Mine => Duty.Mine, Order.Study => Duty.Study,
         Order.Board when u.Wants == NodeKind.Fish => Duty.Fish, Order.Gather => u.Wants switch { NodeKind.Berry => Duty.Fruit, NodeKind.Fish => Duty.Fish, NodeKind.Tree => Duty.Chop, NodeKind.Stone or NodeKind.Metal => Duty.Mine, _ => null },
         _ => null,
     };
@@ -120,7 +120,7 @@ public sealed partial class World
         else if (duty == Duty.Chop && target >= PlantTask) { Give(u, Order.Plant, target - PlantTask); (u.Wants, u.Auto) = (NodeKind.None, true); return; }
         else if (target >= FenceTask) Give(u, Order.Fence, target - FenceTask);
         else if (target >= BoatTask) Give(u, Order.Board, target - BoatTask);
-        else Give(u, duty switch { Duty.Animals => FindAnimal(target)!.Task == AnimalTask.Capture ? Order.Capture : Order.Care, Duty.Hunt => Order.Hunt, Duty.Build => Order.Build, Duty.Grow => Order.Tend, Duty.Mine => Order.Mine, Duty.Study => Order.Study, _ => Order.Gather }, target);
+        else Give(u, duty switch { Duty.Animals => FindAnimal(target)!.Task == AnimalTask.Capture ? Order.Capture : Order.Care, Duty.Hunt => Order.Hunt, Duty.Build => FindBuilding(target)!.Done ? Order.Craft : Order.Build, Duty.Grow => Order.Tend, Duty.Mine => Order.Mine, Duty.Study => Order.Study, _ => Order.Gather }, target);
         u.Wants = duty switch { Duty.Fruit => NodeKind.Berry, Duty.Fish => NodeKind.Fish, Duty.Chop => NodeKind.Tree, _ => node ? NodeAt(target) : NodeKind.None };
         u.Auto = true;
     }
@@ -144,7 +144,7 @@ public sealed partial class World
             foreach (var b in Buildings)
             {
                 if (b.Owner != u.Owner || _unreachable.Contains(-b.Id) || PathFinder.Distance(b.X - u.X, b.Y - u.Y) is var d && d >= nearest) continue;
-                if (duty == Duty.Build ? b.Done || Units.Count(o => o.Order == Order.Build && o.Target == b.Id) >= Rules.Builders : b.Kind != (duty == Duty.Mine ? BuildingKind.Mine : BuildingKind.School) || !b.Done || !HasRoom(b, u) || tied && !InMineArea(u, b)) continue;
+                if (duty == Duty.Build ? (b.Done ? NextOf(b) == Weapon.None || Units.Exists(o => o.Order == Order.Craft && o.Target == b.Id) : Units.Count(o => o.Order == Order.Build && o.Target == b.Id) >= Rules.Builders) : b.Kind != (duty == Duty.Mine ? BuildingKind.Mine : BuildingKind.School) || !b.Done || !HasRoom(b, u) || tied && !InMineArea(u, b)) continue;
                 (best, nearest) = (b.Id, d);
             }
             if (duty == Duty.Build)
@@ -185,7 +185,7 @@ public sealed partial class World
             return;
         }
         if (u.Boat != 0 && u.Target >= 0) _unreachable.Add(u.Target);
-        else if (u.Order is Order.Build or Order.Mine or Order.Study or Order.Board or Order.Home) _unreachable.Add(-u.Target);
+        else if (u.Order is Order.Build or Order.Mine or Order.Study or Order.Craft or Order.Board or Order.Home) _unreachable.Add(-u.Target);
         else if (u.Target >= 0) Isolate(u.Target);
         Rest(u);
     }

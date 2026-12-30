@@ -576,7 +576,7 @@ public sealed partial class World
         if ((u.Work += Effort(u, Duty.Hunt)) < Rules.HitWork) return;
         u.Work = 0;
         if (a.Fierce) { Provoke(a, u, Strike(u)); if (a.Dead) Rest(u); return; }
-        a.Health -= 1 + u.SkillIn(Duty.Hunt) / 3;
+        a.Health -= 1 + u.SkillIn(Duty.Hunt) / 3 + Weapons.Of(u.Weapon).Hunt;
         Spill(a.Tile);
         if (!a.Dead) { Scare(a, u.Tile); return; }
         Fell(a, u.Owner);
@@ -597,7 +597,7 @@ public sealed partial class World
         if (u.Amount > 0 && u.Carries != item || u.Amount >= CapacityOf(u)) { u.Returning = true; u.ClearPath(); return; }
         if (!Approach(u, a, 1)) return;
         u.Working = true;
-        if ((u.Work += Effort(u, Duty.Hunt)) < Rules.ButcherWork) return;
+        if ((u.Work += Effort(u, Duty.Hunt) * (u.Weapon == Weapon.Knife ? 2 : 1)) < Rules.ButcherWork) return;
         u.Work = 0;
         u.Carries = item;
         u.Amount++;

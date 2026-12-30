@@ -14,7 +14,7 @@ public sealed partial class World
         AdvanceAnimals();
         if (Time % LookEvery == 0) { SpreadAlarm(); BleedAll(); }
         if (Time % Rules.BirthEvery == 0) CheckFamilies();
-        if (Time % Rules.TicksPerSecond == 0) { Regrow(); CheckHunger(); Worship(); FollowPlans(); CheckEvents(); }
+        if (Time % Rules.TicksPerSecond == 0) { Regrow(); CheckHunger(); HandOutArms(); Worship(); FollowPlans(); CheckEvents(); }
         if (Time % 100 == 0) CheckStumps();
         if (Time % 600 == 0) _unreachable.Clear();
     }
@@ -90,6 +90,7 @@ public sealed partial class World
             case Order.Mine: Mine(u); break;
             case Order.Build: Build(u); break;
             case Order.Study: Study(u); break;
+            case Order.Craft: Craft(u); break;
             case Order.Fence: RaiseFence(u); break;
             case Order.Capture: Capture(u); break;
             case Order.Hunt when u.Returning: Deliver(u); break;

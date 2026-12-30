@@ -119,7 +119,7 @@ internal sealed partial class SpriteSet
     {
         if (pose is not (Pose.WorkA or Pose.WorkB)) (tool, tip) = (Tool.None, Tip.Wood);
         var key = 0;
-        foreach (var (value, limit) in ((int, int)[])[((int)tool, 12), ((int)tip, 3), (owner, Teams.Length), ((int)pose, 8), (left ? 1 : 0, 2), (who.Skin, Person.Skins), (who.Hair, Person.Hairs), (who.Length, 3), (who.Woman ? 1 : 0, 2), (who.Beard ? 1 : 0, 2), (child ? 1 : 0, 2)])
+        foreach (var (value, limit) in ((int, int)[])[((int)tool, 14), ((int)tip, 3), (owner, Teams.Length), ((int)pose, 8), (left ? 1 : 0, 2), (who.Skin, Person.Skins), (who.Hair, Person.Hairs), (who.Length, 3), (who.Woman ? 1 : 0, 2), (who.Beard ? 1 : 0, 2), (child ? 1 : 0, 2)])
             key = key * limit + value;
         if (_villagers.TryGetValue(key, out var sprite)) return sprite;
         var drawn = Villager(Teams[owner], who, pose, child, tool, tip);
@@ -358,6 +358,7 @@ internal sealed partial class SpriteSet
         BuildingKind.Shrine => Shrine(team),
         BuildingKind.Temple => Temple(team),
         BuildingKind.Torch => Torch(),
+        BuildingKind.Bench => Bench(team),
         _ => throw new ArgumentOutOfRangeException(nameof(kind)),
     };
 
@@ -475,6 +476,20 @@ internal sealed partial class SpriteSet
         c.Taper(17, 6, 12, 2, 12.5, (x, j) => j % 4 == 3 ? team[2] : (x + j / 4 * 2) % 5 == 0 ? team[2] : x < 14 ? team[0] : team[1]);
         c.Box(15, 2, 4, 4, 0xFFE98A); c.Box(15, 1, 4, 1, Wood[2]); c.Box(16, 0, 2, 1, Wood[1]);
         return c.Outline().Shadow(17, 37, 13, 3).Done(1, 16);
+    }
+
+    /// <summary>Tampo grosso sobre dois troncos, com uma clava e uma faca em cima e pedras no chão.</summary>
+    private static Sprite Bench(uint[] team)
+    {
+        var c = new PixelCanvas(34, 34);
+        c.Box(6, 20, 5, 9, Wood[1]); c.Box(6, 20, 1, 9, Wood[0]); c.Box(10, 20, 1, 9, Wood[2]); c.Box(23, 20, 5, 9, Wood[1]); c.Box(23, 20, 1, 9, Wood[0]); c.Box(27, 20, 1, 9, Wood[2]);
+        for (var x = 3; x < 31; x++) c.Box(x, 12, 1, 7, x % 7 == 2 ? Wood[1] : Wood[0]);
+        c.Box(3, 19, 28, 2, Wood[2]);
+        c.Box(3, 12, 6, 7, team[1]); c.Box(3, 12, 6, 1, team[0]); c.Box(3, 19, 6, 4, team[2]);
+        c.Box(11, 16, 5, 1, 0x643C28); c.Box(15, 14, 6, 3, 0x8E5A36); c.Box(15, 14, 6, 1, 0xC79A6B);
+        c.Box(24, 13, 1, 3, 0x643C28); c.Box(25, 13, 4, 1, Grey[0]); c.Box(25, 14, 3, 1, Grey[2]);
+        c.Ball(16, 28, 3.4, 2.2, Grey[0], Grey[1], Grey[2]); c.Ball(20, 29, 2, 1.4, Grey[1], Grey[2]);
+        return c.Outline().Shadow(17, 29, 14, 3).Done(1, 9);
     }
 
     private static Sprite Workshop(uint[] team)

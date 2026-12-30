@@ -4,9 +4,9 @@ public enum Resource : byte { Food, Wood, Stone, Metal, Hide }
 public enum NodeKind : byte { None, Tree, Berry, Stone, Metal, Fruit, Fish, Ruin }
 /// <summary>Os três últimos são água; no vau se anda como em terra, na água rasa, devagar, e na funda, não.</summary>
 public enum Ground : byte { Common, Fertile, Sand, Rock, Ford, Shallow, Deep }
-public enum Order : byte { Idle, Move, Gather, Tend, Build, Mine, Study, Fence, Capture, Hunt, Care, Board, Mount, Leave, Fight, Home, Plant, Flee, Stroll, Lounge, Treat, Clean }
-public enum BuildingKind : byte { Center, Hut, Storage, House, Workshop, Mine, School, Dock, Camp, Shrine, Temple, Torch }
-public enum CommandKind : byte { Order, Stop, Place, Train, CancelTrain, Rally, Demolish, Research, Work, Zone, Priority, Release, Animal, Mount, Dismount, Travel, Employ, Assign, AreaLevel, EraseArea, Rename, Miracle, Religion, Doctrine, Anoint, Replant, Welcome, SkipGoals }
+public enum Order : byte { Idle, Move, Gather, Tend, Build, Mine, Study, Fence, Capture, Hunt, Care, Board, Mount, Leave, Fight, Home, Plant, Flee, Stroll, Lounge, Treat, Clean, Craft }
+public enum BuildingKind : byte { Center, Hut, Storage, House, Workshop, Mine, School, Dock, Camp, Shrine, Temple, Torch, Bench }
+public enum CommandKind : byte { Order, Stop, Place, Train, CancelTrain, Rally, Demolish, Research, Work, Zone, Priority, Release, Animal, Mount, Dismount, Travel, Employ, Assign, AreaLevel, EraseArea, Rename, Miracle, Religion, Doctrine, Anoint, Replant, Welcome, SkipGoals, Forge }
 /// <summary>Áreas do mapa. As depois de <see cref="Guard"/> só existem como comando: fazer cerca, fazer cercado, marcar animais, fazer ponte, limpar e plantar árvores.</summary>
 public enum ZoneKind : byte { None, Grow, Fruit, Chop, Fish, Pasture, Mine, Guard, Fence, Pen, Capture, Hunt, Bridge, Clear, Plant }
 /// <summary>Tarefas que um colono livre escolhe sozinho.</summary>
@@ -27,6 +27,7 @@ public enum Difficulty : byte { Easy, Normal, Hard }
 /// Em <see cref="CommandKind.Miracle"/>, o <see cref="Miracle"/>, e <paramref name="X2"/> é o dom ou o id de quem revive. Em <see cref="CommandKind.Doctrine"/>, a <see cref="Doctrine"/>, e <paramref name="X"/> é 1 para adotar e -1 para largar; em <see cref="CommandKind.Anoint"/>, 1 para nomear o profeta e -1 para tirar.
 /// Em <see cref="CommandKind.Religion"/>, <paramref name="X"/> é o símbolo, <paramref name="Y"/>, a cor, e <paramref name="X2"/>, o presságio.
 /// Em <see cref="CommandKind.Replant"/>, o id da área, e <paramref name="X"/> é o <see cref="Rts.Replant"/>; em <see cref="CommandKind.Welcome"/>, <paramref name="X"/> é 1 para receber o viajante e -1 para recusar.
+/// Em <see cref="CommandKind.Forge"/>, o id da bancada, <paramref name="X"/> é a <see cref="Weapon"/>, e <paramref name="Y"/>, 1 para encomendar e -1 para desistir.
 /// </summary>
 public sealed record RtsCommand(CommandKind Kind, int[]? Units = null, int X = 0, int Y = 0, int Arg = 0, int X2 = 0, int Y2 = 0, int[]? Cargo = null, string? Text = null, AreaLevel Level = AreaLevel.Preferred, Replant Replant = Replant.Always);
 
@@ -62,6 +63,7 @@ public static class Rules
         new(BuildingGroup.Faith, "Santuário", "Fé de até 10 fiéis. Guarda 100.", 2, 200, 0, 0, false, 0, 40, 20, 0),
         new(BuildingGroup.Faith, "Templo", "Fé de até 30 fiéis. Guarda 200.", 3, 400, 0, 1, false, 0, 80, 80, 20),
         new(BuildingGroup.Light, "Tocha", "Luz para a noite.", 1, 40, 0, 0, false, 0, 10, 0, 0),
+        new(BuildingGroup.Production, "Bancada", "Faz armas para guardas e caçadores.", 2, 150, 0, 0, false, 0, 30, 0, 0),
     ];
 
     public static BuildingSpec Of(BuildingKind kind) => Buildings[(int)kind];

@@ -1059,7 +1059,7 @@ internal sealed class VillageForm : GuardedForm
         var good = duties.Where(d => d != u.Job && u.SkillIn(d) > 0).OrderByDescending(u.SkillIn).Take(2).Select(d => $"{Rules.DutyNames[(int)d]} {ColonistList.Stars(u.SkillIn(d))}").ToArray();
         var likes = duties.Where(d => u.InterestIn(d) > 0).OrderByDescending(u.InterestIn).Take(2).Select(d => Rules.DutyNames[(int)d]).ToArray();
         return (u.Child ? "Criança" : u.Job is null ? "Sem profissão" : ColonistList.JobOf(u, woman)) + (gift == "" ? "" : "  ·  " + gift) + (u.Prophet ? woman ? "  ·  Profetisa" : "  ·  Profeta" : "") + (u.BlessLeft > 0 ? $"\nBênção: {ColonistList.GiftOf(u.Blessing, woman)}, {Lasting(u.BlessLeft)}" : "") + "\n" + Describe(u)
-            + (likes.Length > 0 ? "\nGosta de " + string.Join(" e ", likes) : "") + (good.Length > 0 ? "\nTambém: " + string.Join(", ", good) : "");
+            + (u.Weapon == Weapon.None ? "" : "\n" + Weapons.Of(u.Weapon).Name) + (likes.Length > 0 ? "\nGosta de " + string.Join(" e ", likes) : "") + (good.Length > 0 ? "\nTambém: " + string.Join(", ", good) : "");
     }
 
     // ---------- Fé ----------
@@ -1186,7 +1186,7 @@ internal sealed class VillageForm : GuardedForm
     {
         var doing = u.Returning ? "Levando para a vila" : u.Order switch
         {
-            Order.Move => u.Auto && u.Job == Duty.Guard ? "Rondando" : "Andando", Order.Build => "Construindo", Order.Tend => "Cuidando da plantação", Order.Mine => "Trabalhando na mina", Order.Study => "Estudando",
+            Order.Move => u.Auto && u.Job == Duty.Guard ? "Rondando" : "Andando", Order.Build => "Construindo", Order.Tend => "Cuidando da plantação", Order.Mine => "Trabalhando na mina", Order.Study => "Estudando", Order.Craft => "Fazendo armas",
             Order.Leave => "Partindo em viagem", Order.Mount => "Indo montar", Order.Gather when u.Wants == NodeKind.Ruin => "Revirando as ruínas",
             Order.Board => "Indo para o barco", Order.Fence => _world.BridgeAt(u.Target % World.Size, u.Target / World.Size) > 0 ? "Fazendo a ponte" : "Fazendo a cerca", Order.Capture => "Buscando um animal", Order.Hunt => "Caçando", Order.Care => "Cuidando dos animais",
             Order.Gather when u.Wants == NodeKind.Fish => "Pescando", Order.Gather => "Coletando " + Rules.ResourceNames[(int)Rules.Yields(u.Wants)].ToLowerInvariant(),
@@ -1242,6 +1242,7 @@ internal sealed class VillageForm : GuardedForm
             BuildingKind.Mine => $"{_world.WorkersOf(b)}/{_world.RoomFor(b)} trabalhando\n{_world.MetalAt(b.X, b.Y)}% metal, {100 - _world.MetalAt(b.X, b.Y)}% pedra",
             BuildingKind.School => $"{_world.WorkersOf(b)}/{_world.RoomFor(b)} estudando\n{Studying(me).Text}",
             BuildingKind.Dock => $"Barcos: {_world.BoatsOf(_me)}/{_world.DocksOf(_me) * Rules.BoatsPerDock}\n" + (b.Queue > 0 ? $"Na fila: {b.Queue}" : ""),
+            BuildingKind.Bench => World.NextOf(b) is not Weapon.None and var making ? $"{Weapons.Of(making).Name}: {b.Training * 100 / Weapons.CraftWork}%" : "Nada encomendado",
             BuildingKind.Storage => $"Cabem {me.Space} de cada",
             BuildingKind.Hut or BuildingKind.House => $"{_world.InsideOf(b).Count} em casa" + (b.Queue > 0 ? $"\nNa fila: {b.Queue}" : ""),
             _ => b.Spec.Help,
@@ -1251,7 +1252,7 @@ internal sealed class VillageForm : GuardedForm
         [
             new("Colonos", within == 0 ? "Ninguém dentro" : $"{within} dentro ▾", "Shift: escolher vários", within == 0 ? "Ninguém dentro." : null, () => { if (_world.InsideOf(b).Count > 0) PickInside(b); }, Icon: IconOf(GameIcon.Everyone)),
             TrainAction(me, b),
-        ] : b.Kind == BuildingKind.Storage ? [.. Enumerable.Range(0, Rules.ResourceNames.Length).Select(i => StockAction(me, i))] : [];
+        ] : b.Kind == BuildingKind.Bench ? [WeaponAction(me, b, Weapon.Club, GameIcon.Club), WeaponAction(me, b, Weapon.Knife, GameIcon.Knife)] : b.Kind == BuildingKind.Storage ? [.. Enumerable.Range(0, Rules.ResourceNames.Length).Select(i => StockAction(me, i))] : [];
         PanelAction[] boats = b is not { Done: true, Kind: BuildingKind.Dock } ? [] :
         [
             new("Fazer barco", Price(Rules.BoatCost), "", _world.BoatsOf(_me) + b.Queue >= _world.DocksOf(_me) * Rules.BoatsPerDock ? "Cais cheio." : me.CanPay(Rules.BoatCost) ? null : "Faltam recursos.",
@@ -1263,6 +1264,15 @@ internal sealed class VillageForm : GuardedForm
 
     private PanelAction TrainAction(Player me, Building b) => new("Criar colono", b.Queue > 0 ? $"Na fila: {b.Queue}" : Price(Rules.VillagerCost), "Botão direito: tirar da fila\nNo mapa, botão direito: ponto de encontro",
         WhyNotTrain(me), () => Do(new RtsCommand(CommandKind.Train, Arg: b.Id)), () => { if (b.Queue > 0) Do(new RtsCommand(CommandKind.CancelTrain, Arg: b.Id)); }, IconOf(GameIcon.NewPerson));
+
+    private PanelAction WeaponAction(Player me, Building b, Weapon weapon, GameIcon icon)
+    {
+        var spec = Weapons.Of(weapon);
+        var used = _world.Units.Count(u => u.Owner == _me && u.Weapon == weapon);
+        void Order(int by) => Do(new RtsCommand(CommandKind.Forge, X: (int)weapon, Y: by, Arg: b.Id));
+        return new(spec.Name, b.Orders[(int)weapon] > 0 ? $"Na fila: {b.Orders[(int)weapon]}" : Price(spec.Cost), $"{spec.Help}\nEm uso: {used}   Guardadas: {me.Arms[(int)weapon]}\nBotão direito: tirar da fila",
+            me.CanPay(spec.Cost) ? null : "Faltam recursos.", () => Order(1), () => { if (b.Orders[(int)weapon] > 0) Order(-1); }, IconOf(icon));
+    }
 
     /// <summary>Só para ver: quanto há do recurso e, no menu, de cada item dele.</summary>
     private PanelAction StockAction(Player me, int resource)

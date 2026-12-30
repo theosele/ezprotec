@@ -212,7 +212,7 @@ public sealed partial class World
     }
 
     /// <summary>Força de quem enfrenta uma fera.</summary>
-    private int Strike(Unit u) => 1 + Math.Max(u.SkillIn(Duty.Hunt), u.SkillIn(Duty.Guard)) / 3 + (u.Job == Duty.Guard ? 1 : 0) + (u.Has(Gift.Brave) ? 1 : 0);
+    private int Strike(Unit u) => 1 + Math.Max(u.SkillIn(Duty.Hunt), u.SkillIn(Duty.Guard)) / 3 + (u.Job == Duty.Guard ? 1 : 0) + (u.Has(Gift.Brave) ? 1 : 0) + Weapons.Of(u.Weapon).Fight;
 
     /// <summary>O guarda olha em volta também enquanto anda; ordens diretas não são interrompidas.</summary>
     private void Watch(Unit u)

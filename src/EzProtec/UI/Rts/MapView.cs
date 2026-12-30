@@ -532,15 +532,15 @@ internal sealed class MapView : Control
             NodeKind.Tree => Tool.Axe, NodeKind.Stone or NodeKind.Metal or NodeKind.Ruin => Tool.Pick,
             NodeKind.Fish => World.Players[u.Owner].Knows(Tech.Rods) ? Tool.Rod : Tool.Line, _ => Tool.Hands,
         },
-        Order.Mine => Tool.Pick, Order.Build or Order.Fence => Tool.Hammer, Order.Tend => Tool.Hoe, Order.Study => Tool.Book, Order.Treat or Order.Clean => Tool.Cloth,
-        Order.Hunt or Order.Fight => World.Players[u.Owner].Knows(Tech.Bows) ? Tool.Bow : Tool.Club,
+        Order.Mine => Tool.Pick, Order.Build or Order.Fence or Order.Craft => Tool.Hammer, Order.Tend => Tool.Hoe, Order.Study => Tool.Book, Order.Treat or Order.Clean => Tool.Cloth,
+        Order.Hunt or Order.Fight => World.Players[u.Owner].Knows(Tech.Bows) ? Tool.Bow : u.Weapon switch { Weapon.Club => Tool.Club, Weapon.Knife => Tool.Knife, _ => Tool.Fists },
         _ => Tool.Hands,
     };
 
     private Tip TipOf(Unit u)
     {
         var p = World.Players[u.Owner];
-        return ToolOf(u) is Tool.Axe or Tool.Pick or Tool.Hammer or Tool.Hoe ? p.Knows(Tech.MetalTools) ? Tip.Metal : ToolOf(u) == Tool.Axe && !p.Knows(Tech.Axes) ? Tip.Wood : Tip.Stone : Tip.Wood;
+        return ToolOf(u) is Tool.Axe or Tool.Pick or Tool.Hammer or Tool.Hoe ? p.Knows(Tech.MetalTools) ? Tip.Metal : ToolOf(u) == Tool.Axe && !p.Knows(Tech.Axes) ? Tip.Wood : Tip.Stone : ToolOf(u) == Tool.Knife ? Tip.Stone : Tip.Wood;
     }
 
     private bool FacesLeft(Unit u)
@@ -575,6 +575,7 @@ internal sealed class MapView : Control
             }
             if (!b.Done) Bar(x, y, w, (float)b.Work / b.Spec.Work, 0xFFF2B33D);
             else if (b.Kind == BuildingKind.School && World.Players[b.Owner].Research is { } tech) Bar(x, y, w, (float)World.Players[b.Owner].Progress[(int)tech] / Techs.Of(tech).Work, 0xFFC9A0FF);
+            else if (World.NextOf(b) != Weapon.None) Bar(x, y, w, (float)b.Training / Weapons.CraftWork, 0xFFF2B33D);
             else if (b.Queue > 0) Bar(x, y, w, (float)b.Training / Rules.TrainTicks, 0xFF7FB8FF);
         }
         if (Placing is { } kind && ClientRectangle.Contains(_mouse))

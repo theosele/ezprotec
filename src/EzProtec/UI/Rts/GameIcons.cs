@@ -1,7 +1,7 @@
 namespace EzProtec.UI.Rts;
 
 /// <summary>Os cinco primeiros na ordem de <see cref="Core.Rts.Resource"/>.</summary>
-internal enum GameIcon { Food, Wood, Stone, Metal, Hide, People, Idle, Everyone, Stop, Demolish, NewPerson, LessPerson, NextEra, Fish, Mine, Soil, Ore, Grow, Chop, Build, Erase, Areas, Priority, Study, Basket, Water, Cart, House, Cow, Rope, Bow, Fence, Pasture, Net, Shirt, Boat, Bridge, Travel, View, Shield, Heart, Star, Bolt, Halo, Scroll, Moon, Sapling, Clear }
+internal enum GameIcon { Food, Wood, Stone, Metal, Hide, People, Idle, Everyone, Stop, Demolish, NewPerson, LessPerson, NextEra, Fish, Mine, Soil, Ore, Grow, Chop, Build, Erase, Areas, Priority, Study, Basket, Water, Cart, House, Cow, Rope, Bow, Fence, Pasture, Net, Shirt, Boat, Bridge, Travel, View, Shield, Heart, Star, Bolt, Halo, Scroll, Moon, Sapling, Clear, Club, Knife }
 
 /// <summary>Ícones das barras, desenhados por código como o resto.</summary>
 internal static class GameIcons
@@ -178,6 +178,14 @@ internal static class GameIcons
                 break;
             case GameIcon.Clear:
                 c.Box(5, 8, 6, 5, 0x8E5A36); c.Box(5, 8, 2, 5, 0xB98050); c.Ball(8, 8, 3.4, 1.8, 0xF0D2A4, 0xD9A94C); c.Box(3, 12, 3, 2, 0x8E5A36); c.Box(10, 12, 3, 2, 0x643C28);
+                break;
+            case GameIcon.Club:
+                for (var i = 0; i < 6; i++) c.Box(3 + i, 12 - i, 2, 2, i < 2 ? 0x643C28u : 0x8E5A36u);
+                c.Ball(10.5, 5.5, 3.6, 3.6, 0xC79A6B, 0x8E5A36, 0x643C28);
+                break;
+            case GameIcon.Knife:
+                for (var i = 0; i < 4; i++) c.Box(3 + i, 12 - i, 2, 2, 0x8E5A36);
+                for (var i = 0; i < 6; i++) { c.Box(7 + i, 8 - i, 3, 1, 0xD9DCE0); c.Dot(9 + i, 9 - i, 0x7B828F); }
                 break;
             case GameIcon.Priority:
                 for (var i = 0; i < 3; i++) c.Box(3 + i * 4, 10 - i * 4, 3, 4 + i * 4, i == 0 ? 0xD9463Au : i == 1 ? 0xF2B33Du : 0x8CE36Bu);

@@ -3,7 +3,7 @@ using EzProtec.Core.Rts;
 namespace EzProtec.UI.Rts;
 
 /// <summary>O que a pessoa tem na mão ao trabalhar. O movimento é de cada grupo; a ferramenta entra por cima.</summary>
-internal enum Tool : byte { None, Hands, Cloth, Axe, Pick, Hammer, Hoe, Club, Line, Rod, Bow, Book }
+internal enum Tool : byte { None, Hands, Cloth, Axe, Pick, Hammer, Hoe, Club, Line, Rod, Bow, Book, Knife, Fists }
 
 /// <summary>Do que é a ponta da ferramenta: só a cor muda.</summary>
 internal enum Tip : byte { Wood, Stone, Metal }
@@ -23,10 +23,11 @@ internal sealed partial class SpriteSet
         switch (tool)
         {
             // Braços à frente, pegando no alto e embaixo.
-            case Tool.Hands or Tool.Cloth:
+            case Tool.Hands or Tool.Cloth or Tool.Fists or Tool.Knife:
                 if (second) { Box(12, 13, 2, 2, skin); Box(13, 15, 2, 1, skin); } else { Box(12, 9, 3, 2, skin); Dot(15, 9, skin); }
                 if (tool == Tool.Cloth) Box(second ? 13 : 14, second ? 15 : 8, 4, 2, 0xF4F0E6);
-                else if (!second) { Dot(16, 8, 0xE8436A); Dot(16, 9, 0xB4244E); }
+                else if (tool == Tool.Knife) { if (second) { Box(15, 14, 1, 2, Wood[1]); Box(16, 14, 4, 1, light); Box(16, 15, 3, 1, dark); } else { Box(15, 9, 2, 2, Wood[1]); Box(15, 5, 1, 4, light); Box(16, 6, 1, 3, dark); } }
+                else if (tool == Tool.Hands && !second) { Dot(16, 8, 0xE8436A); Dot(16, 9, 0xB4244E); }
                 break;
 
             // Golpe: cabo erguido e depois à frente.
