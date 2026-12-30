@@ -98,7 +98,11 @@ internal sealed class VillageForm : GuardedForm
         _fade = Math.Clamp(store.VillageFade, 0, MapView.MaxFade);
         BackColor = Color.Black;
         KeyPreview = true;
-        Controls.AddRange([_soil, _items, _trip, _trade, _alerts, _letters, _tip, _goals, _bar, _arrow, _panel, _sky, _minimap, _tree, _realm, _people, _map]); // o mapa por último, embaixo das barras
+        Control[] layers = [_soil, _items, _trip, _trade, _bar, _arrow, _panel, _sky, _minimap, _tree, _realm, _people, _tip, _goals, _alerts, _letters, _map]; // os avisos embaixo dos painéis e o mapa por último
+        Controls.AddRange(layers);
+        // O Windows põe em outra camada quem estava escondido e aparece pela primeira vez.
+        foreach (var layer in layers)
+            layer.VisibleChanged += (_, _) => { for (var i = 0; i < layers.Length; i++) if (Controls.GetChildIndex(layers[i], false) != i) Controls.SetChildIndex(layers[i], i); };
 
         _tipsSeen = store.VillageTips;
         PlaceWindow();
@@ -663,9 +667,62 @@ internal sealed class VillageForm : GuardedForm
     {
         // Em combate, clicar em uma construção de outra vila é atacá-la: saque onde se guarda, derrubada no resto.
         if (_map.Troops && _world.BuildingAt(x, y) is { } site && site.Owner != _me) Attack(SelectedIds, site.Id, site.Owner, site is { Done: true, Spec.DropOff: true } ? WarAim.Plunder : WarAim.Kill);
+        else if (_map.Selected.Count == 0 && _world.FindBuilding(_map.SelectedBuilding) is { } home) { if (home.Done && home.Owner == _me && World.Trains(home)) Do(new RtsCommand(CommandKind.Rally, X: x, Y: y, Arg: home.Id)); }
+        else if (!_map.Troops && TasksAt(x, y) is { Count: > 0 } tasks) PickHere([.. tasks]);
         else if (_map.Selected.Count > 0) Do(new RtsCommand(CommandKind.Order, SelectedIds, x, y));
-        else if (_world.FindBuilding(_map.SelectedBuilding) is { Done: true } home && home.Owner == _me && World.Trains(home))
-            Do(new RtsCommand(CommandKind.Rally, X: x, Y: y, Arg: home.Id));
+    }
+
+    /// <summary>O que dá para fazer naquela casa. Vazio quando só há uma coisa óbvia, que não precisa de menu.</summary>
+    private List<(string, bool, Action)> TasksAt(int x, int y)
+    {
+        List<(string, bool, Action)> tasks = [];
+        var chosen = _world.Units.FindAll(u => _map.Selected.Contains(u.Id));
+        if (chosen.Exists(u => u.Boat != 0)) return tasks; // no barco, o clique navega
+        var node = _world.NodeAt(x, y);
+        void Only(string name, Duty duty) => tasks.Add((name, false, () => Do(new RtsCommand(CommandKind.Task, HelpersFor(x, y, duty), x, y))));
+        void Order(string name, Duty duty) => tasks.Add((name, false, () => Do(new RtsCommand(CommandKind.Order, HelpersFor(x, y, duty), x, y))));
+        void Mark(string name, ZoneKind kind) => tasks.Add((name, false, () => Do(new RtsCommand(CommandKind.Zone, X: x, Y: y, Arg: (int)kind, X2: x, Y2: y))));
+
+        if (_world.PileAt(x, y) > 0) Only("Recolher a madeira", Duty.Chop);
+        else if (node != NodeKind.None)
+        {
+            var (one, around, duty) = node switch
+            {
+                NodeKind.Tree => ("Derrubar só esta", "Derrubar por aqui", Duty.Chop),
+                NodeKind.Berry => ("Colher só este", "Colher por aqui", Duty.Fruit),
+                NodeKind.Fruit => ("Colher só esta", "Colher por aqui", Duty.Fruit),
+                NodeKind.Fish => ("Pescar só aqui", "Pescar por perto", Duty.Fish),
+                NodeKind.Ruin => ("Revirar só esta", "Revirar por aqui", Duty.Mine),
+                _ => ("Minerar só esta", "Minerar por aqui", Duty.Mine),
+            };
+            Only(one, duty);
+            Order(around, duty);
+        }
+        else if (_world.ZoneAt(x, y) == ZoneKind.Grow && _world.AreaAt(x, y)?.Owner == _me && _world.CropAt(x, y) is -1 or 3) Only(_world.CropAt(x, y) == 3 ? "Colher agora" : "Semear agora", Duty.Grow);
+        if (node is NodeKind.Tree or NodeKind.Fruit && _world.TreeMarkAt(x, y) == 0) Mark("Arrancar, sem renascer", ZoneKind.Clear);
+        if (node == NodeKind.None && _world.BloodAt(x, y) > 0) Only("Limpar", Duty.Build);
+        if (chosen.Count == 0)
+        {
+            if (_world.BuildingAt(x, y) is { Done: false } site && site.Owner == _me || _world.FenceAt(x, y) == 1 || _world.BridgeAt(x, y) == 1) Order("Construir agora", Duty.Build);
+            if (tasks.Count == 0 && _world.CanPlantAt(x, y) && _world.TreeMarkAt(x, y) == 0) Mark("Plantar uma árvore", ZoneKind.Plant);
+            return tasks;
+        }
+        if (tasks.Count == 0) return tasks;
+        if (_world.AreaAt(x, y) is { } area && area.Owner == _me && World.TradeOf(area.Kind) is { } trade && chosen.Exists(u => u.Job == trade)) tasks.Add(("Trabalhar nesta área", false, () => Do(new RtsCommand(CommandKind.Order, SelectedIds, x, y))));
+        else if (node == NodeKind.None && _world.PileAt(x, y) == 0) tasks.Add(("Andar até aqui", false, () => Do(new RtsCommand(CommandKind.Order, SelectedIds, x, y))));
+        return tasks;
+    }
+
+    /// <summary>Os escolhidos ou, sem ninguém selecionado, o mais próximo, de preferência quem tem a profissão ou está à toa.</summary>
+    private int[] HelpersFor(int x, int y, Duty duty) => _map.Selected.Count > 0 ? SelectedIds :
+        [.. _world.Units.Where(u => u.Owner == _me && u is { Boat: 0, Bleed: 0, Drafted: false, Order: not (Order.Build or Order.Leave or Order.Flee or Order.Fight or Order.Treat or Order.Capture or Order.Board) })
+            .OrderBy(u => (u.Child ? 100_000 : 0) + (u.Job == duty ? 0 : u.Loafing ? 100 : u.Job == Duty.Guard ? 900 : 300) + PathFinder.Distance(u.X - x, u.Y - y)).Take(1).Select(u => u.Id)];
+
+    /// <summary>Menu no ponteiro, com a primeira opção já embaixo dele.</summary>
+    private void PickHere(params (string Name, bool On, Action Run)[] options)
+    {
+        var at = _map.PointToClient(Cursor.Position);
+        Pick(_map, new Rectangle(at.X - LogicalToDeviceUnits(12), at.Y - LogicalToDeviceUnits(12), 0, 0), ToolStripDropDownDirection.BelowRight, options);
     }
 
     private void Attack(int[] who, int target, int owner, WarAim aim)
@@ -697,17 +754,20 @@ internal sealed class VillageForm : GuardedForm
     {
         if (a is { Kind: AnimalKind.Horse, Dead: false, Adult: true, Task: not AnimalTask.Hunt } && a.Owner == _me) { Do(new RtsCommand(CommandKind.Mount, SelectedIds, Arg: a.Id)); return; }
         if (_map.Troops && !a.Fierce) { OnCommand(a.X, a.Y); return; } // em combate, não se lida com o gado
+        if (a is { Owner: < 0, Fierce: false, Dead: false, LedBy: 0 })
+        {
+            void Go(AnimalTask task) => Do(new RtsCommand(CommandKind.Animal, HelpersFor(a.X, a.Y, task == AnimalTask.Hunt ? Duty.Hunt : Duty.Animals), (int)task, Arg: a.Id));
+            PickHere(("Capturar", a.Task == AnimalTask.Capture, () => Go(AnimalTask.Capture)), ("Caçar", a.Task == AnimalTask.Hunt, () => Go(AnimalTask.Hunt)));
+            return;
+        }
+        if (_map.Selected.Count == 0) return;
         Do(new RtsCommand(CommandKind.Animal, SelectedIds, Arg: a.Id,
         X: (int)(a.Task == AnimalTask.Hunt || a.Dead || a.Fierce ? AnimalTask.Hunt : a.Owner == _me && (a.Ready || _world.IsKept(a)) ? AnimalTask.None : AnimalTask.Capture)));
     }
 
     private void OnPlaced(BuildingKind kind, int x, int y, bool more)
     {
-        var builders = SelectedIds;
-        // Sem ninguém selecionado, vai o mais próximo, de preferência um construtor ou alguém à toa.
-        if (builders.Length == 0)
-            builders = [.. _world.Units.Where(u => u.Owner == _me && u is { Boat: 0, Bleed: 0, Order: not (Order.Build or Order.Leave or Order.Flee or Order.Fight or Order.Treat or Order.Capture or Order.Board) })
-                .OrderBy(u => (u.Child ? 100_000 : 0) + (u.Job == Duty.Build ? 0 : u.Loafing ? 100 : u.Job == Duty.Guard ? 900 : 300) + PathFinder.Distance(u.X - x, u.Y - y)).Take(1).Select(u => u.Id)];
+        var builders = HelpersFor(x, y, Duty.Build);
         Do(new RtsCommand(CommandKind.Place, builders, x, y, (int)kind));
         if (more && !_world.Players[_me].CanPay(Rules.Of(kind).Cost)) _map.StartPlacing(null);
     }
@@ -903,12 +963,14 @@ internal sealed class VillageForm : GuardedForm
     }
 
     /// <summary>Menu ao lado do botão apertado. Com Shift, continua aberto para escolher mais.</summary>
-    private void Pick(Control where, Rectangle button, params (string Name, bool On, Action Run)[] options)
+    private void Pick(Control where, Rectangle button, params (string Name, bool On, Action Run)[] options) => Pick(where, button, ToolStripDropDownDirection.AboveRight, options);
+
+    private void Pick(Control where, Rectangle button, ToolStripDropDownDirection side, (string Name, bool On, Action Run)[] options)
     {
         while (_menu.Items.Count > 0) _menu.Items[0].Dispose();
         foreach (var (name, on, run) in options) _menu.Items.Add(new ToolStripMenuItem(name, null, (_, _) => { run(); _moved = true; ShowPanels(); }) { Checked = on });
         _held.Clear();
-        _menu.Show(where, button.Location, ToolStripDropDownDirection.AboveRight);
+        _menu.Show(where, button.Location, side);
     }
 
     /// <summary>Quem está dentro da casa. Com Shift, junta à seleção e o menu continua aberto.</summary>
@@ -1319,7 +1381,7 @@ internal sealed class VillageForm : GuardedForm
                 }, Icon: IconOf(GameIcon.Scroll)),
                 new("Símbolo", $"{faith.Symbol + 1}/{Beliefs.Symbols}", "", locked, () => Look(faith.Symbol + 1, faith.Color), () => Look(faith.Symbol - 1, faith.Color), Emblem(faith)),
                 new("Cor", $"{faith.Color + 1}/{Beliefs.Colors}", "", locked, () => Look(faith.Symbol, faith.Color + 1), () => Look(faith.Symbol, faith.Color - 1), Emblem(faith)),
-                new("Presságio", Beliefs.Omens[faith.Omen] + " ▾", "Avisa quando uma onça ronda alguém.", locked, () =>
+                new("Presságio", Beliefs.Omens[faith.Omen] + " ▾", "Avisa quando alguém corre perigo.", locked, () =>
                 {
                     if (locked is not null) { Tell(locked); return; }
                     Pick(_panel, _panel.Pressed, [.. Beliefs.Omens.Select((name, i) => (name, i == faith.Omen, (Action)(() => Look(faith.Symbol, faith.Color, omen: i))))]);
@@ -1598,8 +1660,8 @@ internal sealed class VillageForm : GuardedForm
     {
         var before = _paused;
         _paused = true;
-        Dialogs.Notice(this, "MAPA\nBotão esquerdo: escolher (arraste para vários, dois cliques para todos na tela)\nBotão direito: coletar, construir, andar, embarcar, montar ou atacar\nArrastar com o botão direito ou do meio, WASD, setas ou borda da tela: mover a câmera\nRoda: aproximar   ·   Alt: ver o que há ali e o solo\n\n" +
-            "COLONOS\nCom profissão, cada um trabalha sozinho no que estiver mais perto. ★ a ★★★: prática\nBotão direito em uma área: trabalhar nela. Com guardas: vigiar aquele ponto\nNovos colonos: clique no centro da vila ou em uma cabana\nAmpulheta: à toa. Clique na casa para ver quem está dentro\n\n" +
+        Dialogs.Notice(this, "MAPA\nBotão esquerdo: escolher (arraste para vários, dois cliques para todos na tela)\nBotão direito: construir, andar, embarcar, montar ou atacar. Em árvores, pedras, plantações e animais, abre as tarefas dali\nSem ninguém escolhido, vai quem estiver mais perto\nArrastar com o botão direito ou do meio, WASD, setas ou borda da tela: mover a câmera\nRoda: aproximar   ·   Alt: ver o que há ali e o solo\n\n" +
+            "COLONOS\nCom profissão, cada um trabalha sozinho no que estiver mais perto. ★ a ★★★: prática\nBotão direito em uma área: trabalhar nela. Com guardas: vigiar aquele ponto\nNovos colonos: clique no centro da vila ou em uma cabana\nAmpulheta: à toa. Clique na casa para ver quem está dentro\nA madeira só vem quando a árvore cai. O que sobra fica no chão até alguém buscar\n\n" +
             "ÁREAS (clique em uma para mudar)\nPreferida: vem primeiro\nImportante: saem só para obras ou, os guardas, em um ataque\nExclusiva: nunca saem, nem para fugir\n\n" +
             "PERIGO\n!: fugindo ou lutando. Gota: sangrando muito, precisa de cuidado\nOnças caçam animais e, famintas, gente. À noite, longe da luz, ousam mais\nAdultos juntos revidam juntos. Guardas espantam onças, mas às vezes elas se irritam\nAtaques são avisados antes e crescem com a vila\n\n" +
             "SATISFAÇÃO (rosto na barra de cima)\nAbaixo de 35% o trabalho fica mais lento; abaixo de 15% só se cuida da comida\nRei ou rainha: clique no centro da vila\n\n" +

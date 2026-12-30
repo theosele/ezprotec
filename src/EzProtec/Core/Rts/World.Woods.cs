@@ -38,7 +38,8 @@ public sealed partial class World
         return found ? null : plant ? "Só em solo livre, comum ou fértil." : "Nenhuma árvore aí.";
     }
 
-    private bool CanPlant(int tile) => _kinds[tile] == NodeKind.None && _ground[tile] <= Ground.Fertile && CanRegrow(tile);
+    private bool CanPlant(int tile) => _kinds[tile] == NodeKind.None && _ground[tile] <= Ground.Fertile && CanRegrow(tile) && !_piles.ContainsKey(tile);
+    public bool CanPlantAt(int x, int y) => Inside(x, y) && CanPlant(At(x, y));
 
     private void EraseTreeMarks(int player, int x1, int y1, int x2, int y2)
     {
@@ -53,6 +54,7 @@ public sealed partial class World
         _remade.Add(tile);
         _changed.Remove(tile);
         _treeMarks.Remove(tile);
+        _cuts.Remove(tile);
         // Uma muda bem cuidada leva metade do tempo.
         if (kind != NodeKind.None) _changed[tile] = Time + RegrowTicks(kind) / 2;
         MapVersion++;
@@ -68,6 +70,7 @@ public sealed partial class World
         Dictionary<int, bool> bare = [];
         foreach (var tile in _stumps.Order().ToArray())
         {
+            if (_piles.ContainsKey(tile)) continue; // espera levarem a madeira
             if (_kinds[tile] != NodeKind.None || !CanPlant(tile) && FindArea(_area[tile]) is null) { _stumps.Remove(tile); continue; }
             if (FindArea(_area[tile]) is not { Kind: ZoneKind.Chop } area)
             {

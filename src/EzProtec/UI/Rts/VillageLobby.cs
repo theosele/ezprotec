@@ -57,8 +57,7 @@ internal sealed class VillageLobby(ChatStore store, ChatNode node)
             var about = here ? shown!.Roster.Count > 1 ? $"{shown.Roster.Count} no jogo" : "Aberto aqui" : _open.TryGetValue(card.Id, out var live) ? $"{store.NameOf(live.Host)} está jogando" : $"Dia {card.Time / World.DayTicks + 1}";
             list.Add(new Realm(card.Id, "Com " + (who != "" ? who : Names(card.Invited) is { Length: > 0 } waiting ? waiting + " (convite)" : "amigos"), about, false, _open.ContainsKey(card.Id), here));
         }
-        // Com mundos na lista, a vila só deste computador também precisa de um lugar.
-        if (list.Exists(r => !r.Invited) && HasSolo) list.Add(new Realm("", "Só você", "", false, false, shown is not null && shown.Planet is { } planet && !IsForFriends(planet)));
+        if (HasSolo) list.Add(new Realm("", "Só você", "", false, false, shown is not null && shown.Planet is { } planet && !IsForFriends(planet)));
         return list;
     }
 
@@ -130,6 +129,14 @@ internal sealed class VillageLobby(ChatStore store, ChatNode node)
         store.SaveVillage(planet.Save(), friends ? planet.Id : "");
         if (moving && SoloId() == planet.Id) store.RemoveSoloVillage();
         store.VillageLast = friends ? planet.Id : "";
+        _saved = null;
+        Changed?.Invoke();
+    }
+
+    /// <summary>Só este computador esquece o mundo: os amigos continuam com a cópia deles.</summary>
+    public void Delete(string id)
+    {
+        store.DeleteVillage(id);
         _saved = null;
         Changed?.Invoke();
     }

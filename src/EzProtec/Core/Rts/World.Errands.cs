@@ -46,6 +46,7 @@ public sealed partial class World
             Start(u, Duty.Hunt, best);
             return true;
         }
+        if (errand == Errand.Wood && !IsFull(u.Owner, Resource.Wood) && FindPile(u) is >= 0 and var pile) { Take(u, Duty.Chop, pile); return true; }
         for (var tile = 0; tile < Size * Size; tile++)
         {
             if (_amounts[tile] <= 0 || !Seeks(errand, _kinds[tile])) continue;

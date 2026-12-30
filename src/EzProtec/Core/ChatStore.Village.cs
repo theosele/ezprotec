@@ -51,6 +51,18 @@ public sealed partial class ChatStore
     /// <summary>A vila passou a ser um mundo com amigos: já está gravada no arquivo dele.</summary>
     public void RemoveSoloVillage() { lock (_gate) File.Delete(VillagePath("")); }
 
+    /// <summary>Apaga o mundo e as cópias dele, de vez.</summary>
+    public void DeleteVillage(string world)
+    {
+        lock (_gate)
+        {
+            var path = VillagePath(world);
+            File.Delete(path);
+            foreach (var copy in Directory.GetFiles(_dir, Path.GetFileName(path) + ".*")) File.Delete(copy);
+            if (world != "" && _state.VillageLast == world) { _state.VillageLast = ""; SaveState(); }
+        }
+    }
+
     /// <summary>Mundos com amigos guardados aqui. Os que não abrem ficam de fora.</summary>
     public List<PlanetCard> SharedVillages()
     {

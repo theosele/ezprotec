@@ -253,7 +253,7 @@ internal sealed record PlanetEvent(PlanetEventKind Kind, string Key, int X = 0, 
         var (key, x, y, text) = (Planet.ReadKey(r), World.Range(r.ReadSByte(), -Planet.ReachX, Planet.ReachX), World.Range(r.ReadSByte(), -Planet.ReachY, Planet.ReachY), r.ReadString());
         World.Check(text.Length <= 64);
         if (kind != PlanetEventKind.Order) return new PlanetEvent(kind, key, x, y, null, text);
-        var c = new RtsCommand((CommandKind)World.Range(r.ReadByte(), 0, (int)CommandKind.Answer), null, r.ReadInt32(), r.ReadInt32(), r.ReadInt32(), r.ReadInt32(), r.ReadInt32(),
+        var c = new RtsCommand((CommandKind)World.Range(r.ReadByte(), 0, (int)CommandKind.Task), null, r.ReadInt32(), r.ReadInt32(), r.ReadInt32(), r.ReadInt32(), r.ReadInt32(),
             Level: (AreaLevel)World.Range(r.ReadByte(), 0, (int)AreaLevel.Exclusive), Replant: (Replant)World.Range(r.ReadByte(), 0, (int)Replant.Never));
         int[]? List() { var n = World.Range(r.ReadInt16(), -1, 256); if (n < 0) return null; var list = new int[n]; for (var i = 0; i < n; i++) list[i] = r.ReadInt32(); return list; }
         c = c with { Units = List(), Cargo = List() };
@@ -302,7 +302,7 @@ public sealed partial class World
     /// <summary>O que basta para perceber que duas cópias da região ficaram diferentes.</summary>
     internal void AddTo(Action<int> add)
     {
-        add(Time); add(_nextId); add(_changed.Count);
+        add(Time); add(_nextId); add(_changed.Count); add(_piles.Values.Sum(p => p.Amount)); add(_cuts.Values.Sum());
         foreach (var p in Players) { foreach (var n in p.Stock) add(n); foreach (var until in p.War) add(until); add(p.Known); add(p.Mood); add(p.Faith.Parts); }
         foreach (var u in Units) { add(u.Id); add(At(u.X, u.Y) * 32 + u.Step); add((int)u.Order); add(u.Target); add(u.Health * 1000 + u.Amount); add(u.Hunger * 2 + (u.Drafted ? 1 : 0)); }
         foreach (var a in Animals) { add(a.Id); add(At(a.X, a.Y)); add(a.Health * 1000 + a.Product); }

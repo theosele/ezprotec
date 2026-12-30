@@ -56,6 +56,8 @@ O estoque tem limite, que cresce com depósitos. Em Ações, Limpar corta árvor
 O dia dura 8 minutos, 2 deles de noite. No escuro se trabalha menos e as onças ousam mais; tochas iluminam em volta, e a fé cresce mais rápido. Às vezes a vila é atacada, sempre com aviso, ou alguém pede para morar nela. Feridas podem sangrar, e as graves precisam de cuidado logo. Um objetivo por vez aparece no canto e pode ser dispensado. A bancada faz clavas e facas de pedra, que guardas e caçadores pegam sozinhos.
 O rosto na barra de cima mostra a satisfação da vila, que vem de comida, moradia, festas, fé e de um rei ou rainha: baixa, o trabalho fica lento e pode parar.
 
+O botão direito em uma árvore, pedra, plantação ou animal abre as tarefas dali, inclusive a de fazer só aquela. A madeira só vem quando a árvore cai, e o que ninguém consegue carregar espera no chão. Mundos salvos são apagados na lixeira da aba Jogos, só neste computador.
+
 Trocas e guerras com amigos acontecem onde os dois têm gente: mande uma expedição e clique no centro ou no acampamento do outro. A tecla **R** põe os escolhidos em combate: o botão direito ataca, saqueia ou anda,
 e arrastar com ele forma uma fila. Parados, atacam só inimigos em guerra que entrem no alcance; os inimigos têm um círculo vermelho. Torres e barricadas defendem. Vila nova fica protegida por 15 minutos, e a de quem está fora do jogo não pode ser atacada.
 Ao criar o mundo, escolha **Livre** ou **Um só deus**: neste, uma vila sem templos e sem defensores pode ser convertida, passa a seguir o deus de quem converteu e continua jogando; vence quem tiver todas.

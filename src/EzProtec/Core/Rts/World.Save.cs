@@ -5,7 +5,7 @@ namespace EzProtec.Core.Rts;
 
 public sealed partial class World
 {
-    public const byte FormatVersion = 16;
+    public const byte FormatVersion = 17;
 
     /// <summary>
     /// O estado completo, pequeno: o mapa sai da seed e aqui vai só o que mudou.
@@ -97,6 +97,7 @@ public sealed partial class World
         foreach (var (tile, until) in _blood) { w.Write((ushort)tile); w.Write(until); }
         w.Write(_nextEvent); w.Write(_metMadman);
         WriteWar(w);
+        WritePiles(w);
         w.Flush();
         return stream.ToArray();
     }
@@ -110,7 +111,7 @@ public sealed partial class World
         {
             using var r = new BinaryReader(new MemoryStream(data), Encoding.UTF8);
             var version = r.ReadByte();
-            Check(version is 15 or FormatVersion);
+            Check(version is 15 or 16 or FormatVersion);
             var realm = r.ReadUInt32();
             var (regionX, regionY) = (Range(r.ReadInt16(), -MaxRegion, MaxRegion), Range(r.ReadInt16(), -MaxRegion, MaxRegion));
             var world = new World(realm, regionX, regionY, (WorldKind)Range(r.ReadByte(), 0, (int)WorldKind.Oceans), (Difficulty)Range(r.ReadByte(), 0, (int)Difficulty.Hard)) { Time = Range(r.ReadInt32(), 0, int.MaxValue) };
@@ -274,6 +275,7 @@ public sealed partial class World
             for (var n = Range(r.ReadInt16(), 0, MaxBlood); n > 0; n--) world._blood[Range(r.ReadUInt16(), 0, Size * Size - 1)] = r.ReadInt32();
             (world._nextEvent, world._metMadman) = (r.ReadInt32(), r.ReadBoolean());
             if (version > 15) world.ReadWar(r);
+            if (version > 16) world.ReadPiles(r);
             for (var i = 0; i < world.Players.Count; i++) Check(world.HomeOf(i) is not null || !world.Units.Exists(u => u.Owner == i));
             world.Recount();
             world.CheckPens();

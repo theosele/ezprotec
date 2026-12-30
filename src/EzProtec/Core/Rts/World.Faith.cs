@@ -182,13 +182,17 @@ public sealed partial class World
         Notices.Add((player, "Dia de descanso."));
     }
 
-    /// <summary>Pessoas da vila que uma onça está rondando, antes do aviso. Só quem tem fé vê; com profeta, vê de mais longe.</summary>
+    /// <summary>Pessoas da vila em perigo, antes do aviso: na mira de alguém de outra vila ou de uma fera, saqueador ou maluco. Só quem tem fé vê; com profeta, vê as feras de mais longe.</summary>
     public IEnumerable<Unit> Omens(int player)
     {
         var faith = Players[player].Faith;
         if (faith.Level == 0) yield break;
+        HashSet<int> seen = [];
         foreach (var a in Animals)
-            if (a is { Kind: AnimalKind.Jaguar, Dead: false, Prey: not 0 } && Units.Find(u => u.Id == a.Prey) is { } u && u.Owner == player && PathFinder.Distance(u.X - a.X, u.Y - a.Y) < (faith.Prophet ? 800 : 400)) yield return u;
+            if (a is { Fierce: true, Dead: false, Prey: not 0 } && Units.Find(u => u.Id == a.Prey) is { } u && u.Owner == player && PathFinder.Distance(u.X - a.X, u.Y - a.Y) < (faith.Prophet ? 800 : 400) && seen.Add(u.Id)) yield return u;
+        // De outra vila, basta terem escolhido o alvo, por mais longe que estejam.
+        foreach (var foe in Units)
+            if (foe.Order == Order.Attack && foe.Owner != player && Units.Find(u => u.Id == foe.Target) is { } u && u.Owner == player && seen.Add(u.Id)) yield return u;
     }
 
     // ---------- Milagres ----------

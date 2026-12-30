@@ -81,6 +81,7 @@ internal sealed partial class MainForm : GuardedForm, IThemed
         _games.FriendsRequested += () => { if (Village is { Visible: true } open) { open.Activate(); open.InviteFriends(); } else if (Village is { } hidden) { hidden.Return(); hidden.InviteFriends(); } else OpenVillage(true); };
         _games.RealmRequested += id => { if (Village is { } open && _worlds.List(open.Game).Exists(r => r.Id == id && r.Here)) open.Return(); else OpenWorld(id); };
         _games.RealmRefused += id => _worlds.Refuse(id);
+        _games.RealmDeleted += DeleteWorld;
         _games.ViewChosen += view => { if (Village is { } open) open.SetView(view); else _store.VillageView = view; FillGames(); };
         _games.FadeChosen += percent => { if (Village is { } open) open.SetFade(percent); else _store.VillageFade = percent; };
         _games.PongRequested += id => { _pong.Request(id); FillGames(); };
@@ -751,6 +752,17 @@ internal sealed partial class MainForm : GuardedForm, IThemed
         {
             Dialogs.Notice(this, "Este mundo não pôde ser aberto agora. Ele não foi alterado.\n\nDetalhe: " + e.Message);
         }
+    }
+
+    private void DeleteWorld(string id)
+    {
+        if (_worlds.List(Village?.Game).Find(r => r.Id == id) is not { Here: false, Live: false } realm) return;
+        if (!Dialogs.Confirm(this, $"Apagar o mundo \"{realm.Who}\"? Não dá para desfazer." + (id == "" ? "" : " Os amigos continuam com a cópia deles."), "Apagar")) return;
+        // Enquanto a pergunta estava aberta, o mundo pode ter sido aberto.
+        if (_worlds.List(Village?.Game).Find(r => r.Id == id) is not { Here: false, Live: false }) return;
+        try { _worlds.Delete(id); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Dialogs.Notice(this, "O mundo não pôde ser apagado agora.\n\nDetalhe: " + e.Message); }
+        FillGames();
     }
 
     private void ShowVillage(Func<Rts.VillageForm> make)

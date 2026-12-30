@@ -40,13 +40,14 @@ public sealed partial class World
     {
         if (u.Order is not (Order.Gather or Order.Tend) || u.Target < 0) return;
         var zone = u.Order == Order.Tend ? ZoneKind.Grow : u.Wants switch { NodeKind.Berry => ZoneKind.Fruit, NodeKind.Fish => ZoneKind.Fish, NodeKind.Stone or NodeKind.Metal => ZoneKind.Mine, _ => ZoneKind.Chop };
+        if (u.Single) { tiles.Add(u.Target); return; }
         int cx = u.Target % Size, cy = u.Target / Size;
         List<(int Distance, int Tile)> found = [];
         for (var y = Math.Max(0, cy - NearbyRange); y <= Math.Min(Size - 1, cy + NearbyRange); y++)
             for (var x = Math.Max(0, cx - NearbyRange); x <= Math.Min(Size - 1, cx + NearbyRange); x++)
             {
                 var tile = At(x, y);
-                if (u.Order == Order.Tend ? _crops.TryGetValue(tile, out var ripe) && ripe > Time : u.Wants == NodeKind.None || Rules.Job(NodeAt(tile)) != u.Wants) continue;
+                if (u.Order == Order.Tend ? _crops.TryGetValue(tile, out var ripe) && ripe > Time : u.Wants == NodeKind.None || Rules.Job(NodeAt(tile)) != u.Wants && !(u.Wants == NodeKind.Tree && HasPile(tile, u.Owner))) continue;
                 if ((u.Auto || u.Order == Order.Tend) && _zone[tile] != (u.Owner << 3 | (int)zone) && _zone[u.Target] == (u.Owner << 3 | (int)zone)) continue;
                 if (tile == u.Target || (u.Boat != 0 ? _ground[tile] >= Ground.Shallow : Approachable(tile))) found.Add((tile == u.Target ? -1 : PathFinder.Distance(x - cx, y - cy), tile));
             }

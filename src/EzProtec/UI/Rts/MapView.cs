@@ -29,9 +29,9 @@ internal sealed class MapView : Control
     /// <summary>A cor de cada jogador da região: a mesma em todas.</summary>
     public int[] Colors = [0];
     public int Me;
-    /// <summary>Transparência de tudo, de 0 a <see cref="MaxFade"/>: além disso o jogo sumiria.</summary>
+    /// <summary>Transparência de tudo, de 0 a <see cref="MaxFade"/>.</summary>
     public int Fade;
-    public const int MaxFade = 85;
+    public const int MaxFade = 99;
     private bool _solid;
     /// <summary>Em janela ou tela cheia: o chão é desenhado por inteiro, sem print nem transparência.</summary>
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
@@ -376,6 +376,7 @@ internal sealed class MapView : Control
                 };
                 if (World.HasBlood && World.BloodAt(x, y) is > 0 and var blood) Add(1, _sprites.Stain(blood, look), x * tw, y * th);
                 if (World.HasTreeMarks && World.TreeMarkAt(x, y) is > 0 and var mark) Add((y + 1) * th + 2 * Zoom, _sprites.TreeMark(mark == 2), x * tw, y * th);
+                if (World.PileAt(x, y) is > 0 and var logs) Add((y + 1) * th - 4 * Zoom, _sprites.Logs[logs > 15 ? 1 : 0], x * tw, y * th);
                 if (World.CropAt(x, y) is >= 0 and var stage) Add(0, _sprites.CropOf(stage), x * tw, y * th);
                 if (sprite is null && World.SproutAt(x, y) != NodeKind.None) sprite = _sprites.Sprouts[0];
                 if (sprite is null) continue;
@@ -444,19 +445,20 @@ internal sealed class MapView : Control
             if (u.Inside) continue;
             if (Math.Max(u.X, u.FromX) < left || Math.Min(u.X, u.FromX) > right || Math.Max(u.Y, u.FromY) < top || Math.Min(u.Y, u.FromY) > bottom) continue;
             var (x, y) = PlaceOf(u, between);
-            if (World.IsEnemy(Me, u)) Add(y + th - 1, _sprites.FoeRing, x, y);
-            else if (Selected.Contains(u.Id)) Add(y + th - 1, _sprites.Ring, x, y);
-            else if (u.Drafted && u.Owner == Me) Add(y + th - 1, _sprites.TroopRing, x, y);
-            if (u.Mounted) Add(y + th, _sprites.AnimalOf(AnimalKind.Horse, true, u.Walking ? 1 + World.Time / 2 % 2 : 0, FacesLeft(u), false), x, y, 1);
-            Add(y + th, _sprites.Villager(Colors[u.Owner], World.PersonOf(u), u.Mounted && !u.Working ? SpriteSet.Pose.Stand : PoseOf(u), FacesLeft(u), u.Child, ToolOf(u), TipOf(u)), x, u.Mounted ? y - 6 * Zoom : y, u.Mounted ? 0 : 1);
-            if (World.IsWading(u)) Add(y + th, _sprites.Ripple, x, y, 2);
-            if (u.Boat != 0) Add(y + th, _sprites.BoatOf(FacesLeft(u)), x, y + 5 * Zoom, 2); // por cima das pernas
-            if (u.Prophet) Add(y + th, _sprites.EmblemOf(World.Players[u.Owner].Faith.Symbol, World.Players[u.Owner].Faith.Color), x + 4 * Zoom, y - (u.Mounted ? 20 : 15) * Zoom, 1);
-            if (u.Ruler) Add(y + th, _sprites.Crown, x + 4 * Zoom, y - ((u.Mounted ? 19 : 14) + (u.Prophet ? 8 : 0)) * Zoom, 1);
-            if (World.InDanger(u)) Add(y + th, _sprites.Alarm, x, y, 1);
-            else if (u.Gushing) Add(y + th, _sprites.Drop, x, y, 1);
-            else if (u.Hungry && u.Owner == Me) Add(y + th, _sprites.Hungry, x, y, 1);
-            else if (u.Loafing && u.Owner == Me && !u.Holding && !World.Resting(Me)) Add(y + th, _sprites.Waiting, x, y, 1);
+            var foot = FootOf(u, y + th);
+            if (World.IsEnemy(Me, u)) Add(foot - 1, _sprites.FoeRing, x, y);
+            else if (Selected.Contains(u.Id)) Add(foot - 1, _sprites.Ring, x, y);
+            else if (u.Drafted && u.Owner == Me) Add(foot - 1, _sprites.TroopRing, x, y);
+            if (u.Mounted) Add(foot, _sprites.AnimalOf(AnimalKind.Horse, true, u.Walking ? 1 + World.Time / 2 % 2 : 0, FacesLeft(u), false), x, y, 1);
+            Add(foot, _sprites.Villager(Colors[u.Owner], World.PersonOf(u), u.Mounted && !u.Working ? SpriteSet.Pose.Stand : PoseOf(u), FacesLeft(u), u.Child, ToolOf(u), TipOf(u)), x, u.Mounted ? y - 6 * Zoom : y, u.Mounted ? 0 : 1);
+            if (World.IsWading(u)) Add(foot, _sprites.Ripple, x, y, 2);
+            if (u.Boat != 0) Add(foot, _sprites.BoatOf(FacesLeft(u)), x, y + 5 * Zoom, 2); // por cima das pernas
+            if (u.Prophet) Add(foot, _sprites.EmblemOf(World.Players[u.Owner].Faith.Symbol, World.Players[u.Owner].Faith.Color), x + 4 * Zoom, y - (u.Mounted ? 20 : 15) * Zoom, 1);
+            if (u.Ruler) Add(foot, _sprites.Crown, x + 4 * Zoom, y - ((u.Mounted ? 19 : 14) + (u.Prophet ? 8 : 0)) * Zoom, 1);
+            if (World.InDanger(u)) Add(foot, _sprites.Alarm, x, y, 1);
+            else if (u.Gushing) Add(foot, _sprites.Drop, x, y, 1);
+            else if (u.Hungry && u.Owner == Me) Add(foot, _sprites.Hungry, x, y, 1);
+            else if (u.Loafing && u.Owner == Me && !u.Holding && !World.Resting(Me)) Add(foot, _sprites.Waiting, x, y, 1);
         }
         _pieces.Sort(static (a, b) => a.Order.CompareTo(b.Order));
 
@@ -515,9 +517,19 @@ internal sealed class MapView : Control
     private (int X, int Y) PlaceOf(Unit u, float between)
     {
         var part = u.Walking ? Math.Min(1, (u.Step + between) / u.StepLength) : 1;
-        var x = (u.FromX + (u.X - u.FromX) * part) * SpriteSet.TileWidth + u.Id * 5 % 7 - 3;
+        // Entre duas casas, anda pela emenda delas.
+        float from = World.LeanAt(u.FromX, u.FromY), lean = (from + (World.LeanAt(u.X, u.Y) - from) * part) * 7;
+        var x = (u.FromX + (u.X - u.FromX) * part) * SpriteSet.TileWidth + lean + (u.Id * 5 % 7 - 3) * (1 - Math.Abs(lean) / 7);
         var y = (u.FromY + (u.Y - u.FromY) * part) * SpriteSet.TileHeight + u.Id * 3 % 5 - 2;
         return ((int)(x * Zoom), (int)(y * Zoom));
+    }
+
+    /// <summary>Quem passa rente a uma construção aparece na frente dela.</summary>
+    private int FootOf(Unit u, int foot)
+    {
+        foreach (var (x, y) in ((int, int)[])[(u.X, u.Y), (u.FromX, u.FromY)])
+            if (World.LeanAt(x, y) != 0 && World.BuildingAt(x, y) is { } b) foot = Math.Max(foot, (b.Y + b.Spec.Size) * SpriteSet.TileHeight * Zoom + 1);
+        return foot;
     }
 
     private (int X, int Y) PlaceOf(Animal a, float between)
@@ -845,7 +857,7 @@ internal sealed class MapView : Control
         if (HasTool) DropTool();
         else if (_press is not null) return;
         else if (Troops && UnitAt(at) is { } foe && foe.Owner != Me) FoeCommanded?.Invoke(foe);
-        else if (Selected.Count > 0 && AnimalAt(at) is { } animal) AnimalCommanded?.Invoke(animal);
+        else if ((Selected.Count > 0 || SelectedBuilding == 0) && AnimalAt(at) is { } animal) AnimalCommanded?.Invoke(animal);
         else if (TargetAt(at) is var (x, y) && World.Inside(x, y)) Commanded?.Invoke(x, y);
     }
 
@@ -914,7 +926,7 @@ internal sealed class MapView : Control
     private (int X, int Y) TargetAt(Point p)
     {
         var (x, y) = TileAt(p);
-        if (!World.Inside(x, y) || World.NodeAt(x, y) != NodeKind.None || World.BuildingAt(x, y) is not null) return (x, y);
+        if (!World.Inside(x, y) || World.NodeAt(x, y) != NodeKind.None || World.PileAt(x, y) > 0 || World.BuildingAt(x, y) is not null) return (x, y);
         if (World.Inside(x, y + 1) && World.NodeAt(x, y + 1) is NodeKind.Tree or NodeKind.Fruit) return (x, y + 1); // clicou na copa
         return BuildingUnder(p) is not null ? (x, y + 1) : (x, y);
     }

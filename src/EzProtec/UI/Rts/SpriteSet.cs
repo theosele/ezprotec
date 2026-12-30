@@ -18,7 +18,7 @@ internal sealed partial class SpriteSet
     ];
 
     public readonly int Scale;
-    public readonly Sprite[] Trees, Sprouts, Berries, Stones, Metals, Fire, Tufts, Fruits, Fish;
+    public readonly Sprite[] Trees, Sprouts, Berries, Stones, Metals, Fire, Tufts, Fruits, Fish, Logs;
     private readonly Sprite[] _soils, _water, _bases = [], _fringes = [];
     /// <summary>Paredes quebradas dos assentamentos abandonados.</summary>
     public readonly Sprite[] Ruins;
@@ -39,6 +39,7 @@ internal sealed partial class SpriteSet
         Sprite[] Big(params Sprite[] sprites) => [.. sprites.Select(s => s.Enlarge(scale))];
         Trees = Big(Oak(0), Pine(0), Oak(1), Pine(1));
         Sprouts = Big(Sprout());
+        Logs = Big(LogPile(1), LogPile(3));
         Berries = Big(BerryBush(true));
         Bush = BerryBush(false).Enlarge(scale);
         Stones = Big(Rocks(0, false), Rocks(1, false));
@@ -165,6 +166,18 @@ internal sealed partial class SpriteSet
         c.Taper(10, variant == 0 ? 1 : 3, 9, 0.6, 4.5, Tone);
         for (var x = 4; x < 17; x += 3) { c.Dot(x, 22, Needles[3]); c.Dot(x + 1, 15, Needles[3]); }
         return c.Outline().Shadow(10, 26.5, 7, 2.5).Done(2, 17);
+    }
+
+    /// <summary>Madeira cortada, à espera de alguém que a leve.</summary>
+    private static Sprite LogPile(int count)
+    {
+        var c = new PixelCanvas(16, 12);
+        foreach (var (x, y) in (((int, int)[])[(3, 7), (4, 4), (2, 5)])[..count])
+        {
+            c.Box(x, y, 9, 1, Wood[0]); c.Box(x, y + 1, 9, 1, Wood[1]); c.Box(x, y + 2, 9, 1, Wood[2]);
+            c.Box(x + 8, y, 2, 3, 0xD9B27C); c.Dot(x + 8, y + 1, 0xA87B48);
+        }
+        return c.Outline().Shadow(8, 10, 6, 1.5).Done();
     }
 
     private static Sprite Sprout()

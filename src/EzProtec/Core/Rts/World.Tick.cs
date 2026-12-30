@@ -27,7 +27,7 @@ public sealed partial class World
     {
         _regrown.Clear();
         foreach (var (tile, when) in _changed)
-            if (when > 0 && when <= Time && CanRegrow(tile) && !Units.Exists(u => u.Tile == tile || (u.Walking && At(u.FromX, u.FromY) == tile)) && !Animals.Exists(a => a.Tile == tile))
+            if (when > 0 && when <= Time && CanRegrow(tile) && !_piles.ContainsKey(tile) && !Units.Exists(u => u.Tile == tile || (u.Walking && At(u.FromX, u.FromY) == tile)) && !Animals.Exists(a => a.Tile == tile))
                 _regrown.Add(tile);
         if (_regrown.Count == 0) return;
         foreach (var tile in _regrown)
@@ -70,7 +70,7 @@ public sealed partial class World
             var next = u.Path[u.PathAt];
             _throughWoods = _throughWalls = u.Squeezing;
             _afloat = u.Boat != 0;
-            var open = CanWalk(next % Size, next / Size, u.Tile);
+            var open = CanWalk(next % Size, next / Size, u.Tile) || (next % Size == u.X || next / Size == u.Y) && CanBrush(u.Tile, next);
             _throughWoods = _throughWalls = _afloat = false;
             if (open) { StepTo(u, next); u.PathAt++; if (u.Boat != 0) Sail(u); if (u.Order == Order.Capture) Pull(u); return; }
             u.ClearPath(); // algo surgiu no caminho
@@ -209,15 +209,15 @@ public sealed partial class World
     {
         int count = 0, first = _paths.NewMark();
         for (var ty = y - 1; ty <= y + size; ty++)
-            for (var tx = x - 1; tx <= x + size; tx++) if (!Visit(tx, ty)) return false;
+            for (var tx = x - 1; tx <= x + size; tx++) if (!Visit(tx, ty, -1)) return false;
         for (var i = 0; i < count; i++)
             for (var side = 0; side < 4; side++)
-                if (!Visit(_ring[i] % Size + (side == 0 ? -1 : side == 1 ? 1 : 0), _ring[i] / Size + (side == 2 ? -1 : side == 3 ? 1 : 0))) return false;
+                if (!Visit(_ring[i] % Size + (side == 0 ? -1 : side == 1 ? 1 : 0), _ring[i] / Size + (side == 2 ? -1 : side == 3 ? 1 : 0), _ring[i])) return false;
         return true;
 
-        bool Visit(int tx, int ty)
+        bool Visit(int tx, int ty, int beside)
         {
-            if (!CanWalk(tx, ty) || !_paths.Mark(At(tx, ty), first)) return true;
+            if (!CanWalk(tx, ty) && !(beside >= 0 && Inside(tx, ty) && CanBrush(beside, At(tx, ty))) || !_paths.Mark(At(tx, ty), first)) return true;
             if (count == _ring.Length || At(tx, ty) == from) return false;
             _ring[count++] = At(tx, ty);
             return true;
@@ -237,16 +237,17 @@ public sealed partial class World
             _amounts[u.Target] = (short)(Rules.FullAmount(NodeKind.Tree) / 2);
             _treeMarks[u.Target] = mark;
         }
+        if (beside && u.Wants == NodeKind.Tree && (NodeAt(u.Target) == NodeKind.Tree || _piles.ContainsKey(u.Target))) { Chop(u); return; }
         if (beside && Rules.Job(NodeAt(u.Target)) == u.Wants && u.Wants != NodeKind.None)
         {
             Collect(u, u.Wants == NodeKind.Ruin ? RuinYield(u.Target) : Items.From(NodeAt(u.Target)), DutyOf(u) ?? Duty.Mine, Rules.GatherTicks(u.Wants), u.Target);
             return;
         }
         if (!beside && !u.Tried) { GoTo(u, new NearRect(tx, ty, 1, 1)); return; }
-        if (u.Auto) { Rest(u); return; }
+        if (u.Auto || u.Single) { Rest(u); return; }
         // Acabou, ou não dá para chegar nele: passa para o mais próximo do mesmo tipo.
         if (_paths.Spent >= SearchBudget) return;
-        var goal = new NearNode(this, u.Wants);
+        var goal = new NearNode(this, u.Wants, u.Owner);
         if (u.Wants != NodeKind.None && Route(u, ref goal, AutoGatherRange))
         {
             u.Target = goal.Found;
@@ -300,6 +301,7 @@ public sealed partial class World
     {
         _changed[tile] = 0;
         if (--_amounts[tile] > 0) return;
+        _cuts.Remove(tile);
         if (_treeMarks.ContainsKey(tile)) { Remake(tile, NodeKind.None); return; }
         if (_kinds[tile] == NodeKind.Tree && FindArea(_area[tile]) is { Kind: ZoneKind.Chop }) { Remake(tile, NodeKind.None); _stumps.Add(tile); return; }
         if (RegrowTicks(_kinds[tile]) is > 0 and var wait) _changed[tile] = Time + (_kinds[tile] == NodeKind.Fish ? wait * (4 + Math.Min(12, EmptyShoals(tile))) / 4 : wait);
@@ -379,7 +381,7 @@ public sealed partial class World
     /// <summary>Volta ao recurso que coletava por ordem, se houver; senão, fica livre e já procura o que fazer.</summary>
     private void Rest(Unit u)
     {
-        if (u.Wants != NodeKind.None && !u.Auto) { Give(u, Order.Gather, u.Tile); return; }
+        if (u.Wants != NodeKind.None && !u.Auto && !u.Single) { Give(u, Order.Gather, u.Tile); return; }
         Give(u, Order.Idle, -1);
         u.Wants = NodeKind.None;
         u.Auto = false;

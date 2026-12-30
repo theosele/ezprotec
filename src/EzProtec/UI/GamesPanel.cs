@@ -30,7 +30,7 @@ internal sealed class GamesPanel : ScrollView
     private int _fade, _over = -1, _cursor = -1;
 
     public event Action? BackRequested, VillageRequested, FriendsRequested;
-    public event Action<string>? RealmRequested, RealmRefused;
+    public event Action<string>? RealmRequested, RealmRefused, RealmDeleted;
     public event Action<GameView>? ViewChosen;
     public event Action<int>? FadeChosen;
     public event Action<string>? PongRequested;
@@ -96,9 +96,11 @@ internal sealed class GamesPanel : ScrollView
             var id = realm.Id;
             Button(new Rectangle(left + width - S(104), y + S(8), S(104), S(36)), realm.Here ? "Voltar" : realm.Invited ? "Aceitar" : realm.Live ? "Entrar" : "Abrir", realm.Invited || realm.Live && !realm.Here, () => RealmRequested?.Invoke(id));
             if (realm.Invited) Button(new Rectangle(left + width - S(204), y + S(8), S(94), S(36)), "Recusar", false, () => RealmRefused?.Invoke(id));
+            var removable = realm is { Invited: false, Live: false, Here: false };
+            if (removable) Bin(new Rectangle(left + width - S(146), y + S(8), S(36), S(36)), () => RealmDeleted?.Invoke(id));
             if (g is not null)
             {
-                var text = new Rectangle(left, y - Offset + S(6), width - (realm.Invited ? S(214) : S(114)), S(21));
+                var text = new Rectangle(left, y - Offset + S(6), width - (realm.Invited ? S(214) : removable ? S(156) : S(114)), S(21));
                 Theme.Write(g, realm.Who, Theme.Font(S(15)), text, Theme.Text);
                 Theme.Write(g, realm.About, Theme.Font(S(13)), text with { Y = text.Bottom, Height = S(19) }, realm.Invited || realm.Live ? Theme.Accent : Theme.Muted);
             }
@@ -178,6 +180,16 @@ internal sealed class GamesPanel : ScrollView
             var back = primary ? Theme.Accent : Theme.Field;
             Theme.Fill(g, r, r.Height / 2f, _over == _spots.Count - 1 ? Theme.Mix(back, primary ? Color.Black : Theme.Text, 0.08) : back);
             Theme.Write(g, text, Theme.Font(S(14), true), r, primary ? Theme.OnAccent : Theme.Text, TextFormatFlags.HorizontalCenter);
+            Focus(g, r);
+        }
+
+        void Bin(Rectangle place, Action run)
+        {
+            _spots.Add(new Spot(place, _ => run()));
+            if (g is null) return;
+            var r = place with { Y = place.Y - Offset };
+            if (_over == _spots.Count - 1) Theme.Fill(g, r, r.Height / 2f, Theme.Hover);
+            Theme.Glyph(g, Theme.Icons.Trash, r, S(16), Theme.Muted);
             Focus(g, r);
         }
 

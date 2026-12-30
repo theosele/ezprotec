@@ -68,9 +68,11 @@ internal sealed class SoilTip : HoverPanel
         {
             Title(node switch { NodeKind.Tree => "Árvore", NodeKind.Berry => "Frutas silvestres", NodeKind.Fruit => "Árvore frutífera", NodeKind.Stone => "Pedras", NodeKind.Metal => "Minério", NodeKind.Fish => "Cardume", _ => "Ruína" });
             rows.Add(new(node == NodeKind.Ruin ? "Recursos" : Rules.ResourceNames[(int)Rules.Yields(node)], amount.ToString()));
+            if (world.CutAt(x, y) is > 0 and var cut) rows.Add(new("Derrubada", $"{cut}%"));
         }
         else if (world.IsBareFruitTree(x, y)) Title("Árvore frutífera", "sem frutas");
         else if (world.SproutAt(x, y) != NodeKind.None) Title("Broto", "crescendo");
+        if (world.PileAt(x, y) is > 0 and var wood) { Title("No chão"); rows.Add(new(Rules.ResourceNames[(int)Resource.Wood], wood.ToString())); }
         if (world.BridgeAt(x, y) == 2) Title("Ponte");
         else if (world.FenceAt(x, y) == 2) Title("Cerca");
         if (world.BloodAt(x, y) > 0) Title("Sangue");
@@ -106,6 +108,7 @@ internal sealed class ItemList : HoverPanel
         if (rows.Count == 0) rows.Add(new("Nada guardado", "", true));
         var carried = world.Units.Where(u => u.Owner == me && u.Amount > 0 && (int)u.Carrying == resource).Sum(u => u.Amount);
         if (carried > 0) rows.Add(new("Com os colonos", carried.ToString(), true));
+        if (resource == (int)Resource.Wood && world.PiledBy(me) is > 0 and var piled) rows.Add(new("No chão", piled.ToString(), true));
         foreach (var (where, amount) in planet.Elsewhere(player.Key, world.RegionX, world.RegionY, resource)) rows.Add(new(where, amount.ToString(), true));
         Fill($"{Rules.ResourceNames[resource]}: {player.Stock[resource]}/{player.Space}", "", rows, 250);
     }

@@ -6,7 +6,7 @@ public enum NodeKind : byte { None, Tree, Berry, Stone, Metal, Fruit, Fish, Ruin
 public enum Ground : byte { Common, Fertile, Sand, Rock, Ford, Shallow, Deep }
 public enum Order : byte { Idle, Move, Gather, Tend, Build, Mine, Study, Fence, Capture, Hunt, Care, Board, Mount, Leave, Fight, Home, Plant, Flee, Stroll, Lounge, Treat, Clean, Craft, Attack, Plunder, Convert }
 public enum BuildingKind : byte { Center, Hut, Storage, House, Workshop, Mine, School, Dock, Camp, Shrine, Temple, Torch, Bench, Hall, Tower, Barricade }
-public enum CommandKind : byte { Order, Stop, Place, Train, CancelTrain, Rally, Demolish, Research, Work, Zone, Priority, Release, Animal, Mount, Dismount, Travel, Employ, Assign, AreaLevel, EraseArea, Rename, Miracle, Religion, Doctrine, Anoint, Replant, Welcome, SkipGoals, Forge, Errand, Crown, Draft, Attack, Form, Offer, Answer }
+public enum CommandKind : byte { Order, Stop, Place, Train, CancelTrain, Rally, Demolish, Research, Work, Zone, Priority, Release, Animal, Mount, Dismount, Travel, Employ, Assign, AreaLevel, EraseArea, Rename, Miracle, Religion, Doctrine, Anoint, Replant, Welcome, SkipGoals, Forge, Errand, Crown, Draft, Attack, Form, Offer, Answer, Task }
 /// <summary>Áreas do mapa. As depois de <see cref="Guard"/> só existem como comando: fazer cerca, fazer cercado, marcar animais, fazer ponte, limpar e plantar árvores.</summary>
 public enum ZoneKind : byte { None, Grow, Fruit, Chop, Fish, Pasture, Mine, Guard, Fence, Pen, Capture, Hunt, Bridge, Clear, Plant }
 /// <summary>Tarefas que um colono livre escolhe sozinho.</summary>
@@ -31,6 +31,7 @@ public enum Difficulty : byte { Easy, Normal, Hard }
 /// Em <see cref="CommandKind.Forge"/>, o id da bancada, <paramref name="X"/> é a <see cref="Weapon"/>, e <paramref name="Y"/>, 1 para encomendar e -1 para desistir.
 /// Em <see cref="CommandKind.Draft"/>, 1 para entrar em combate; em <see cref="CommandKind.Attack"/>, o id do alvo, e <paramref name="X"/> é o <see cref="WarAim"/>; em <see cref="CommandKind.Form"/>, a fila vai de X, Y a X2, Y2.
 /// Em <see cref="CommandKind.Offer"/>, o jogador, e <paramref name="Cargo"/> é o que se dá e, depois, o que se pede; em <see cref="CommandKind.Answer"/>, o id da proposta, e <paramref name="X"/> é 1 para aceitar e -1 para recusar.
+/// Em <see cref="CommandKind.Task"/>, só o que há na casa X, Y, sem seguir para a próxima.
 /// </summary>
 public sealed record RtsCommand(CommandKind Kind, int[]? Units = null, int X = 0, int Y = 0, int Arg = 0, int X2 = 0, int Y2 = 0, int[]? Cargo = null, string? Text = null, AreaLevel Level = AreaLevel.Preferred, Replant Replant = Replant.Always);
 
@@ -105,6 +106,9 @@ public static class Rules
 
     /// <summary>Passos para colher uma unidade.</summary>
     public static int GatherTicks(NodeKind kind) => kind switch { NodeKind.Stone => 13, NodeKind.Metal => 15, NodeKind.Fish => 14, NodeKind.Ruin => 12, _ => 10 };
+
+    /// <summary>Passos para derrubar uma árvore, por madeira que ela tem, e para juntar cada uma do chão.</summary>
+    public const int FellTicks = 6, PickTicks = 3;
 
     /// <summary>Arbustos e árvores de fruta são a mesma tarefa: quem termina um segue para o outro.</summary>
     public static NodeKind Job(NodeKind kind) => kind == NodeKind.Fruit ? NodeKind.Berry : kind;

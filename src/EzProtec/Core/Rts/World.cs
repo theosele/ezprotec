@@ -205,6 +205,8 @@ public sealed class Unit
     public bool Hungry => Hunger >= Rules.HungryTicks;
     /// <summary>O trabalho atual foi escolha dele, e não uma ordem.</summary>
     public bool Auto { get; internal set; }
+    /// <summary>Só esta tarefa: ao terminar, fica livre em vez de seguir para a próxima.</summary>
+    public bool Single { get; internal set; }
     /// <summary>Mandado parar: fica ali até nova ordem.</summary>
     public bool Holding { get; internal set; }
     /// <summary>Em combate: só faz o que mandam e, parado, ataca quem entrar no alcance.</summary>
@@ -320,7 +322,7 @@ public sealed partial class World
     public NodeKind SproutAt(int x, int y)
     {
         var tile = At(x, y);
-        return _amounts[tile] == 0 && _kinds[tile] is (NodeKind.Tree or NodeKind.Berry) && CanRegrow(tile) && _changed.TryGetValue(tile, out var when)
+        return _amounts[tile] == 0 && !_piles.ContainsKey(tile) && _kinds[tile] is (NodeKind.Tree or NodeKind.Berry) && CanRegrow(tile) && _changed.TryGetValue(tile, out var when)
             && when > 0 && when - Time <= RegrowTicks(_kinds[tile]) / 2 ? _kinds[tile] : NodeKind.None;
     }
 
@@ -394,6 +396,9 @@ public sealed partial class World
         _byId[b.Id] = b;
         for (var y = b.Y; y < b.Y + b.Spec.Size; y++)
             for (var x = b.X; x < b.X + b.Spec.Size; x++) { SetZone(At(x, y), 0, ZoneKind.None); _occupied[At(x, y)] = b.Id; _treeMarks.Remove(At(x, y)); }
+        if (_piles.Count > 0)
+            for (var y = b.Y; y < b.Y + b.Spec.Size; y++)
+                for (var x = b.X; x < b.X + b.Spec.Size; x++) if (_piles.Remove(At(x, y), out var pile)) Drop(At(x, y), pile.Owner, pile.Amount);
         MapVersion++;
         return b;
     }
@@ -460,10 +465,10 @@ public sealed partial class World
         var p = Players[player];
         var units = c.Units is { Length: > 0 and <= Rules.MaxUnits } ids ? Units.FindAll(u => u.Owner == player && ids.Contains(u.Id)) : [];
         var building = FindBuilding(c.Arg) is { } found && found.Owner == player ? found : null;
-        if (c.Kind is CommandKind.Order or CommandKind.Stop or CommandKind.Work or CommandKind.Release or CommandKind.Animal)
+        if (c.Kind is CommandKind.Order or CommandKind.Stop or CommandKind.Work or CommandKind.Release or CommandKind.Animal or CommandKind.Task)
             foreach (var u in units) Obey(u);
-        if (c.Kind is CommandKind.Work or CommandKind.Place or CommandKind.Travel) foreach (var u in units) u.Drafted = false;
-        if (c.Kind is CommandKind.Order or CommandKind.Work or CommandKind.Place)
+        if (c.Kind is CommandKind.Work or CommandKind.Place or CommandKind.Travel or CommandKind.Task) foreach (var u in units) u.Drafted = false;
+        if (c.Kind is CommandKind.Order or CommandKind.Work or CommandKind.Place or CommandKind.Task)
         {
             var problem = Obeyed();
             foreach (var u in units) if (u.Mounted && !FitsRiding(u) && !Dismount(u)) { Give(u, Order.Idle, -1); u.Wants = NodeKind.None; problem ??= "Não há onde deixar o cavalo aqui."; }
@@ -528,6 +533,7 @@ public sealed partial class World
             case CommandKind.Order when Inside(c.X, c.Y):
                 OrderTo(units, c.X, c.Y);
                 return null;
+            case CommandKind.Task when Inside(c.X, c.Y): return Perform(player, units, c.X, c.Y);
             case CommandKind.Mount: return OrderMount(player, units, FindAnimal(c.Arg));
             case CommandKind.Dismount:
                 if (!units.Exists(u => u.Mounted)) return "Ninguém escolhido está a cavalo.";
@@ -595,7 +601,7 @@ public sealed partial class World
     /// <summary>Decide pelo que há na casa: coletar, construir, plantar, entregar ou andar.</summary>
     private void OrderTo(List<Unit> units, int x, int y)
     {
-        var node = NodeAt(x, y);
+        var node = _piles.ContainsKey(At(x, y)) ? NodeKind.Tree : NodeAt(x, y);
         var building = BuildingAt(x, y);
         var index = 0;
         foreach (var u in units)
@@ -667,6 +673,7 @@ public sealed partial class World
 
     private static void Give(Unit u, Order order, int target)
     {
+        u.Single = false;
         u.Order = order;
         u.Target = target;
         u.Returning = false;

@@ -99,9 +99,10 @@ public sealed class SharedGameTests(Xunit.Abstractions.ITestOutputHelper output)
         int[] some = [.. units.Where(_ => dice.Next(3) == 0).DefaultIfEmpty(units[0])];
         var other = world.Players.Count > 1 ? (index + 1 + dice.Next(world.Players.Count - 1)) % world.Players.Count : index;
         var foes = world.Units.Where(u => u.Owner == other).Select(u => u.Id).Concat(world.Buildings.Where(b => b.Owner == other).Select(b => b.Id)).ToArray();
-        game.Do(world, dice.Next(other == index ? 9 : 16) switch
+        game.Do(world, dice.Next(other == index ? 9 : 17) switch
         {
-            0 or 1 => new RtsCommand(CommandKind.Order, some, x, y),
+            0 => new RtsCommand(CommandKind.Order, some, x, y),
+            1 or 16 => new RtsCommand(CommandKind.Task, some, x, y),
             2 => new RtsCommand(CommandKind.Zone, X: x, Y: y, X2: Math.Min(World.Size - 1, x + 6), Y2: Math.Min(World.Size - 1, y + 5), Arg: dice.Next(0, 13)),
             3 => new RtsCommand(CommandKind.Place, some, x, y, dice.Next(1, 14)),
             4 => new RtsCommand(CommandKind.Train, Arg: world.HomeOf(index)?.Id ?? 0),

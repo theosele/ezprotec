@@ -41,18 +41,19 @@ internal sealed class PathFinder(World world)
             int x = tile % Size, y = tile / Size, cost = _cost[tile], left = goal.Estimate(x, y);
             if (priority > cost + left) continue; // já saiu da fila por um caminho melhor
             Spent++;
-            if (goal.Reached(x, y)) { end = tile; break; }
-            if (left < bestLeft) (best, bestLeft) = (tile, left);
+            if (goal.Reached(x, y) && world.CanStop(tile, start)) { end = tile; break; }
+            if (left < bestLeft && world.CanStop(tile, start)) (best, bestLeft) = (tile, left);
             if (cost >= maxCost) continue;
             for (var dy = -1; dy <= 1; dy++)
                 for (var dx = -1; dx <= 1; dx++)
                 {
                     if ((dx | dy) == 0) continue;
                     int nx = x + dx, ny = y + dy;
-                    if (!world.CanWalk(nx, ny, start)) continue;
+                    var brush = !world.CanWalk(nx, ny, start);
+                    if (brush && (dx != 0 && dy != 0 || !World.Inside(nx, ny) || !world.CanBrush(tile, World.At(nx, ny)))) continue;
                     // Na diagonal, não atravessa a quina de um obstáculo.
                     if (dx != 0 && dy != 0 && (!world.CanWalk(nx, y, start) || !world.CanWalk(x, ny, start))) continue;
-                    int next = ny * Size + nx, total = cost + (dx != 0 && dy != 0 ? 14 : 10) * (world.IsWading(next) ? Rules.WadeSlowdown : 1);
+                    int next = ny * Size + nx, total = cost + (dx != 0 && dy != 0 ? 14 : 10) * (world.IsWading(next) ? Rules.WadeSlowdown : brush ? 2 : 1);
                     if (_stamp[next] == _search && _cost[next] <= total) continue;
                     _stamp[next] = _search;
                     _cost[next] = total;
@@ -81,7 +82,7 @@ internal readonly record struct NearRect(int X, int Y, int Size, int Reach) : IG
 }
 
 /// <summary>Encostar no recurso mais próximo de um tipo; <see cref="Found"/> diz em qual.</summary>
-internal struct NearNode(World world, NodeKind kind) : IGoal
+internal struct NearNode(World world, NodeKind kind, int owner) : IGoal
 {
     public int Found = -1;
 
@@ -89,7 +90,7 @@ internal struct NearNode(World world, NodeKind kind) : IGoal
     {
         for (var dy = -1; dy <= 1; dy++)
             for (var dx = -1; dx <= 1; dx++)
-                if (World.Inside(x + dx, y + dy) && Rules.Job(world.NodeAt(x + dx, y + dy)) == kind)
+                if (World.Inside(x + dx, y + dy) && (Rules.Job(world.NodeAt(x + dx, y + dy)) == kind || kind == NodeKind.Tree && world.HasPile(World.At(x + dx, y + dy), owner)))
                 {
                     Found = World.At(x + dx, y + dy);
                     return true;
