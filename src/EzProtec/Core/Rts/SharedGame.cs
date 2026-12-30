@@ -13,11 +13,11 @@ public enum GameRole { Joining, Hosting, Following, Seeking, Over }
 /// Uma partida, sozinho ou com amigos. O anfitrião numera os passos e repassa as ordens; todos rodam o mundo inteiro, então
 /// quando ele cai o próximo na ordem de entrada continua dali. Roda toda em uma thread só e não conhece a rede nem o
 /// relógio: quem a usa entrega os pacotes, o tempo e o modo de enviar.
-/// Ações: open (estou conduzindo), join, no, yours (a sua cópia vale mais), refuse (recusa do convite), snap (mundo em pedaços), turn, do, sum, bye, go, pic.
+/// Ações: open (estou conduzindo), join, no, yours (a sua cópia vale mais), refuse (recusa do convite), snap (mundo em pedaços), turn, do, sum, bye, go.
 /// </summary>
 public sealed class SharedGame
 {
-    private const int CheckEvery = 50, ChunkSize = 60_000, MaxWorldBytes = 24 << 20, MaxPictureBytes = 4 << 20, MaxWaiting = 600;
+    private const int CheckEvery = 50, ChunkSize = 60_000, MaxWorldBytes = 24 << 20, MaxWaiting = 600;
     private const long OpenEvery = 5000, SilenceLimit = 6000, JoinLimit = 10_000, FirstWait = 2500, NextWait = 3500;
     /// <summary>Perder menos que isto ao juntar duas versões não merece aviso nem cópia.</summary>
     private const int SmallLoss = 60 * Rules.TicksPerSecond;
@@ -32,9 +32,6 @@ public sealed class SharedGame
     private readonly Queue<(int Number, List<PlanetEvent> Events, bool Reload)> _turns = new();
     private readonly Dictionary<int, ulong> _sums = [];
     private readonly Dictionary<(string From, string Action), (byte[]?[] Parts, long Number, int Size)> _parts = [];
-    private readonly Dictionary<string, byte[]> _pictures = [];
-    private readonly HashSet<string> _showed = []; // quem já tem a minha imagem
-    private byte[] _picture = [];
     private string _host;
     private int _queued;
     private double _owed;
@@ -67,8 +64,6 @@ public sealed class SharedGame
     public event Action<byte[]>? Discarded;
     /// <summary>Quem recusou o convite.</summary>
     public event Action<string>? Refused;
-    /// <summary>A imagem de fundo de alguém chegou, mudou ou foi retirada.</summary>
-    public event Action<string>? PictureChanged;
 
     private SharedGame(string worldId, string me, string myName, string version, Action<string, GamePacket> send, Func<string, bool> online, Func<long> now)
     {
@@ -132,26 +127,6 @@ public sealed class SharedGame
         if (Role == GameRole.Joining) Send(_host, "bye");
         if (Role == GameRole.Hosting) foreach (var key in Others()) if (!_roster.Contains(key)) Send(key, "bye");
         Role = GameRole.Over;
-    }
-
-    /// <summary>A imagem que os amigos veem ao visitar a vila daqui; vazia para retirar.</summary>
-    public void ShowPicture(byte[] picture)
-    {
-        if (picture.Length > MaxPictureBytes || picture.Length == 0 && _picture.Length == 0) return;
-        _picture = picture;
-        _showed.Clear();
-        SharePicture();
-    }
-
-    public byte[]? PictureOf(string key) => _pictures.GetValueOrDefault(key);
-
-    private void SharePicture()
-    {
-        foreach (var key in _roster)
-        {
-            if (key == _me || !_online(key) || !_showed.Add(key)) continue;
-            SendParts(key, "pic", 0, _picture);
-        }
     }
 
     // ---------- Tempo ----------
@@ -222,7 +197,7 @@ public sealed class SharedGame
             var answer = Planet!.Apply(e);
             if (e.Kind == PlanetEventKind.Order) { if (e.Key == _me) Answered?.Invoke(e.Command!, answer); continue; }
             if (e.Kind == PlanetEventKind.Enter && answer is null && !_roster.Contains(e.Key)) { _roster.Add(e.Key); changed = true; if (e.Key != _me) Note?.Invoke($"{e.Text} entrou no jogo."); }
-            if (e.Kind == PlanetEventKind.Exit && _roster.Remove(e.Key)) { Forget(e.Key); changed = true; Note?.Invoke($"{Planet.NameOf(e.Key)} saiu do jogo. A vila dessa pessoa fica parada."); }
+            if (e.Kind == PlanetEventKind.Exit && _roster.Remove(e.Key)) { changed = true; Note?.Invoke($"{Planet.NameOf(e.Key)} saiu do jogo. A vila dessa pessoa fica parada."); }
         }
         Planet!.CountPlayers(_roster.Count);
         Planet.Tick();
@@ -231,7 +206,7 @@ public sealed class SharedGame
             _sums[Planet.Time] = Planet.Digest();
             _sums.Remove(Planet.Time - 20 * CheckEvery);
         }
-        if (changed) ChangeRoster();
+        if (changed) RosterChanged?.Invoke();
     }
 
     private byte[] Reload()
@@ -248,14 +223,6 @@ public sealed class SharedGame
         Planet.Viewed = viewed;
         Replaced?.Invoke();
     }
-
-    private void Forget(string key)
-    {
-        _showed.Remove(key);
-        if (_pictures.Remove(key)) PictureChanged?.Invoke(key);
-    }
-
-    private void ChangeRoster() { SharePicture(); RosterChanged?.Invoke(); }
 
     // ---------- Quem conduz ----------
 
@@ -299,13 +266,13 @@ public sealed class SharedGame
         _host = _me;
         Role = GameRole.Hosting;
         _pending.Clear();
-        foreach (var key in gone) { Planet!.SetAway(key, true); _roster.Remove(key); Forget(key); }
+        foreach (var key in gone) { Planet!.SetAway(key, true); _roster.Remove(key); }
         Planet!.StartEpoch(_roster.Count);
         var world = Reload();
         foreach (var key in _roster) if (key != _me) SendWorld(key, world);
         Note?.Invoke(_roster.Count > 1 ? "O jogo continua, agora conduzido por este PC." : "O jogo continua neste PC.");
         Announce();
-        ChangeRoster();
+        RosterChanged?.Invoke();
     }
 
     private void SendWorld(string key, byte[] world) => SendParts(key, "snap", Planet!.Time, Pack(w => { w.Write((byte)_roster.Count); foreach (var k in _roster) w.Write(k); w.Write(world); }));
@@ -327,6 +294,8 @@ public sealed class SharedGame
     private void End(string reason)
     {
         if (Role == GameRole.Over) return;
+        // O pedido pode já ter sido aceito: sem o aviso, quem conduz ficaria com um jogador que não está lá.
+        if (Role == GameRole.Joining) Send(_host, "bye");
         Role = GameRole.Over;
         Ended?.Invoke(reason);
     }
@@ -338,7 +307,6 @@ public sealed class SharedGame
     {
         if (_online(key)) { if (Role == GameRole.Hosting) _opened = Math.Min(_opened, _now() - OpenEvery + 300); return; }
         foreach (var from in _parts.Keys.Where(k => k.From == key).ToArray()) _parts.Remove(from);
-        _showed.Remove(key);
         if (Role == GameRole.Hosting) Drop(key);
         else if (key == _host && Role == GameRole.Following) LoseHost();
         else if (key == _host && Role == GameRole.Joining && _roster.Count == 0) End("A conexão caiu antes de o mundo chegar.");
@@ -403,18 +371,13 @@ public sealed class SharedGame
                 Planet.StartEpoch(together); // mantém o peso que fez esta cópia valer mais
                 Announce();
                 Replaced?.Invoke();
-                ChangeRoster();
+                RosterChanged?.Invoke();
                 break;
             case "go" when from == _host && Role is GameRole.Following or GameRole.Joining:
                 var next = Planet.ReadKey(r);
                 if (next != _me && next != from) AskIn(next);
                 break;
             case "no" when from == _host && Role == GameRole.Joining: End(r.ReadString() is { Length: > 0 and <= 200 } reason ? reason : "O pedido para entrar foi recusado."); break;
-            // A imagem pode chegar antes do mundo, que diz quem está no jogo.
-            case "pic" when (_roster.Contains(from) || Role == GameRole.Joining) && Collect(from, packet, MaxPictureBytes) is { } picture:
-                if (picture.Length == 0) _pictures.Remove(from); else _pictures[from] = picture;
-                PictureChanged?.Invoke(from);
-                break;
         }
     }
 
@@ -462,10 +425,9 @@ public sealed class SharedGame
         _sums.Clear();
         _owed = 0;
         _queued = Planet!.Time;
-        foreach (var key in _roster.Concat(_pictures.Keys).Except(roster).ToArray()) Forget(key);
         _roster.Clear();
         _roster.AddRange(roster);
-        ChangeRoster();
+        RosterChanged?.Invoke();
     }
 
     private void OnOpen(string from, BinaryReader r)

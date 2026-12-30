@@ -73,6 +73,7 @@ internal sealed class VillageLobby(ChatStore store, ChatNode node)
     private SharedGame Use(SharedGame game)
     {
         StopWaiting();
+        _game?.Leave(); // desistiu de entrar em outro: quem conduz lá precisa saber
         _game = game;
         game.Discarded += copy =>
         {
@@ -88,9 +89,8 @@ internal sealed class VillageLobby(ChatStore store, ChatNode node)
     {
         Expire();
         Planet? mine = null;
-        if (store.LoadVillage(id) is { } data)
-            try { mine = Planet.Load(data); }
-            catch (InvalidDataException) { store.SetVillageAside(id); }
+        try { if (store.LoadVillage(id) is { } data) mine = Planet.Load(data); }
+        catch (Exception e) when (e is InvalidDataException or CryptographicException) { store.SetVillageAside(id); _saved = null; } // o amigo pode ter uma cópia boa
         if (!_open.TryGetValue(id, out var live))
         {
             if (mine is not null) Ready?.Invoke(Host(mine));
@@ -160,7 +160,7 @@ internal sealed class VillageLobby(ChatStore store, ChatNode node)
         if (packet.Action == "open") Notice(from, packet);
         else if (packet.Action == "bye" && _open.TryGetValue(packet.World, out var live) && live.Host == from) { _open.Remove(packet.World); Changed?.Invoke(); }
         if (_game is { Role: not GameRole.Over } game && game.WorldId == packet.World) game.OnPacket(from, packet);
-        else if (packet.Action is "join" or "do" or "sum") node.SendGame(from, new GamePacket(packet.World, packet.Action == "join" ? "no" : "bye", 0, packet.Action == "join" ? Say("Este mundo não está mais aberto.") : null));
+        else if (packet.Action is "join" or "do" or "sum" or "turn") node.SendGame(from, new GamePacket(packet.World, packet.Action == "join" ? "no" : "bye", 0, packet.Action == "join" ? Say("Este mundo não está mais aberto.") : null));
     }
 
     private static byte[] Say(string text)

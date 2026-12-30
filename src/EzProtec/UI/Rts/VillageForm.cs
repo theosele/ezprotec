@@ -195,20 +195,12 @@ internal sealed class VillageForm : GuardedForm
         _mail.Clear();
         _game = game;
         game.Replaced += OnReplaced;
-        game.RosterChanged += () => { ShareScreen(); _moved = true; };
+        game.RosterChanged += () => _moved = true;
         game.Note += News;
         game.Refused += key => News($"{_store.NameOf(key)} recusou o convite.");
         game.Answered += (command, problem) => { if (problem is not null) Tell(problem); else if (LessonOf(command) is { } lesson) Teach(lesson); _moved = true; };
-        game.PictureChanged += key =>
-        {
-            _picturesOf.Remove(key, out var old);
-            if (_backOf == key) _backOf = null;
-            ShowBackground();
-            old?.Dispose();
-        };
         game.Ended += reason => BeginInvoke(() => { Dialogs.Notice(this, reason); Close(); });
         var planet = _planet = game.Planet!;
-        ShareScreen();
         var (x, y) = planet.HomeOf(_store.Identity.Id)!.Value;
         View(x, y);
         // Se a vila ficou vazia, mostra onde há gente.
@@ -243,7 +235,6 @@ internal sealed class VillageForm : GuardedForm
     {
         _planet.Viewed = _destination = (x, y);
         Show(_planet.Region(x, y));
-        ShowBackground();
         _map.SelectedAnimal = _map.SelectedArea = 0;
         _map.Selected.Clear();
         _map.SelectedBuilding = 0;
@@ -332,55 +323,17 @@ internal sealed class VillageForm : GuardedForm
         catch (Win32Exception) { picture.Dispose(); return null; } // tela bloqueada
     }
 
-    // Prints já decodificados dos amigos; null se a imagem não presta.
-    private readonly Dictionary<string, Bitmap?> _picturesOf = [];
-    private string? _backOf = ""; // de quem é o fundo na tela; vazio para o daqui
     private Bitmap? _shot;
-    private bool _shared; // a imagem de agora já foi oferecida aos amigos
 
+    /// <summary>O print serve só de fundo aqui: nunca vai para o disco nem para os amigos.</summary>
     private void NewPicture()
     {
         var old = _shot;
         _shot = _view == GameView.Overlay ? TakePicture() : null;
-        _shared = false;
-        _backOf = null;
-        ShowBackground();
-        old?.Dispose();
-        ShareScreen();
-    }
-
-    /// <summary>Na região de um amigo, o fundo é a tela dele; nas outras, a daqui.</summary>
-    private void ShowBackground()
-    {
-        var owner = _planet?.OwnerOf(_world.RegionX, _world.RegionY) is { } key && key != _store.Identity.Id && _view == GameView.Overlay && PictureOf(key) is not null ? key : "";
-        if (owner == _backOf) return;
-        _backOf = owner;
-        _map.SetBackground(owner == "" ? _shot : PictureOf(owner));
+        _map.SetBackground(_shot);
         _moved = true;
         RepaintPanels();
-    }
-
-    private Bitmap? PictureOf(string key)
-    {
-        if (_picturesOf.TryGetValue(key, out var have)) return have;
-        if (_game.PictureOf(key) is not { } data) return null;
-        return _picturesOf[key] = Pictures.Decode(new MemoryStream(data, 0, data.Length, false, true), new Size(MaxShared, MaxShared), 16_000_000);
-    }
-
-    private const int MaxShared = 1920;
-
-    /// <summary>O print vai só para quem está na partida, e nunca para o disco.</summary>
-    private void ShareScreen()
-    {
-        if (_game is not { IsShared: true } || _shared) return;
-        _shared = true;
-        if (_shot is null) { _game.ShowPicture([]); return; }
-        var scale = Math.Min(1, (double)MaxShared / Math.Max(_shot.Width, _shot.Height));
-        using var small = new Bitmap((int)(_shot.Width * scale), (int)(_shot.Height * scale), System.Drawing.Imaging.PixelFormat.Format24bppRgb);
-        using (var g = Graphics.FromImage(small)) { g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear; g.DrawImage(_shot, 0, 0, small.Width, small.Height); }
-        using var data = new MemoryStream();
-        small.Save(data, System.Drawing.Imaging.ImageFormat.Jpeg);
-        _game.ShowPicture(data.ToArray());
+        old?.Dispose();
     }
 
     private void ToggleFull() => SetView(_view == GameView.Full ? GameView.Window : GameView.Full);
@@ -546,6 +499,8 @@ internal sealed class VillageForm : GuardedForm
         var still = (_paused || !Visible) && !_game.IsShared;
         var ticked = _game.Step(passed, still);
         if (IsDisposed || _game.Role == GameRole.Over) return;
+        // Uma região que ficou vazia é relida: a tela passa a mostrar o objeto novo, que é onde quem voltar vai aparecer.
+        if (_planet.Region(_world.RegionX, _world.RegionY) is var alive && alive != _world) Show(alive);
         if (ticked && now - _lastSave > SaveEverySeconds) Save();
         if (!Visible && !_game.IsShared && !_lobby.IsForFriends(_planet)) { _timer.Stop(); return; }
         if (ticked)
@@ -1513,7 +1468,7 @@ internal sealed class VillageForm : GuardedForm
         ] : b.Kind == BuildingKind.Bench ? [WeaponAction(me, b, Weapon.Club, GameIcon.Club), WeaponAction(me, b, Weapon.Knife, GameIcon.Knife)] : b.Kind == BuildingKind.Storage ? [.. Enumerable.Range(0, Rules.ResourceNames.Length).Select(i => StockAction(me, i))] : [];
         PanelAction[] boats = b is not { Done: true, Kind: BuildingKind.Dock } ? [] :
         [
-            new("Fazer barco", Price(Rules.BoatCost), "", _world.BoatsOf(_me) + b.Queue >= _world.DocksOf(_me) * Rules.BoatsPerDock ? "Cais cheio." : me.CanPay(Rules.BoatCost) ? null : "Faltam recursos.",
+            new("Fazer barco", Price(Rules.BoatCost), "", _world.BoatsOf(_me) + b.Queue >= _world.DocksOf(_me) * Rules.BoatsPerDock ? "Cais cheio." : b.Queue >= Rules.MaxQueue ? "A fila está cheia." : me.CanPay(Rules.BoatCost) ? null : "Faltam recursos.",
                 () => Do(new RtsCommand(CommandKind.Train, Arg: b.Id)), Icon: IconOf(GameIcon.Boat)),
         ];
         _panel.Show(name, b.Done ? about : $"{(b.Damaged ? "Danificada" : "Em obras")}: {b.Work * 100 / b.Spec.Work}%", Tabs, -1, "",
@@ -1709,7 +1664,6 @@ internal sealed class VillageForm : GuardedForm
             foreach (var picture in _pictures.Values.Concat(_icons).Concat(_emblems.Values)) picture.Dispose();
             _horse?.Dispose();
             _shot?.Dispose();
-            foreach (var picture in _picturesOf.Values) picture?.Dispose();
         }
         base.Dispose(disposing);
     }

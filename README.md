@@ -67,7 +67,7 @@ Clique em uma região do mapa-múndi para escolher quem viaja e o que leva, incl
 
 Até 6 pessoas podem dividir um mundo: em **Convidar amigos**, na aba Jogos ou na aba Mundo do jogo, escolha quem está on-line. Todos precisam da mesma versão do EzProtec. Cada um funda a vila na própria região, a no máximo 3 regiões das outras, e visita os amigos mandando uma expedição.
 Não há servidor: todos têm o mundo inteiro, e se o PC de quem conduz cair, outro assume em alguns segundos. Qualquer participante pode reabrir o mundo depois. A vila de quem está fora fica parada e fechada, e as visitas nela voltam para casa. Se a rede se dividir e sobrarem duas versões, vale a que juntou mais gente e, no empate, a que avançou mais; a outra fica guardada em uma cópia.
-No Overlay, os amigos na mesma partida recebem o print da sua tela e o veem como fundo quando visitam a sua região. Ele não é gravado em disco. Nos modos Janela e Tela cheia, nada é enviado.
+No Overlay, o fundo é sempre o print da sua própria tela, também na região dos amigos. Ele não é enviado a ninguém nem gravado em disco.
 
 Há três modos, escolhidos na aba Jogos ou pelo teclado:
 

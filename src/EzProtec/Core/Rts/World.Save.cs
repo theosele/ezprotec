@@ -187,7 +187,8 @@ public sealed partial class World
                     Rally = Range(r.ReadInt32(), -1, Size * Size - 1),
                 };
                 for (var i = 0; i < Weapons.Count; i++) b.Orders[i] = Range(r.ReadByte(), 0, i > 0 && b.Kind == BuildingKind.Bench ? Weapons.MaxOrders : 0);
-                (b.Gifted, b.Queue) = (b.Queue > 0x80, Range(b.Queue & 0x7F, 0, Rules.MaxQueue));
+                // Até a 0.9.1, um cais aceitava mais barcos na fila que o limite.
+                (b.Gifted, b.Queue) = (b.Queue > 0x80, Range(b.Queue & 0x7F, 0, b.Kind == BuildingKind.Dock ? 0x7F : Rules.MaxQueue));
                 Range(b.Work, 0, b.Spec.Work);
                 Check(!world._byId.ContainsKey(b.Id) && Inside(b.X + b.Spec.Size - 1, b.Y + b.Spec.Size - 1));
                 for (var y = b.Y; y < b.Y + b.Spec.Size; y++)

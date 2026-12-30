@@ -305,33 +305,33 @@ public sealed class SharedGameTests(Xunit.Abstractions.ITestOutputHelper output)
         Assert.NotNull(Assert.Single(net.Answers["bia"]));
         // Pacotes estragados são ignorados.
         var dice = new Random(3);
-        foreach (var action in (string[])["open", "join", "no", "yours", "snap", "turn", "do", "sum", "go", "pic", "?"])
+        foreach (var action in (string[])["open", "join", "no", "yours", "snap", "turn", "do", "sum", "go", "?"])
             for (var i = 0; i < 40; i++) { var junk = new byte[dice.Next(200)]; dice.NextBytes(junk); (i % 2 == 0 ? ana : bia).OnPacket(i % 2 == 0 ? "bia" : "ana", new GamePacket(ana.WorldId, action, dice.Next(9), junk)); if (bia.Role == GameRole.Over || ana.Role == GameRole.Over) break; }
     }
 
     [Fact]
-    public void Imagem_de_fundo_chega_a_quem_joga_e_some_com_quem_sai()
+    public void Quem_desiste_de_entrar_nao_fica_no_jogo()
     {
         var net = new Net();
         var ana = Host(net, invited: ["bia", "caio"]);
-        var picture = new byte[200_000];
-        new Random(1).NextBytes(picture);
-        ana.ShowPicture(picture);
+        // Desiste antes de o mundo chegar.
         var bia = Enter(net, ana, "bia");
-        net.Run(3);
-        Assert.Equal(picture, bia.PictureOf("ana"));
-        var caio = Enter(net, ana, "caio");
-        net.Run(3);
-        Assert.Equal(picture, caio.PictureOf("ana"));
-        ana.ShowPicture([]);
+        net.Run(0.06);
+        Assert.Equal(GameRole.Joining, bia.Role);
+        bia.Leave();
+        net.Run(2);
+        Assert.Equal(["ana"], ana.Roster);
+        Assert.False(ana.IsShared);
+
+        // O mundo não chega a tempo: o pedido foi aceito, mas a resposta se perdeu.
+        var caio = net.Add("caio", (send, online, now) => SharedGame.Join(ana.WorldId, "ana", null, "caio", "caio", "1", send, online, now));
+        Assert.Equal(GameRole.Joining, caio.Role);
+        var silent = new SharedGame[] { caio };
+        net.Games["caio"] = SharedGame.Open(new Planet(9, WorldKind.Normal), "caio", "caio", "1", (_, _) => { }, _ => false, () => net.Now); // ignora o que chega
+        net.Run(12, () => { foreach (var game in silent) game.Step(0.03); });
+        Assert.Equal(GameRole.Over, caio.Role);
         net.Run(1);
-        Assert.Null(bia.PictureOf("ana"));
-        caio.ShowPicture([1, 2, 3]);
-        net.Run(1);
-        Assert.NotNull(bia.PictureOf("caio"));
-        caio.Leave();
-        net.Run(1);
-        Assert.Null(bia.PictureOf("caio"));
+        Assert.Equal(["ana"], ana.Roster);
     }
 
     // ---------- Visitas ----------

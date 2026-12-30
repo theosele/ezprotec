@@ -113,6 +113,7 @@ public sealed partial class World
         var p = Players[dock.Owner];
         if (!dock.Done) return "O cais ainda está em obras.";
         if (BoatsOf(dock.Owner) + Buildings.Where(b => b.Owner == dock.Owner && b.Kind == BuildingKind.Dock).Sum(b => b.Queue) >= DocksOf(dock.Owner) * Rules.BoatsPerDock) return $"Cada cais comporta {Rules.BoatsPerDock} barcos.";
+        if (dock.Queue >= Rules.MaxQueue) return "A fila está cheia.";
         if (!p.CanPay(Rules.BoatCost)) return "Faltam recursos.";
         p.Pay(Rules.BoatCost);
         dock.Queue++;

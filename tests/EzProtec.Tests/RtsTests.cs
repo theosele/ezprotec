@@ -1009,6 +1009,33 @@ public sealed class RtsTests(Xunit.Abstractions.ITestOutputHelper output)
     }
 
     [Fact]
+    public void Fila_do_cais_tem_limite_e_o_mundo_salvo_com_ela_abre()
+    {
+        var world = Start();
+        var p = world.Players[0];
+        var dock = MakeDock(world);
+        for (int ring = 3, docks = 1; ring < 90 && docks < 3; ring++)
+            for (var y = p.SpotY - ring; y <= p.SpotY + ring && docks < 3; y++)
+                for (var x = p.SpotX - ring; x <= p.SpotX + ring && docks < 3; x++)
+                {
+                    if (Math.Max(Math.Abs(x - p.SpotX), Math.Abs(y - p.SpotY)) != ring || !world.CanPlace(0, BuildingKind.Dock, x, y)) continue;
+                    p.Stock[1] = p.Stock[0] = 500;
+                    Assert.Null(world.Apply(0, new RtsCommand(CommandKind.Place, Ids(world), x, y, (int)BuildingKind.Dock)));
+                    var other = world.BuildingAt(x, y)!;
+                    for (var i = 0; i < 3000 && !other.Done; i++) world.Tick();
+                    Assert.True(other.Done);
+                    docks++;
+                }
+        Assert.Equal(3, world.DocksOf(0));
+        p.Stock[1] = 1000;
+        for (var i = 0; i < Rules.MaxQueue; i++) Assert.Null(world.Apply(0, new RtsCommand(CommandKind.Train, Arg: dock.Id)));
+        Assert.Equal("A fila está cheia.", world.Apply(0, new RtsCommand(CommandKind.Train, Arg: dock.Id)));
+        Assert.Equal(Rules.MaxQueue, World.Load(world.Save()).BuildingAt(dock.X, dock.Y)!.Queue);
+        dock.Queue = 8; // como a 0.9.1 deixava
+        Assert.Equal(8, World.Load(world.Save()).BuildingAt(dock.X, dock.Y)!.Queue);
+    }
+
+    [Fact]
     public void Quem_esta_livre_pesca_de_barco_no_fundo_e_entrega_no_cais()
     {
         var world = Start();
