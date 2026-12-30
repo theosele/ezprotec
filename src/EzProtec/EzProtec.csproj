@@ -8,8 +8,8 @@
     <RootNamespace>EzProtec</RootNamespace>
     <AssemblyName>EzProtec</AssemblyName>
     <Version>0.9.0</Version>
-    <!-- Versão de teste: a Release sai como pré-lançamento e o /atualizar não a oferece. -->
-    <TestRelease>true</TestRelease>
+    <!-- Com true, a Release sai como pré-lançamento e o /atualizar não a oferece. -->
+    <TestRelease>false</TestRelease>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
