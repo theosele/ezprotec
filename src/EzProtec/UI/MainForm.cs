@@ -18,7 +18,7 @@ internal sealed partial class MainForm : GuardedForm, IThemed
     private readonly Dictionary<string, ChatPane> _chats = [];
     private readonly PongLobby _pong;
     private readonly Rts.VillageLobby _worlds;
-    private long _lastInviteAlert = long.MinValue / 2;
+    private long _nextNotice;
 
     private readonly IconButton _railChats = new(Theme.Icons.Chats, "Conversas") { Under = () => Theme.Rail, Checked = true };
     private readonly IconButton _railGames = new(Theme.Icons.Game, "Jogos") { Under = () => Theme.Rail };
@@ -670,7 +670,6 @@ internal sealed partial class MainForm : GuardedForm, IThemed
         MarkInvites();
         if (_gamesOpen) FillGames();
         if (_chats.TryGetValue(id, out var chat)) chat.ShowInvite(pending);
-        // No máximo um alerta a cada 10 s, para ninguém incomodar repetindo convites.
         if (pending && !Watching(id)) NotifyInvite();
     }
 
@@ -680,12 +679,7 @@ internal sealed partial class MainForm : GuardedForm, IThemed
         _railGames.Invalidate();
     }
 
-    private void NotifyInvite()
-    {
-        if (Environment.TickCount64 - _lastInviteAlert < 10_000) return;
-        _lastInviteAlert = Environment.TickCount64;
-        Notify(_store.NotifyTexts.Invite is { Length: > 0 } text ? text : ChatStore.DefaultNotifyInvite);
-    }
+    private void NotifyInvite() => Notify(_store.NotifyTexts.Invite is { Length: > 0 } text ? text : ChatStore.DefaultNotifyInvite);
 
     // ---------- Ações dos menus ----------
 
@@ -809,8 +803,7 @@ internal sealed partial class MainForm : GuardedForm, IThemed
         e.Cancel = true;
         Hide();
         if (_trayHintShown) return;
-        _trayHintShown = true;
-        Notify("O EzProtec continua aberto aqui. Para encerrar, use Configurações > Sair.");
+        _trayHintShown = Notify("O EzProtec continua aberto aqui. Para encerrar, use Configurações > Sair.");
     }
 
     protected override void Dispose(bool disposing)
@@ -824,9 +817,13 @@ internal sealed partial class MainForm : GuardedForm, IThemed
         if (disposing) _avatars.DisposeAll();
     }
 
-    private void Notify(string text)
+    /// <summary>No máximo uma a cada 30 s, seja mensagem ou convite. As do intervalo não aparecem depois: o ponto vermelho no ícone já avisa.</summary>
+    /// <returns>Se apareceu.</returns>
+    private bool Notify(string text)
     {
-        if (_store.Notifications) _tray.Notify("EzProtec", text, _notifyPicture);
+        if (!_store.Notifications || Environment.TickCount64 < _nextNotice || !_tray.Notify("EzProtec", text, _notifyPicture)) return false;
+        _nextNotice = Environment.TickCount64 + 30_000;
+        return true;
     }
 
     private Bitmap? NotifyPicture() => _store.NotifyIcon is { } data ? Pictures.Decode(data, new Size(256, 256), transparent: true) : null;

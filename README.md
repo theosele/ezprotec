@@ -14,7 +14,7 @@ Um único `.exe` nativo, com o .NET embutido. Não há servidor: os computadores
 Fechar a janela deixa o programa perto do relógio, recebendo mensagens. Um clique no ícone abre de novo. Para encerrar: Configurações > Sair.
 O programa não fica na barra de tarefas: minimizar também o esconde perto do relógio. O ícone ali ganha um ponto vermelho
 quando há algo não lido, e o Windows mostra uma notificação. Notificações aparecem em capturas de tela, por isso não trazem nome
-nem texto da conversa. Configurações > Configurar notificações desliga ou muda a mensagem e o ícone delas.
+nem texto da conversa. Configurações > Configurar notificações desliga ou muda a mensagem e o ícone delas. Aparece no máximo uma a cada 30 segundos.
 Mensagens para quem está off-line ficam guardadas no seu PC e seguem quando os dois estiverem abertos.
 
 O EzProtec abre junto com o Windows, minimizado na barra de tarefas; clique nele e digite o PIN para começar a receber mensagens.
