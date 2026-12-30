@@ -62,6 +62,48 @@ public sealed class BrowserDataTests : IDisposable
     }
 
     [Fact]
+    public async Task Historico_nao_e_guardado_e_os_logins_sim()
+    {
+        string[] visits = ["History", "History-journal", "Favicons", "Top Sites", "DIPS-wal", "Preferences", "Preferences.bak", @"Sessions\Tabs_1", @"Network\Network Persistent State"];
+        string[] logins = [@"Network\Cookies-journal", @"Local Storage\leveldb\000003.log", @"IndexedDB\History\x", "Login Data", "Web Data"];
+        await _data.OpenAsync();
+        Put(Cookies, "sessao");
+        Put(At(@"navegador\EBWebView\Local State"), "chave");
+        foreach (var name in visits.Concat(logins)) Put(At(@"navegador\EBWebView\Default\" + name), name);
+        _data.Close();
+        await Idle();
+        await _data.OpenAsync();
+        Assert.Equal("sessao", File.ReadAllText(Cookies));
+        Assert.Equal("chave", File.ReadAllText(At(@"navegador\EBWebView\Local State")));
+        foreach (var name in visits) Assert.False(File.Exists(At(@"navegador\EBWebView\Default\" + name)), name);
+        foreach (var name in logins) Assert.Equal(name, File.ReadAllText(At(@"navegador\EBWebView\Default\" + name)));
+        _data.Close();
+        await Idle();
+    }
+
+    [Fact]
+    public async Task Historico_guardado_por_uma_versao_antiga_some_ao_abrir()
+    {
+        using (var stream = _store.CreateSealed(At("navegador.dat"), "browser"))
+        {
+            using (var w = new BinaryWriter(stream, Encoding.UTF8, true))
+            {
+                foreach (var (name, text) in ((string, string)[])[("History", "visitas"), (@"Network\Cookies", "sessao")])
+                {
+                    w.Write(true); w.Write(@"EBWebView\Default\" + name); w.Write((long)text.Length); w.Write(Encoding.UTF8.GetBytes(text));
+                }
+                w.Write(false);
+            }
+            stream.Finish();
+        }
+        await _data.OpenAsync();
+        Assert.Equal("sessao", File.ReadAllText(Cookies));
+        Assert.False(File.Exists(At(@"navegador\EBWebView\Default\History")));
+        _data.Close();
+        await Idle();
+    }
+
+    [Fact]
     public async Task Espera_a_ultima_janela_e_o_navegador_soltar_os_arquivos()
     {
         await _data.OpenAsync(); await _data.OpenAsync();

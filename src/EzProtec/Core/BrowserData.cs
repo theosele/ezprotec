@@ -19,6 +19,21 @@ public sealed class BrowserData
     private static readonly string[] Caches =
         ["Cache", "Code Cache", "GPUCache", "DawnGraphiteCache", "DawnWebGPUCache", "GrShaderCache", "ShaderCache"];
 
+    /// <summary>
+    /// Onde o Edge anota os sites visitados. Nada disso é preciso para continuar conectado, e ele refaz os arquivos vazios.
+    /// Preferences entra porque lista os sites com o tempo de uso de cada um; as opções do navegador são dadas a cada abertura.
+    /// </summary>
+    private static readonly string[] Visits =
+    [
+        "History", "Archived History", "Visited Links", "Top Sites", "Favicons", "Shortcuts", "Media History", "Network Action Predictor", "DIPS", "Sessions",
+        "Preferences", "Secure Preferences", "Site Characteristics Database", "Network Persistent State", "Reporting and NEL",
+    ];
+
+    /// <param name="path">A partir da pasta dos dados.</param>
+    private static bool IsHistory(string path) =>
+        path.Split('\\', '/') is [_, "Default", .. var rest] && (rest is ["Network", var inside] ? inside : rest[0]) is var name
+        && Visits.Any(v => name == v || name.StartsWith(v + "-") || name == v + ".bak");
+
     private readonly ChatStore _store;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly TimeSpan _patience;
@@ -180,7 +195,7 @@ public sealed class BrowserData
         Directory.Move(Opening, Folder);
     }
 
-    // Só o necessário para continuar conectado; caches e componentes o Edge refaz.
+    // Só o necessário para continuar conectado, sem o histórico; caches e componentes o Edge refaz.
     private static void Pack(string folder, Stream output)
     {
         using var writer = new BinaryWriter(output, Encoding.UTF8, true);
@@ -196,9 +211,11 @@ public sealed class BrowserData
         }
         foreach (var path in files)
         {
+            var name = Path.GetRelativePath(folder, path);
+            if (IsHistory(name)) continue;
             using var file = File.OpenRead(path);
             writer.Write(true);
-            writer.Write(Path.GetRelativePath(folder, path));
+            writer.Write(name);
             writer.Write(file.Length);
             writer.Flush();
             file.CopyTo(output);
@@ -213,10 +230,12 @@ public sealed class BrowserData
         var buffer = new byte[64 * 1024];
         while (reader.ReadBoolean())
         {
-            var path = Path.GetFullPath(Path.Combine(root, reader.ReadString()));
+            var name = reader.ReadString();
+            var path = Path.GetFullPath(Path.Combine(root, name));
             if (!path.StartsWith(root, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Caminho inválido.");
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            using var file = File.Create(path);
+            // Até a 0.9.3, o histórico era guardado junto: não volta para o disco.
+            using var file = IsHistory(name) ? Stream.Null : File.Create(path);
             for (var left = reader.ReadInt64(); left > 0;)
             {
                 var n = input.Read(buffer, 0, (int)Math.Min(left, buffer.Length));

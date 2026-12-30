@@ -99,8 +99,8 @@ Windows (já vem no 11; em alguns PCs com Windows 10 precisa ser instalado). Dig
 Páginas não podem usar câmera, microfone, localização nem notificações. 
 Os logins podem ser tratados de dois jeitos, em Configurações > Usar navegador em modo privado:
 
-- **Desmarcado (padrão):** os logins ficam salvos. Com o navegador fechado, cookies e histórico ficam em um arquivo cifrado com o PIN.
-  Com ele aberto, ficam em uma pasta comum protegida só pela conta do Windows; um programa malicioso no PC poderia lê-los.
+- **Desmarcado (padrão):** os logins ficam salvos, em um arquivo cifrado com o PIN enquanto o navegador está fechado. O histórico não é guardado.
+  Com ele aberto, os logins e o histórico daquele uso ficam em uma pasta comum protegida só pela conta do Windows; um programa malicioso no PC poderia lê-los.
 - **Marcado:** apaga tudo o que estava salvo, e nada novo é guardado depois de fechar. Arquivos baixados continuam no PC.
 
 Configurações > Apagar logins do navegador limpa os dados sem mudar o modo.

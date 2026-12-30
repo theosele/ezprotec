@@ -39,7 +39,7 @@ internal sealed partial class MainForm
 
     private void ClearBrowser()
     {
-        if (Dialogs.Confirm(this, "Apagar os logins, cookies e o histórico do navegador protegido? Você terá de entrar nos sites de novo.", "Apagar"))
+        if (Dialogs.Confirm(this, "Apagar os logins e cookies do navegador protegido? Você terá de entrar nos sites de novo.", "Apagar"))
             ChangeBrowserData(_browser.ClearAsync, "Os dados do navegador foram apagados.");
     }
 
@@ -47,7 +47,7 @@ internal sealed partial class MainForm
     {
         if (_browser.Private)
             ChangeBrowserData(() => _browser.SetPrivateAsync(false), "Modo privado desligado. Os próximos logins ficam salvos, cifrados com o seu PIN enquanto o navegador está fechado.");
-        else if (Dialogs.Confirm(this, "Usar o navegador em modo privado?\n\nOs logins, cookies e o histórico salvos até agora serão apagados, sem volta. " +
+        else if (Dialogs.Confirm(this, "Usar o navegador em modo privado?\n\nOs logins e cookies salvos até agora serão apagados, sem volta. " +
             "Daqui em diante nada fica salvo: será preciso entrar nos sites a cada vez que abrir o navegador.", "Apagar e usar"))
             ChangeBrowserData(() => _browser.SetPrivateAsync(true), "Modo privado ligado. Os dados salvos do navegador foram apagados.");
     }
