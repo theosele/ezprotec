@@ -1,5 +1,7 @@
 # EzProtec
 
+> **Aviso:** este é um projeto para a faculdade, feito para estudo.
+
 Chat para a rede interna, com criptografia de ponta a ponta e janelas que não aparecem em capturas de tela.
 Um único `.exe` nativo, com o .NET embutido. Não há servidor: os computadores falam direto entre si.
 
