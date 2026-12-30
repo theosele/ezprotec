@@ -40,7 +40,7 @@ internal sealed class Avatars
     private string SentPath(string id) => Path.Combine(_store.Folder, "arquivos", $"foto-recebida-{id}.dat");
     private bool HasOwn(string id) => File.Exists(PathOf(id));
     /// <summary>Foto de grupo escolhida em uma versão que não a enviava. Vale até o grupo ter uma foto de todos.</summary>
-    public bool IsLocalOnly(string id) => ChatStore.IsGroup(id) && _store.GroupPhoto(id) is null && HasOwn(id);
+    public bool IsLocalOnly(string id) => ChatStore.IsGroup(id) && _store.TryGroupPhoto(id, out var shared) && shared is null && HasOwn(id);
 
     public void SaveTheme(bool dark)
     {
@@ -53,7 +53,9 @@ internal sealed class Avatars
     {
         // Imagem de desconhecido não é aberta; passa a valer se a pessoa virar contato ou entrar em um grupo.
         if (_photos.TryGetValue(id, out var photo)) return photo;
-        if (ChatStore.IsGroup(id) && _store.GroupPhoto(id) is { } shared)
+        GroupPhoto? shared = null;
+        if (ChatStore.IsGroup(id) && !_store.TryGroupPhoto(id, out shared)) return null; // ocupada agora: tenta de novo no próximo desenho
+        if (shared is not null)
             return _photos[id] = shared.Data.Length == 0 ? null
                 : Pictures.Decode(new MemoryStream(shared.Data, 0, shared.Data.Length, false, true), new Size(Side, Side), MaxSentPixels);
         photo = _store.ReadSealed(PathOf(id), "photo:" + id) is { } mine ? Pictures.Decode(mine, new Size(Side, Side)) : null;

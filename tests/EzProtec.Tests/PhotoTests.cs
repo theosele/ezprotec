@@ -188,6 +188,36 @@ public sealed class PhotoTests : IDisposable
     }
 
     [Fact]
+    public void Foto_do_grupo_ocupada_por_outro_programa_nao_se_perde()
+    {
+        var (first, _, _) = User("ana");
+        var id = first.CreateGroup("G", []).Id;
+        byte[] red = Jpeg(100, Color.Red), blue = Jpeg(100, Color.Blue);
+        Assert.True(first.AcceptGroupPhoto(id, new GroupPhoto(7, red)));
+        var store = ChatStore.Open(first.Folder, "1234");
+        var avatars = new Avatars(store);
+        var path = Path.Combine(store.Folder, "arquivos", $"foto-grupo-{id}.dat");
+        using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Assert.Null(store.GroupPhoto(id));
+            Assert.Null(avatars.Photo(id));
+            Assert.Throws<IOException>(() => store.SetGroupPhoto(id, blue)); // sairia como revisão 1
+            Assert.False(store.AcceptGroupPhoto(id, new GroupPhoto(3, blue))); // antiga
+        }
+        Assert.Equal(7, store.GroupPhoto(id)!.Revision);
+        Assert.NotNull(avatars.Photo(id));
+        store.SetGroupPhoto(id, blue);
+        Assert.Equal(8, store.GroupPhoto(id)!.Revision);
+        avatars.DisposeAll();
+
+        // Estragado de vez, não impede uma foto nova.
+        File.WriteAllBytes(path, new byte[10]);
+        store = ChatStore.Open(first.Folder, "1234");
+        store.SetGroupPhoto(id, red);
+        Assert.Equal(red, store.GroupPhoto(id)!.Data);
+    }
+
+    [Fact]
     public void Foto_de_grupo_escolhida_antes_so_e_enviada_quando_o_usuario_quer()
     {
         var (store, node, _) = User("ana");

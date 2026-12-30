@@ -24,26 +24,44 @@ public sealed partial class ChatStore
     private string GroupPhotoPath(string id) => Path.Combine(_dir, "arquivos", $"foto-grupo-{id}.dat");
     private static string GroupPhotoContext(string id) => "group-photo:" + id;
 
-    /// <summary>Null se ninguém escolheu uma foto para o grupo até agora.</summary>
-    public GroupPhoto? GroupPhoto(string id)
+    /// <summary>Null se ninguém escolheu uma foto para o grupo até agora, ou se ela não pôde ser lida agora.</summary>
+    public GroupPhoto? GroupPhoto(string id) => TryGroupPhoto(id, out var photo) ? photo : null;
+
+    /// <summary>Falso se o arquivo existe, mas está ocupado: a foto não é conhecida agora, e vale tentar de novo depois.</summary>
+    internal bool TryGroupPhoto(string id, out GroupPhoto? photo)
     {
         lock (_gate)
         {
-            if (_groupPhotos.TryGetValue(id, out var photo)) return photo;
-            if (ReadSealed(GroupPhotoPath(id), GroupPhotoContext(id))?.ToArray() is { Length: >= 4 } file)
-                photo = new GroupPhoto(BinaryPrimitives.ReadInt32LittleEndian(file), file[4..]);
-            return _groupPhotos[id] = photo;
+            if (_groupPhotos.TryGetValue(id, out photo)) return true;
+            try
+            {
+                if (File.Exists(GroupPhotoPath(id)))
+                {
+                    using var data = new MemoryStream();
+                    using (var file = OpenSealed(GroupPhotoPath(id), GroupPhotoContext(id))) file.CopyTo(data);
+                    if (data.ToArray() is { Length: >= 4 } all) photo = new GroupPhoto(BinaryPrimitives.ReadInt32LittleEndian(all), all[4..]);
+                }
+            }
+            catch (Exception e) when (e is CryptographicException or EndOfStreamException) { /* estragado: outra foto pode ocupar o lugar */ }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+            _groupPhotos[id] = photo;
+            return true;
         }
     }
 
     internal void SetGroupPhoto(string id, byte[] data)
     {
-        lock (_gate) SaveGroupPhoto(id, new GroupPhoto((GroupPhoto(id)?.Revision ?? 0) + 1, data));
+        lock (_gate)
+        {
+            // Sem saber a revisão atual, a troca sairia com um número antigo e os outros a ignorariam.
+            if (!TryGroupPhoto(id, out var current)) throw new IOException("A foto atual do grupo está em uso por outro programa. Tente de novo em instantes.");
+            SaveGroupPhoto(id, new GroupPhoto((current?.Revision ?? 0) + 1, data));
+        }
     }
 
     internal bool IsNewerGroupPhoto(string id, int revision, string hash)
     {
-        var current = GroupPhoto(id);
+        if (!TryGroupPhoto(id, out var current)) return false;
         var known = current?.Revision ?? 0;
         return revision > known ? revision - known <= MaxPhotoJump
             : current is not null && revision == known && string.CompareOrdinal(hash, current.Hash) > 0;
