@@ -138,15 +138,29 @@ internal sealed unsafe class Frame : IDisposable
             int row = (int)fy;
             var down = fy - row;
             var full = true;
+            var column = -1;
+            float left = 0, right = 0, last = -1;
+            ulong color = 0;
+            var shade = MemoryMarshal.Cast<ushort, ulong>(_shade.AsSpan());
             for (var x = 0; x < Width; x += block)
             {
                 var fx = Math.Clamp((x + block / 2f - offsetX) / cellWidth - 0.5f, 0, columns - 1.001f);
-                int column = (int)fx, at = row * columns + column;
-                var right = fx - column;
-                var lit = (light[at] * (1 - right) + light[at + 1] * right) * (1 - down) + (light[at + columns] * (1 - right) + light[at + columns + 1] * right) * down;
-                full &= lit >= 0.999f;
-                ushort r = (ushort)(dark.R + (256 - dark.R) * lit), g = (ushort)(dark.G + (256 - dark.G) * lit), b = (ushort)(dark.B + (256 - dark.B) * lit);
-                for (var i = x * 4; i < (x + block) * 4; i += 4) { _shade[i] = b; _shade[i + 1] = g; _shade[i + 2] = r; _shade[i + 3] = 256; }
+                if ((int)fx != column)
+                {
+                    column = (int)fx;
+                    var at = row * columns + column;
+                    left = light[at] * (1 - down) + light[at + columns] * down;
+                    right = light[at + 1] * (1 - down) + light[at + columns + 1] * down;
+                }
+                var lit = left + (right - left) * (fx - column);
+                // Longe das luzes tudo é igual: não refaz a conta.
+                if (lit != last)
+                {
+                    last = lit;
+                    full &= lit >= 0.999f;
+                    color = (ulong)(dark.B + (256 - dark.B) * lit) | (ulong)(dark.G + (256 - dark.G) * lit) << 16 | (ulong)(dark.R + (256 - dark.R) * lit) << 32 | 256ul << 48;
+                }
+                shade.Slice(x, block).Fill(color);
             }
             if (full) continue;
             for (var line = y; line < Math.Min(Height, y + block); line++)
