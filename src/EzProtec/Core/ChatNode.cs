@@ -310,6 +310,13 @@ public sealed partial class ChatNode : IDisposable
             case "photo" when e.Bytes is null or { Length: <= MaxPhoto }:
                 PhotoReceived?.Invoke(id, e.Bytes ?? []);
                 break;
+            case "gphoto" when e.Group is not null && e.Ts is > 0 and <= int.MaxValue && e.Id is null or { Length: <= 64 }
+                    && e.Bytes is null or { Length: <= MaxPhoto }:
+                OnGroupPhoto(id, link, e);
+                break;
+            case "gpget" when e.Group is not null:
+                ServeGroupPhoto(id, link, e.Group);
+                break;
             case "hello":
                 _store.Upsert(id, e.Text ?? "", null);
                 ContactChanged?.Invoke(id);
@@ -330,6 +337,7 @@ public sealed partial class ChatNode : IDisposable
                 if (link.Sent.Add(m.Id))
                     await SendAsync(link, new Envelope("msg", m.Id, m.File is null ? m.Text : OldVersionText(m.File), m.Ts, File: m.File));
             await FlushGroupsAsync(id, link);
+            await AnnounceGroupPhotosAsync(id, link);
         }
         catch (Exception e) when (IsLinkFailure(e)) { link?.Channel.Dispose(); }
         finally { gate.Release(); }

@@ -11,7 +11,7 @@ Um único `.exe` nativo, com o .NET embutido. Não há servidor: os computadores
    ao enviar a primeira mensagem, a pessoa entra nos seus contatos.
 4. Clique no aviso de criptografia no começo da conversa e compare o código com a pessoa, pessoalmente ou por telefone.
 
-Fechar a janela deixa o programa perto do relógio, recebendo mensagens. Para encerrar: Configurações > Sair.
+Fechar a janela deixa o programa perto do relógio, recebendo mensagens. Um clique no ícone abre de novo. Para encerrar: Configurações > Sair.
 O programa não fica na barra de tarefas: minimizar também o esconde perto do relógio. O ícone ali ganha um ponto vermelho
 quando há algo não lido, e o Windows mostra uma notificação. Notificações aparecem em capturas de tela, por isso não trazem nome
 nem texto; para desligar, desmarque Configurações > Mostrar notificações do Windows.
@@ -28,6 +28,7 @@ Quem esquecer só pode redefinir, e isso **apaga** histórico, contatos, grupos,
 ### Grupos
 
 Botão **+** > Novo grupo. Só quem criou muda o nome e os participantes, até 50 pessoas; qualquer um pode sair.
+A foto do grupo é a mesma para todos, e qualquer participante pode trocá-la ou removê-la.
 Não há servidor: cada mensagem vai direto para cada pessoa, e quem está off-line recebe quando ela e quem escreveu estiverem abertos.
 Os participantes precisam alcançar uns aos outros na rede.
 
