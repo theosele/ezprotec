@@ -76,7 +76,7 @@ internal sealed class VillageForm : GuardedForm
         "Laranja: metal. Cinza: pedra.", "Amarelo: cardumes. Azul-escuro: água funda.",
         "",
     ];
-    private static readonly string[] Groups = ["", "Moradia", "Produção", "Armazenamento", "Conhecimento", "Água", "Fé", "Animais", "Luz"]; // na ordem de BuildingGroup
+    private static readonly string[] Groups = ["", "Moradia", "Produção", "Armazenamento", "Conhecimento", "Água", "Fé", "Animais", "Conforto"]; // na ordem de BuildingGroup
     private int _tab;
     private BuildingGroup _group;
     private string _page = ""; // da aba Fé: Doutrinas, Religião ou o milagre que pede uma escolha
@@ -607,7 +607,8 @@ internal sealed class VillageForm : GuardedForm
 
     private void ShowItems()
     {
-        if (_itemsOf >= 0) _items.Show(_planet, _world, _me, _itemsOf);
+        if (_itemsOf == ResourceBar.MoodIndex) _items.ShowMood(_world, _me);
+        else if (_itemsOf >= 0) _items.Show(_planet, _world, _me, _itemsOf);
         if (_items.Visible != _itemsOf >= 0) _items.Visible = _itemsOf >= 0;
     }
 
@@ -1062,6 +1063,18 @@ internal sealed class VillageForm : GuardedForm
         })];
     }
 
+    /// <summary>No centro da vila: abre a lista de adultos para escolher quem governa.</summary>
+    private PanelAction CrownAction()
+    {
+        var ruler = _world.Units.Find(u => u.Owner == _me && u.Ruler);
+        return new(ruler is null ? "Escolher rei" : _world.PersonOf(ruler).Woman ? "Rainha" : "Rei", ruler is null ? "Ninguém ▾" : _world.PersonOf(ruler).Name + " ▾", "+10 de satisfação. Herda o filho mais velho.",
+            _world.Units.Exists(u => u.Owner == _me && !u.Child) ? null : "Ninguém disponível.", () =>
+            {
+                var adults = _world.Units.FindAll(u => u.Owner == _me && !u.Child).OrderBy(u => _world.PersonOf(u).Name).ToArray();
+                if (adults.Length > 0) Pick(_panel, _panel.Pressed, [.. adults.Select(u => (_world.PersonOf(u).Name, u.Ruler, (Action)(() => Do(new RtsCommand(CommandKind.Crown, [u.Id], X: u.Ruler ? -1 : 1)))))]);
+            }, Icon: IconOf(GameIcon.Crown));
+    }
+
     /// <summary>Profissão, dom, o que faz agora e no que é bom.</summary>
     private string Card(Unit u)
     {
@@ -1070,7 +1083,7 @@ internal sealed class VillageForm : GuardedForm
         var duties = Enumerable.Range(0, Rules.DutyCount).Select(d => (Duty)d).ToArray();
         var good = duties.Where(d => d != u.Job && u.SkillIn(d) > 0).OrderByDescending(u.SkillIn).Take(2).Select(d => $"{Rules.DutyNames[(int)d]} {ColonistList.Stars(u.SkillIn(d))}").ToArray();
         var likes = duties.Where(d => u.InterestIn(d) > 0).OrderByDescending(u.InterestIn).Take(2).Select(d => Rules.DutyNames[(int)d]).ToArray();
-        return (u.Child ? "Criança" : u.Job is null ? "Sem profissão" : ColonistList.JobOf(u, woman)) + (gift == "" ? "" : "  ·  " + gift) + (u.Prophet ? woman ? "  ·  Profetisa" : "  ·  Profeta" : "") + (u.BlessLeft > 0 ? $"\nBênção: {ColonistList.GiftOf(u.Blessing, woman)}, {Lasting(u.BlessLeft)}" : "") + "\n" + Describe(u)
+        return (u.Child ? "Criança" : u.Job is null ? "Sem profissão" : ColonistList.JobOf(u, woman)) + (gift == "" ? "" : "  ·  " + gift) + (u.Ruler ? woman ? "  ·  Rainha" : "  ·  Rei" : "") + (u.Prophet ? woman ? "  ·  Profetisa" : "  ·  Profeta" : "") + (u.BlessLeft > 0 ? $"\nBênção: {ColonistList.GiftOf(u.Blessing, woman)}, {Lasting(u.BlessLeft)}" : "") + "\n" + Describe(u)
             + (u.Weapon == Weapon.None ? "" : "\n" + Weapons.Of(u.Weapon).Name) + (likes.Length > 0 ? "\nGosta de " + string.Join(" e ", likes) : "") + (good.Length > 0 ? "\nTambém: " + string.Join(", ", good) : "");
     }
 
@@ -1241,6 +1254,7 @@ internal sealed class VillageForm : GuardedForm
             [
                 TrainAction(me, b),
                 new PanelAction("Pesquisa", $"Era {Rules.Eras[me.Era]}", "", null, () => OpenTab(ResearchTab), Icon: IconOf(GameIcon.Study)),
+                CrownAction(),
             ]);
             return;
         }
@@ -1377,6 +1391,8 @@ internal sealed class VillageForm : GuardedForm
             "COLONOS\nCom profissão, cada um trabalha sozinho no que estiver mais perto. ★ a ★★★: prática\nBotão direito em uma área: trabalhar nela. Com guardas: vigiar aquele ponto\nNovos colonos: clique no centro da vila ou em uma cabana\nAmpulheta: à toa. Clique na casa para ver quem está dentro\n\n" +
             "ÁREAS (clique em uma para mudar)\nPreferida: vem primeiro\nImportante: saem só para obras ou, os guardas, em um ataque\nExclusiva: nunca saem, nem para fugir\n\n" +
             "PERIGO\n!: fugindo ou lutando. Gota: sangrando muito, precisa de cuidado\nOnças caçam animais e, famintas, gente. À noite, longe da luz, ousam mais\nAdultos juntos revidam juntos. Guardas espantam onças, mas às vezes elas se irritam\nAtaques são avisados antes e crescem com a vila\n\n" +
+            "SATISFAÇÃO (rosto na barra de cima)\nAbaixo de 35% o trabalho fica mais lento; abaixo de 15% só se cuida da comida\nRei ou rainha: clique no centro da vila\n\n" +
+            "EXPEDIÇÕES\nCom objetivo, juntam o que foram buscar e voltam sozinhas\nFora da vila só se monta o que é leve\n\n" +
             "NOTÍCIAS (borda direita)\nClique para ver, botão direito para dispensar\n\n" +
             "FÉ\nSantuários e templos juntam fé, que paga os milagres. À noite ela cresce mais rápido\nO nível conta a fé já ganha: gastar não o diminui\nDoutrinas dificultam a vida, mas dão mais fé e barateiam um milagre\n\n" +
             "TECLAS\n1 a 9: botões do painel   ·   Q e E: trocar de aba\nC: colonos   ·   M: mapa-múndi   ·   H: centro da vila\nTab: próximo à toa   ·   X: soltar tudo   ·   Z: parar   ·   L: liberar   ·   F2: renomear\nShift: escolher ou construir vários   ·   Delete: demolir ou apagar a área\nP: pausar   ·   F8: esconder o painel   ·   Ctrl+N: mundo novo   ·   Esc: voltar ou fechar\n" +

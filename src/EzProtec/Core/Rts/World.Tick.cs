@@ -16,6 +16,7 @@ public sealed partial class World
         if (Time % Rules.BirthEvery == 0) CheckFamilies();
         if (Time % Rules.TicksPerSecond == 0) { Regrow(); CheckHunger(); HandOutArms(); Worship(); FollowPlans(); CheckEvents(); CheckErrands(); }
         if (Time % 100 == 0) CheckStumps();
+        if (Time % Moods.CheckEvery == 0) CheckMoods();
         if (Time % 600 == 0) _unreachable.Clear();
     }
 

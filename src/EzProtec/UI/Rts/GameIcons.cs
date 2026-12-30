@@ -1,7 +1,7 @@
 namespace EzProtec.UI.Rts;
 
 /// <summary>Os cinco primeiros na ordem de <see cref="Core.Rts.Resource"/>.</summary>
-internal enum GameIcon { Food, Wood, Stone, Metal, Hide, People, Idle, Everyone, Stop, Demolish, NewPerson, LessPerson, NextEra, Fish, Mine, Soil, Ore, Grow, Chop, Build, Erase, Areas, Priority, Study, Basket, Water, Cart, House, Cow, Rope, Bow, Fence, Pasture, Net, Shirt, Boat, Bridge, Travel, View, Shield, Heart, Star, Bolt, Halo, Scroll, Moon, Sapling, Clear, Club, Knife }
+internal enum GameIcon { Food, Wood, Stone, Metal, Hide, People, Idle, Everyone, Stop, Demolish, NewPerson, LessPerson, NextEra, Fish, Mine, Soil, Ore, Grow, Chop, Build, Erase, Areas, Priority, Study, Basket, Water, Cart, House, Cow, Rope, Bow, Fence, Pasture, Net, Shirt, Boat, Bridge, Travel, View, Shield, Heart, Star, Bolt, Halo, Scroll, Moon, Sapling, Clear, Club, Knife, Crown, Mood }
 
 /// <summary>Ícones das barras, desenhados por código como o resto.</summary>
 internal static class GameIcons
@@ -186,6 +186,13 @@ internal static class GameIcons
             case GameIcon.Knife:
                 for (var i = 0; i < 4; i++) c.Box(3 + i, 12 - i, 2, 2, 0x8E5A36);
                 for (var i = 0; i < 6; i++) { c.Box(7 + i, 8 - i, 3, 1, 0xD9DCE0); c.Dot(9 + i, 9 - i, 0x7B828F); }
+                break;
+            case GameIcon.Crown:
+                c.Box(3, 9, 10, 4, 0xF2B33D); c.Box(3, 12, 10, 1, 0xB97A1E); c.Box(3, 9, 10, 1, 0xFFE98A);
+                foreach (var x in (int[])[3, 7, 11]) { c.Box(x, 5, 2, 4, 0xF2B33D); c.Dot(x, 5, 0xFFE98A); c.Box(x, 3, 2, 2, x == 7 ? 0xD9463Au : 0x7FB8FFu); }
+                break;
+            case GameIcon.Mood:
+                c.Ball(8, 8, 6, 6, 0xFFE98A, 0xF2B33D, 0xB97A1E); c.Box(5, 6, 1, 2, 0x5A3A28); c.Box(10, 6, 1, 2, 0x5A3A28); c.Dot(4, 9, 0x5A3A28); c.Dot(11, 9, 0x5A3A28); c.Dot(5, 10, 0x5A3A28); c.Dot(10, 10, 0x5A3A28); c.Box(6, 11, 4, 1, 0x5A3A28);
                 break;
             case GameIcon.Priority:
                 for (var i = 0; i < 3; i++) c.Box(3 + i * 4, 10 - i * 4, 3, 4 + i * 4, i == 0 ? 0xD9463Au : i == 1 ? 0xF2B33Du : 0x8CE36Bu);

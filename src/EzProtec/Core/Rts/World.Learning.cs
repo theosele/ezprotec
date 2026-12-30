@@ -154,6 +154,7 @@ public sealed partial class World
         } + (p.Workshop && duty is not (Duty.Build or Duty.Study or Duty.Animals or Duty.Hunt or Duty.Guard) ? 40 : 0) + (p.Knows(Tech.Clothes) ? 10 : 0) + (p.Faith.ChaseLeft > 0 && duty is (Duty.Hunt or Duty.Guard) ? 100 : 0);
         if (duty != Duty.Guard && IsDark(u.X, u.Y)) speed = speed * 3 / 4;
         if (u.Child || duty == Duty.Study && p.Faith.Follows(Doctrine.Devotion)) speed /= 2;
+        if (duty != Duty.Guard) speed = speed * Zeal(p) / 100;
         u.Spare += u.Hungry ? speed / 2 : speed;
         var steps = u.Spare / 100;
         u.Spare %= 100;

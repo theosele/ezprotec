@@ -28,13 +28,14 @@ public sealed class Traveler
     public uint Father { get; init; }
     public int Health { get; init; } = Unit.MaxHealth;
     public bool Prophet { get; init; }
+    public bool Ruler { get; init; }
     public Gift Blessing { get; init; }
     public int BlessLeft { get; init; }
 
     internal void Write(BinaryWriter w)
     {
         w.Write(Face); w.Write(Interests); w.Write(Priorities); w.Write((short)Growth); w.Write((short)Hunger); w.Write(Mounted); w.Write((byte)Health);
-        w.Write((sbyte)(Job is { } job ? (int)job : -1)); w.Write((byte)Gift); w.Write((byte)Weapon); w.Write(Name ?? ""); w.Write(Mother); w.Write(Father); w.Write(Prophet); w.Write((byte)Blessing); w.Write((short)BlessLeft);
+        w.Write((sbyte)(Job is { } job ? (int)job : -1)); w.Write((byte)Gift); w.Write((byte)Weapon); w.Write(Name ?? ""); w.Write(Mother); w.Write(Father); w.Write(Prophet); w.Write(Ruler); w.Write((byte)Blessing); w.Write((short)BlessLeft);
         foreach (var done in Experience) w.Write(done);
     }
 
@@ -46,7 +47,7 @@ public sealed class Traveler
             Face = r.ReadUInt32(), Interests = World.Range(r.ReadInt32(), 0, levels), Priorities = World.Range(r.ReadInt32(), 0, levels),
             Growth = World.Range(r.ReadInt16(), 0, Rules.ChildTicks), Hunger = World.Range(r.ReadInt16(), 0, Rules.HungryTicks), Mounted = r.ReadBoolean(), Health = World.Range(r.ReadByte(), 1, Unit.MaxHealth),
             Job = World.ReadJob(r), Gift = (Gift)World.Range(r.ReadByte(), 0, (int)Gift.Genius), Weapon = (Weapon)World.Range(r.ReadByte(), 0, Weapons.Count - 1), Name = World.ReadName(r), Mother = r.ReadUInt32(), Father = r.ReadUInt32(),
-            Prophet = r.ReadBoolean(), Blessing = (Gift)World.Range(r.ReadByte(), 0, (int)Gift.Genius), BlessLeft = World.Range(r.ReadInt16(), 0, Beliefs.BlessTicks),
+            Prophet = r.ReadBoolean(), Ruler = r.ReadBoolean(), Blessing = (Gift)World.Range(r.ReadByte(), 0, (int)Gift.Genius), BlessLeft = World.Range(r.ReadInt16(), 0, Beliefs.BlessTicks),
         };
         for (var i = 0; i < t.Experience.Length; i++) t.Experience[i] = World.Range(r.ReadInt32(), 0, Unit.MaxExperience);
         return t;
@@ -231,7 +232,7 @@ public sealed partial class World
         var t = new Traveler
         {
             Face = u.Face, Interests = u.Interests, Priorities = u.Priorities, Growth = u.Growth, Hunger = Math.Min(u.Hunger, Rules.HungryTicks), Mounted = u.Mounted, Health = Math.Max(1, u.Health), Job = u.Job, Gift = u.Gift, Name = u.Name,
-            Weapon = u.Weapon, Mother = u.Mother, Father = u.Father, Prophet = u.Prophet, Blessing = u.Blessing, BlessLeft = u.BlessLeft,
+            Weapon = u.Weapon, Mother = u.Mother, Father = u.Father, Prophet = u.Prophet, Ruler = u.Ruler, Blessing = u.Blessing, BlessLeft = u.BlessLeft,
         };
         u.Experience.CopyTo(t.Experience, 0);
         return t;
@@ -243,6 +244,7 @@ public sealed partial class World
         {
             Id = _nextId++, Owner = owner, X = tile % Size, Y = tile / Size, FromX = tile % Size, FromY = tile / Size, Face = t.Face, Growth = t.Growth, Hunger = t.Hunger, Mounted = t.Mounted, Health = t.Health, Job = t.Job, Gift = t.Gift, Name = t.Name,
             Weapon = t.Weapon, Mother = t.Mother, Father = t.Father, Blessing = t.Blessing, BlessLeft = t.BlessLeft,
+            Ruler = t.Ruler && !Units.Exists(o => o.Owner == owner && o.Ruler),
             Prophet = t.Prophet && !Units.Exists(o => o.Owner == owner && o.Prophet), // escolheram outro enquanto isso
         };
         (u.Interests, u.Priorities) = (t.Interests, t.Priorities);

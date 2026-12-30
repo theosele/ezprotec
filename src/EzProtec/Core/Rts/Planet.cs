@@ -108,6 +108,9 @@ public sealed class Planet(uint realm, WorldKind kind, Difficulty level = Diffic
             world.Tick();
             foreach (var group in world.Departed) Depart(world, group);
             world.Departed.Clear();
+            foreach (var (key, face, name) in world.Fallen)
+                if (_homes.TryGetValue(key, out var home) && Region(home.X, home.Y) is var village && village.Players.FindIndex(p => p.Key == key) is >= 0 and var index) village.PassCrown(index, face, name);
+            world.Fallen.Clear();
         }
         for (var i = Caravans.Count - 1; i >= 0; i--)
         {

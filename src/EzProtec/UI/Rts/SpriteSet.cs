@@ -359,6 +359,7 @@ internal sealed partial class SpriteSet
         BuildingKind.Temple => Temple(team),
         BuildingKind.Torch => Torch(),
         BuildingKind.Bench => Bench(team),
+        BuildingKind.Hall => FeastHall(team),
         _ => throw new ArgumentOutOfRangeException(nameof(kind)),
     };
 
@@ -478,6 +479,21 @@ internal sealed partial class SpriteSet
         return c.Outline().Shadow(17, 37, 13, 3).Done(1, 16);
     }
 
+    /// <summary>Barracão aberto: telhado de palha com bandeirinhas, mesa comprida e lanternas.</summary>
+    private static Sprite FeastHall(uint[] team)
+    {
+        var c = new PixelCanvas(50, 52);
+        c.Box(6, 24, 38, 21, 0x4A3436); c.Box(6, 40, 38, 5, 0x9C7A55);
+        foreach (var x in (int[])[6, 24, 42]) { c.Box(x, 22, 3, 24, Wood[1]); c.Box(x, 22, 1, 24, Wood[0]); c.Box(x + 2, 22, 1, 24, Wood[2]); }
+        c.Box(11, 36, 28, 3, Wood[0]); c.Box(11, 39, 28, 1, Wood[2]); c.Box(13, 40, 2, 4, Wood[2]); c.Box(35, 40, 2, 4, Wood[2]);
+        foreach (var x in (int[])[13, 19, 31, 36]) { c.Box(x, 34, 3, 2, 0xD9463A); c.Dot(x, 34, 0xFF9A8A); }
+        c.Ball(26, 34, 2.4, 1.8, 0xF0D2A4, 0xD9A94C);
+        c.Taper(25, 4, 20, 34, 46, (x, j) => (x + j) % 5 == 0 ? 0xA9793Fu : j < 4 ? 0xF0D2A4u : j > 16 ? 0xB98A48u : 0xD9A94Cu);
+        for (var x = 5; x < 45; x += 5) { var color = team[x / 5 % 3 == 0 ? 0 : x / 5 % 3 == 1 ? 1 : 2]; c.Box(x, 24, 3, 2, color); c.Dot(x + 1, 26, color); }
+        foreach (var x in (int[])[15, 34]) { c.Box(x, 27, 2, 3, 0xFFD979); c.Dot(x, 27, 0xFFF0B0); }
+        return c.Outline().Shadow(25, 45, 21, 4).Done(1, 9);
+    }
+
     /// <summary>Tampo grosso sobre dois troncos, com uma clava e uma faca em cima e pedras no chão.</summary>
     private static Sprite Bench(uint[] team)
     {
@@ -564,6 +580,19 @@ internal sealed partial class SpriteSet
     private readonly Dictionary<int, Sprite> _emblems = [];
 
     /// <summary>Símbolo da religião, na cor dela.</summary>
+    private Sprite? _crown;
+    /// <summary>Sobre a cabeça de quem governa.</summary>
+    public Sprite Crown => _crown ??= DrawCrown().Enlarge(Scale);
+
+    private static Sprite DrawCrown()
+    {
+        var c = new PixelCanvas(9, 7);
+        c.Box(1, 3, 7, 2, 0xF2B33D); c.Box(1, 3, 7, 1, 0xFFE98A);
+        foreach (var x in (int[])[1, 4, 7]) c.Dot(x, 2, 0xFFE98A);
+        c.Dot(4, 1, 0xD9463A); c.Dot(4, 4, 0xD9463A);
+        return c.Outline().Done();
+    }
+
     public Sprite EmblemOf(int symbol, int color)
     {
         if (_emblems.TryGetValue(symbol * 8 + color, out var sprite)) return sprite;

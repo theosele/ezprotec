@@ -33,7 +33,7 @@ internal sealed class ColonistList : VillageControl
                 var who = world.PersonOf(u);
                 foreach (var key in _faces.ContainsKey((u.Face, u.Child)) ? [] : ((uint, bool)[])[(u.Face, u.Child)]) _faces[key] = _sprites.Villager(me, who, SpriteSet.Pose.Stand, false, u.Child).ToBitmap();
                 var (state, bad) = u.Health < Unit.MaxHealth ? (who.Woman ? "ferida" : "ferido", true) : u.Hungry ? ("com fome", true) : u.Loafing && !world.Resting(me) ? ("à toa", false) : ("", false);
-                return new Row(u.Id, u.Face, u.Child, who.Name, u.Child ? "Criança" : JobOf(u, who.Woman), u.Prophet ? who.Woman ? "Profetisa" : "Profeta" : GiftOf(u.BlessLeft > 0 ? u.Blessing : u.Gift, who.Woman), state, bad);
+                return new Row(u.Id, u.Face, u.Child, who.Name, u.Child ? "Criança" : JobOf(u, who.Woman), u.Ruler ? who.Woman ? "Rainha" : "Rei" : u.Prophet ? who.Woman ? "Profetisa" : "Profeta" : GiftOf(u.BlessLeft > 0 ? u.Blessing : u.Gift, who.Woman), state, bad);
             })];
         _selected = [.. selected];
         _top = Math.Clamp(_top, 0, MaxTop);

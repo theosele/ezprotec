@@ -135,7 +135,7 @@ public sealed partial class World
         int best = -1, nearest = int.MaxValue;
         if (u.Child && duty is Duty.Hunt or Duty.Mine || duty == Duty.Guard) return -1;
         if (duty == Duty.Chop && FindMarkedTree(u) is >= 0 and var tree) return tree;
-        if (NoSpaceFor(u.Owner, duty)) return -1;
+        if (NoSpaceFor(u.Owner, duty) || OnStrike(u.Owner, duty)) return -1;
         if (duty == Duty.Fish && FreeBoat(u) is { } boat && ShoalFor(u, boat.Tile) >= 0) return BoatTask + boat.Id;
         if (duty is Duty.Animals or Duty.Hunt) return FindAnimalWork(u, duty) is >= 0 and var marked ? marked : duty == Duty.Hunt && u.Job == Duty.Hunt ? FindGame(u) : -1;
         if (duty is Duty.Build or Duty.Mine or Duty.Study)

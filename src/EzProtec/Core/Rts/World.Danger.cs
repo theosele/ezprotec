@@ -135,6 +135,12 @@ public sealed partial class World
         string[] full = [.. Enumerable.Range(0, Rules.ResourceNames.Length).Where(i => IsFull(player, (Resource)i)).Select(i => Rules.ResourceNames[i].ToLowerInvariant())];
         if (full.Length > 0) alerts.Add(new(AlertLevel.Notice, "Sem espaço: " + string.Join(", ", full)));
         if (Animals.Find(a => a.Owner == player && !a.Dead && a.LedBy == 0 && a.Loose >= 2 * HerdPass) is { } loose) alerts.Add(new(AlertLevel.Notice, $"{loose.Spec.Name} fora do cercado", loose.Tile));
+        if (CenterOf(player) is not null)
+        {
+            if (p.Mood < Moods.Strike) alerts.Add(new(AlertLevel.Danger, "A vila parou de trabalhar"));
+            else if (p.Mood < Moods.Low) alerts.Add(new(AlertLevel.Warning, "Vila insatisfeita"));
+            if (p.Grief > 0 && !mine.Exists(u => u.Ruler)) alerts.Add(new(AlertLevel.Warning, "Vila sem rei"));
+        }
         alerts.Sort((a, b) => b.Level.CompareTo(a.Level));
         return alerts;
     }

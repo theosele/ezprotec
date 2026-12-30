@@ -29,6 +29,7 @@ public sealed partial class World
             p.Stock.Write(w);
             foreach (var kept in p.Arms) w.Write((short)kept);
             w.Write((byte)p.Errand); w.Write((byte)p.Waiting); w.Write((sbyte)p.BaseX); w.Write((sbyte)p.BaseY);
+            w.Write((byte)p.Mood); w.Write((short)p.Grief); w.Write(p.Amused);
             w.Write(p.Known);
             w.Write((sbyte)(p.Research is { } tech ? (int)tech : -1));
             foreach (var done in p.Progress) w.Write(done);
@@ -69,7 +70,7 @@ public sealed partial class World
             w.Write((byte)u.Carries); w.Write((byte)u.Amount); w.Write(u.Returning); w.Write((byte)u.Work);
             w.Write((short)u.Hunger); w.Write(u.Priorities); w.Write(u.Auto); w.Write(u.Holding);
             w.Write((byte)u.Spare); w.Write(u.Interests); w.Write((short)u.Growth); w.Write(u.Face); w.Write(u.Boat); w.Write(u.Mounted); w.Write((byte)u.Health);
-            w.Write((sbyte)(u.Job is { } job ? (int)job : -1)); w.Write((byte)u.Gift); w.Write((byte)u.Weapon); w.Write(u.Name ?? ""); w.Write(u.Area); w.Write(u.Post); w.Write(u.Mother); w.Write(u.Father); w.Write(u.Partner); w.Write(u.Prophet); w.Write((byte)u.Blessing); w.Write((short)u.BlessLeft); w.Write((short)u.Bleed);
+            w.Write((sbyte)(u.Job is { } job ? (int)job : -1)); w.Write((byte)u.Gift); w.Write((byte)u.Weapon); w.Write(u.Name ?? ""); w.Write(u.Area); w.Write(u.Post); w.Write(u.Mother); w.Write(u.Father); w.Write(u.Partner); w.Write(u.Prophet); w.Write(u.Ruler); w.Write((byte)u.Blessing); w.Write((short)u.BlessLeft); w.Write((short)u.Bleed);
             foreach (var done in u.Experience) w.Write(done);
         }
         w.Write(_stocked);
@@ -122,6 +123,7 @@ public sealed partial class World
                 p.Stock.Read(r);
                 for (var i = 0; i < Weapons.Count; i++) p.Arms[i] = Range(r.ReadInt16(), 0, i == 0 ? 0 : short.MaxValue);
                 (p.Errand, p.Waiting, p.BaseX, p.BaseY) = ((Errand)Range(r.ReadByte(), 0, ErrandNames.Length - 1), Range(r.ReadByte(), 0, GiveUpAfter), Range(r.ReadSByte(), -Planet.ReachX, Planet.ReachX), Range(r.ReadSByte(), -Planet.ReachY, Planet.ReachY));
+                (p.Mood, p.Grief, p.Amused) = (Range(r.ReadByte(), 0, 100), Range(r.ReadInt16(), 0, Moods.GriefTicks), r.ReadBoolean());
                 Check(p.Key.Length <= 64 && p.Name.Length <= 64);
                 p.Known = Range(r.ReadInt32(), 0, (1 << Techs.Count) - 1);
                 p.Research = Range(r.ReadSByte(), -1, Techs.Count - 1) is >= 0 and var tech ? (Tech)tech : null;
@@ -209,7 +211,7 @@ public sealed partial class World
                 (u.Boat, u.Mounted, u.Health) = (r.ReadInt32(), r.ReadBoolean(), Range(r.ReadByte(), 1, Unit.MaxHealth));
                 (u.Job, u.Gift, u.Weapon, u.Name) = (ReadJob(r), (Gift)Range(r.ReadByte(), 0, (int)Gift.Genius), (Weapon)Range(r.ReadByte(), 0, Weapons.Count - 1), ReadName(r));
                 (u.Area, u.Post, u.Mother, u.Father, u.Partner) = (r.ReadInt32(), Range(r.ReadInt32(), -1, Size * Size - 1), r.ReadUInt32(), r.ReadUInt32(), r.ReadInt32());
-                (u.Prophet, u.Blessing, u.BlessLeft) = (r.ReadBoolean(), (Gift)Range(r.ReadByte(), 0, (int)Gift.Genius), Range(r.ReadInt16(), 0, Beliefs.BlessTicks));
+                (u.Prophet, u.Ruler, u.Blessing, u.BlessLeft) = (r.ReadBoolean(), r.ReadBoolean(), (Gift)Range(r.ReadByte(), 0, (int)Gift.Genius), Range(r.ReadInt16(), 0, Beliefs.BlessTicks));
                 u.Bleed = Range(r.ReadInt16(), 0, Unit.Gush);
                 Check(u.Area == 0 || world.FindArea(u.Area)?.Owner == u.Owner);
                 for (var i = 0; i < u.Experience.Length; i++) u.Experience[i] = Range(r.ReadInt32(), 0, Unit.MaxExperience);

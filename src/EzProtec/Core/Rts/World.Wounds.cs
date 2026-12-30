@@ -61,6 +61,7 @@ public sealed partial class World
     private void Die(Unit u)
     {
         if (FindBoat(u.Boat) is { } boat) boat.Captain = 0;
+        PassCrown(u);
         Bury(u);
         Units.Remove(u);
         Recount();

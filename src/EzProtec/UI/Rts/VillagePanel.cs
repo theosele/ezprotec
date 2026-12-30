@@ -90,9 +90,9 @@ internal abstract class VillageControl : Control
 /// <summary>Barra de cima: recursos, moradia, era, o último aviso e o botão de fechar.</summary>
 internal sealed class ResourceBar : VillageControl
 {
-    private readonly Bitmap[] _icons = [.. Enumerable.Range(0, 6).Select(i => GameIcons.Draw((GameIcon)i))];
+    private readonly Bitmap[] _icons = [.. Enumerable.Range(0, 6).Select(i => GameIcons.Draw((GameIcon)i)), GameIcons.Draw(GameIcon.Mood)];
     private readonly int[] _values = new int[5];
-    private (int Units, int Room, int Era, int Idle, string Note, bool Paused, bool Starving, int Space, int Hour, int Day) _state;
+    private (int Units, int Room, int Era, int Idle, string Note, bool Paused, bool Starving, int Space, int Hour, int Day, int Mood) _state;
 
     public event Action? CloseRequested;
 
@@ -127,14 +127,17 @@ internal sealed class ResourceBar : VillageControl
     {
         base.OnMouseMove(e);
         if (_sliding) Slide(e.X);
-        Hover(e.X >= S(6) && (e.X - S(6)) / Step is < 5 and var i ? i : -1);
+        Hover(e.X >= S(6) && (e.X - S(6)) / Step is < 5 and var i ? i : _village && e.X >= MoodLeft && e.X < MoodLeft + Step ? MoodIndex : -1);
         Cursor = CloseArea.Contains(e.Location) || ModeArea.Contains(e.Location) || Track.Contains(e.Location) ? Cursors.Hand : Cursors.Default;
     }
 
     /// <summary>Recurso sob o mouse e onde ele começa na barra; -1 se nenhum.</summary>
     public event Action<int, int>? ResourceHovered;
     private int _hovered = -1;
+    private bool _village; // só a vila tem satisfação
+    public const int MoodIndex = 6;
 
+    private int MoodLeft => S(6) + 6 * Step + S(8);
     private int Step => GameIcons.Fit(_icons[0], S(24)) + S(6) + S(52);
 
     private void Hover(int resource)
@@ -175,7 +178,8 @@ internal sealed class ResourceBar : VillageControl
     public void Show(Player p, int idle, string note, bool paused, World world)
     {
         for (var i = 0; i < _values.Length; i++) _values[i] = p.Stock[i];
-        _state = (p.Units, p.Room, p.Era, Crowded ? idle : 0, note, paused, p.Starving, p.Space, Crowded ? world.Hour / 60 * 60 : -1, world.Day);
+        _village = world.CenterOf(world.Players.IndexOf(p)) is not null;
+        _state = (p.Units, p.Room, p.Era, Crowded ? idle : 0, note, paused, p.Starving, p.Space, Crowded ? world.Hour / 60 * 60 : -1, world.Day, _village ? p.Mood : -1);
         ShowIfChanged(HashCode.Combine(_values[0], _values[1], _values[2], _values[3], _values[4], _state));
     }
 
@@ -186,12 +190,12 @@ internal sealed class ResourceBar : VillageControl
         g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
         g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
         int x = S(12), icon = GameIcons.Fit(_icons[0], S(24));
-        for (var i = 0; i < 6; i++)
+        for (var i = 0; i < (_state.Mood < 0 ? 6 : 7); i++)
         {
             g.DrawImage(_icons[i], new Rectangle(x, (Height - icon) / 2, icon, icon));
             x += icon + S(6);
-            var text = i < 5 ? _values[i].ToString() : $"{_state.Units}/{_state.Room}";
-            Theme.Write(g, text, font, new Rectangle(x, 0, S(64), Height), i == 5 && _state.Units >= _state.Room || i == 0 && _state.Starving ? Bad : i < 5 && _values[i] >= _state.Space ? Gold : Bright);
+            var text = i < 5 ? _values[i].ToString() : i == MoodIndex ? $"{_state.Mood}%" : $"{_state.Units}/{_state.Room}";
+            Theme.Write(g, text, font, new Rectangle(x, 0, S(64), Height), i == 5 && _state.Units >= _state.Room || i == 0 && _state.Starving || i == MoodIndex && _state.Mood < Moods.Low ? Bad : i < 5 && _values[i] >= _state.Space ? Gold : Bright);
             x += S(i == 5 ? 60 : 52);
         }
         var right = $"{Rules.Eras[_state.Era]}{(_state.Idle > 0 ? $"  ·  {_state.Idle} à toa" : "")}{(_state.Paused ? "  ·  PAUSADO" : "")}";

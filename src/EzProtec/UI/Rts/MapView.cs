@@ -440,6 +440,7 @@ internal sealed class MapView : Control
             if (World.IsWading(u)) Add(y + th, _sprites.Ripple, x, y, 2);
             if (u.Boat != 0) Add(y + th, _sprites.BoatOf(FacesLeft(u)), x, y + 5 * Zoom, 2); // por cima das pernas
             if (u.Prophet) Add(y + th, _sprites.EmblemOf(World.Players[u.Owner].Faith.Symbol, World.Players[u.Owner].Faith.Color), x + 4 * Zoom, y - (u.Mounted ? 20 : 15) * Zoom, 1);
+            if (u.Ruler) Add(y + th, _sprites.Crown, x + 4 * Zoom, y - ((u.Mounted ? 19 : 14) + (u.Prophet ? 8 : 0)) * Zoom, 1);
             if (World.InDanger(u)) Add(y + th, _sprites.Alarm, x, y, 1);
             else if (u.Gushing) Add(y + th, _sprites.Drop, x, y, 1);
             else if (u.Hungry && u.Owner == Me) Add(y + th, _sprites.Hungry, x, y, 1);

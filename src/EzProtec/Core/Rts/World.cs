@@ -32,6 +32,12 @@ public sealed class Player(string key, string name, int spotX, int spotY)
     /// <summary>Qual dos <see cref="Goals"/> é o atual; o total deles quando acabaram ou foram dispensados.</summary>
     public int Goal { get; internal set; }
     public bool Travelled { get; internal set; }
+    /// <summary>Satisfação da vila, de 0 a 100; ver <see cref="Moods"/>.</summary>
+    public int Mood { get; internal set; } = Moods.Start;
+    /// <summary>Passos de luto que faltam depois de perder o rei sem herdeiro.</summary>
+    public int Grief { get; internal set; }
+    /// <summary>O salão tem comida para as festas.</summary>
+    public bool Amused { get; internal set; }
 
     public int Capacity => Rules.BaseCapacity + (Knows(Tech.Baskets) ? 5 : 0) + (Knows(Tech.Carts) ? 10 : 0) + Math.Min(5, Goats);
     public int MineWorkers => Knows(Tech.DeepMines) ? 6 : 4;
@@ -157,6 +163,8 @@ public sealed class Unit
     public bool Has(Gift gift) => Gift == gift || BlessLeft > 0 && Blessing == gift;
     /// <summary>Um por vila.</summary>
     public bool Prophet { get; internal set; }
+    /// <summary>Rei ou rainha; um por vila.</summary>
+    public bool Ruler { get; internal set; }
     /// <summary>Nome dado pelo jogador, ou null para o de nascença.</summary>
     public string? Name { get; internal set; }
     /// <summary>Os rostos dos pais, ou 0. Servem de identidade: não mudam nas viagens.</summary>
@@ -499,6 +507,7 @@ public sealed partial class World
             case CommandKind.Miracle when Inside(c.X, c.Y) && c.Arg >= 0 && c.Arg < Beliefs.MiracleCount: return Cast(player, (Miracle)c.Arg, units, c.X, c.Y, c.X2);
             case CommandKind.Religion: return SetLook(player, c.Text, c.X, c.Y, c.X2);
             case CommandKind.Doctrine when c.Arg >= 0 && c.Arg < Beliefs.DoctrineCount: return SetDoctrine(player, (Doctrine)c.Arg, c.X >= 0);
+            case CommandKind.Crown: return Crown(player, units, c.X >= 0);
             case CommandKind.Anoint: return Anoint(player, units, c.X >= 0);
             case CommandKind.Order when Inside(c.X, c.Y):
                 OrderTo(units, c.X, c.Y);

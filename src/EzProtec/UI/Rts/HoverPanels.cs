@@ -91,6 +91,12 @@ internal sealed class SoilTip : HoverPanel
 /// <summary>Abre sob um recurso da barra de cima: quanto há de cada item daquela categoria, e onde.</summary>
 internal sealed class ItemList : HoverPanel
 {
+    public void ShowMood(World world, int me)
+    {
+        var mood = world.Players[me].Mood;
+        Fill($"Satisfação: {mood}%", Moods.NameOf(mood), [.. world.MoodOf(me).Select(part => new Row(part.Name, part.Value > 0 ? $"+{part.Value}" : part.Value.ToString(), part.Value == 0))], 250);
+    }
+
     public void Show(Planet planet, World world, int me, int resource)
     {
         var player = world.Players[me];
