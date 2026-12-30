@@ -28,7 +28,7 @@ internal static class Pictures
     }
 
     /// <summary>Imagem escolhida neste computador, com os mesmos cuidados das recebidas.</summary>
-    public static Bitmap? LoadFile(string path, Size max)
+    public static Bitmap? LoadFile(string path, Size max, bool transparent = false)
     {
         try
         {
@@ -36,7 +36,7 @@ internal static class Pictures
             if (file.Length > MaxLocal) return null;
             using var data = new MemoryStream();
             file.CopyTo(data);
-            return Decode(data, max);
+            return Decode(data, max, transparent: transparent);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
     }

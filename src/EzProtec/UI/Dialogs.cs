@@ -6,7 +6,7 @@ namespace EzProtec.UI;
 /// <summary>Diálogos próprios, porque o MessageBox do Windows apareceria nas capturas.</summary>
 internal static class Dialogs
 {
-    private sealed class DialogForm : GuardedForm
+    internal class DialogForm : GuardedForm
     {
         private readonly FlowLayoutPanel _body = new()
         {
@@ -68,7 +68,7 @@ internal static class Dialogs
         }
     }
 
-    private static TextBox Field(TextBox box)
+    internal static TextBox Field(TextBox box)
     {
         box.BorderStyle = BorderStyle.FixedSingle;
         box.BackColor = Theme.Field;

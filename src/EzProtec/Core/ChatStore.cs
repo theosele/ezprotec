@@ -49,6 +49,9 @@ public sealed partial class ChatStore
         public string MyName { get; set; } = "";
         // Até a 0.3.0 havia "Notifications", desligado por padrão; o nome novo faz todos voltarem ao padrão ligado.
         public bool NotificationsOff { get; set; }
+        /// <summary>Textos escolhidos para as notificações; vazios para os padrões.</summary>
+        public string NotifyMessage { get; set; } = "";
+        public string NotifyInvite { get; set; } = "";
         public bool StartupOff { get; set; }
         public bool BrowserPrivate { get; set; }
         public int VillageFade { get; set; }
@@ -138,6 +141,27 @@ public sealed partial class ChatStore
     {
         get { lock (_gate) return !_state.NotificationsOff; }
         set { lock (_gate) { _state.NotificationsOff = !value; SaveState(); } }
+    }
+
+    public const int MaxNotifyText = 120;
+    public const string DefaultNotifyMessage = "Você recebeu uma nova mensagem.", DefaultNotifyInvite = "Você recebeu um convite para jogar.";
+
+    /// <summary>Textos das notificações; vazio usa o padrão.</summary>
+    public (string Message, string Invite) NotifyTexts
+    {
+        get { lock (_gate) return (_state.NotifyMessage, _state.NotifyInvite); }
+        set { lock (_gate) { (_state.NotifyMessage, _state.NotifyInvite) = (value.Message.Trim(), value.Invite.Trim()); SaveState(); } }
+    }
+
+    private string NotifyIconPath => Path.Combine(_dir, "arquivos", "icone-notificacao.dat");
+
+    /// <summary>Imagem escolhida para as notificações, ou null para o ícone do programa.</summary>
+    internal MemoryStream? NotifyIcon => ReadSealed(NotifyIconPath, "notify-icon");
+
+    internal void SetNotifyIcon(byte[]? png)
+    {
+        if (png is null) File.Delete(NotifyIconPath);
+        else WriteSealed(NotifyIconPath, "notify-icon", png);
     }
 
     /// <summary>Abrir junto com o Windows.</summary>

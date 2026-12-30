@@ -34,7 +34,8 @@ internal sealed partial class MainForm : GuardedForm, IThemed
     private readonly GamesPanel _games;
     private readonly ContextMenuStrip _systemMenu = Theme.Menu(), _newMenu = Theme.Menu(), _helpMenu = Theme.Menu(), _chatMenu;
 
-    private readonly NotifyIcon _tray = new() { Text = "EzProtec", Visible = true };
+    private readonly TrayIcon _tray = new("EzProtec");
+    private Bitmap _notifyPicture;
     private readonly System.Windows.Forms.Timer _guardTimer = new() { Interval = 5000 };
     private readonly Icon _alertIcon;
     private readonly ClockSwitch _clock;
@@ -111,9 +112,10 @@ internal sealed partial class MainForm : GuardedForm, IThemed
         trayMenu.Items.Add("Sair", null, (_, _) => Exit());
         _tray.Icon = Icon;
         _alertIcon = WithRedDot(Icon!);
-        _tray.ContextMenuStrip = trayMenu;
-        _tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowFromTray(); }; // o direito abre o menu
-        _tray.BalloonTipClicked += (_, _) => ShowFromTray();
+        _tray.Menu = trayMenu;
+        _tray.Click += ShowFromTray;
+        _tray.NotificationClick += ShowFromTray;
+        _notifyPicture = NotifyPicture() ?? AppPicture();
 
         _guardTimer.Tick += (_, _) =>
         {
@@ -132,9 +134,7 @@ internal sealed partial class MainForm : GuardedForm, IThemed
         var dark = new ToolStripMenuItem("Tema escuro") { Checked = Theme.Dark, CheckOnClick = true };
         dark.CheckedChanged += (_, _) => { _avatars.SaveTheme(dark.Checked); foreach (Form form in Application.OpenForms) Theme.Refresh(form); };
         _systemMenu.Items.Add(dark);
-        var notify = new ToolStripMenuItem("Mostrar notificações do Windows") { Checked = _store.Notifications, CheckOnClick = true };
-        notify.CheckedChanged += (_, _) => _store.Notifications = notify.Checked;
-        _systemMenu.Items.Add(notify);
+        _systemMenu.Items.Add("Configurar notificações...", null, (_, _) => ConfigureNotifications());
         if (_startupAvailable)
         {
             var startup = new ToolStripMenuItem("Abrir com o Windows") { Checked = _store.OpenAtStartup };
@@ -660,7 +660,7 @@ internal sealed partial class MainForm : GuardedForm, IThemed
 
         RefreshList();
         // Sem nome nem texto: a notificação é do Windows e apareceria numa captura.
-        Notify("Você recebeu uma nova mensagem.");
+        Notify(_store.NotifyTexts.Message is { Length: > 0 } text ? text : ChatStore.DefaultNotifyMessage);
     }
 
     private void OnInvite(string id, bool pending)
@@ -683,7 +683,7 @@ internal sealed partial class MainForm : GuardedForm, IThemed
     {
         if (Environment.TickCount64 - _lastInviteAlert < 10_000) return;
         _lastInviteAlert = Environment.TickCount64;
-        Notify("Você recebeu um convite para jogar.");
+        Notify(_store.NotifyTexts.Invite is { Length: > 0 } text ? text : ChatStore.DefaultNotifyInvite);
     }
 
     // ---------- Ações dos menus ----------
@@ -788,7 +788,7 @@ internal sealed partial class MainForm : GuardedForm, IThemed
         base.OnFormClosing(e);
         if (_exiting || e.CloseReason != CloseReason.UserClosing)
         {
-            _tray.Visible = false;
+            _tray.Remove();
             // Fecha o navegador antes, para os dados dele serem cifrados na saída.
             foreach (var form in Application.OpenForms.OfType<BrowserForm>().ToArray()) form.Close();
             foreach (var form in Application.OpenForms.OfType<Rts.VillageForm>().ToArray()) form.Close(); // salva a vila
@@ -805,7 +805,7 @@ internal sealed partial class MainForm : GuardedForm, IThemed
     {
         if (disposing)
         {
-            _clock.Dispose(); _tray.Dispose(); _guardTimer.Dispose();
+            _clock.Dispose(); _tray.Dispose(); _notifyPicture.Dispose(); _guardTimer.Dispose();
             foreach (var menu in (ContextMenuStrip[])[_systemMenu, _newMenu, _helpMenu, _chatMenu]) menu.Dispose();
         }
         base.Dispose(disposing);
@@ -814,7 +814,30 @@ internal sealed partial class MainForm : GuardedForm, IThemed
 
     private void Notify(string text)
     {
-        if (_store.Notifications) _tray.ShowBalloonTip(3000, "EzProtec", text, ToolTipIcon.None);
+        if (_store.Notifications) _tray.Notify("EzProtec", text, _notifyPicture);
+    }
+
+    private Bitmap? NotifyPicture() => _store.NotifyIcon is { } data ? Pictures.Decode(data, new Size(256, 256), transparent: true) : null;
+
+    private static Bitmap AppPicture()
+    {
+        using var icon = new Icon(typeof(MainForm).Assembly.GetManifestResourceStream("app.ico")!, 256, 256);
+        return icon.ToBitmap();
+    }
+
+    private void ConfigureNotifications()
+    {
+        using var app = AppPicture();
+        using var form = new NotifyForm(_store.Notifications, _store.NotifyTexts, NotifyPicture(), app, (text, picture) =>
+        {
+            if (!_tray.Notify("EzProtec", text, picture)) Dialogs.Notice(ActiveForm ?? this, "O Windows não mostrou a notificação.");
+        });
+        if (form.ShowDialog(this) != DialogResult.OK) return;
+        _store.Notifications = form.On;
+        _store.NotifyTexts = form.Texts;
+        if (form.PictureChanged) _store.SetNotifyIcon(form.PicturePng());
+        _notifyPicture.Dispose();
+        _notifyPicture = NotifyPicture() ?? AppPicture();
     }
 
     /// <summary>Ícone perto do relógio quando há algo não lido: avisa sem notificação.</summary>

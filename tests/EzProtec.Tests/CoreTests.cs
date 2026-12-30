@@ -280,6 +280,8 @@ public sealed class CoreTests : IDisposable
         store.Upsert(peer, "Bob", null);
         Assert.True(store.Notifications); // ligadas por padrão
         store.Notifications = false;
+        store.NotifyTexts = (" Chegou! ", "");
+        store.SetNotifyIcon([1, 2, 3]);
         Assert.True(store.OpenAtStartup); // ligada por padrão
         store.OpenAtStartup = false;
         store.SavePongBest(peer, 12);
@@ -288,6 +290,10 @@ public sealed class CoreTests : IDisposable
         store.AddPongResult(peer, false);
         var contact = Store("alice").Find(peer)!;
         Assert.False(Store("alice").Notifications);
+        Assert.Equal(("Chegou!", ""), Store("alice").NotifyTexts);
+        Assert.Equal([1, 2, 3], Store("alice").NotifyIcon!.ToArray());
+        store.SetNotifyIcon(null);
+        Assert.Null(Store("alice").NotifyIcon);
         Assert.False(Store("alice").OpenAtStartup);
         Assert.Equal((12, 1, 1), (contact.PongBest, contact.PongWins, contact.PongLosses));
     }
